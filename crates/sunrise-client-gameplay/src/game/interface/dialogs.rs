@@ -395,6 +395,8 @@ impl ClientGame<'_> {
     }
 
     fn dialog_receiver_changed(&mut self) {
+        // Minecraft.setScreen / Gui.setScreen: leaving or switching a dialog clears screen focus.
+        self.pad_clear_focus();
         self.refresh_screen_widgets();
         if self.common.player.is_some()
             && self.client.screen == super::Screen::Playing
