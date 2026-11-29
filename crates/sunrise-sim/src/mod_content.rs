@@ -1389,14 +1389,6 @@ pub fn check_jars(root: &Path, jar_store: &Path) -> std::result::Result<(), JarI
     Ok(())
 }
 
-/// What a content root is built from: this build of the game, the base's
-/// manifest and the tables [`build`] rewrites, and every file of every mod
-/// in order. The base's tables count by path, size and modification time (the
-/// root links into the base, so its real path belongs in the key). The
-/// game's build (its commit, else its executable's contents) and every mod
-/// file count by name and contents, not by where they sit, so identical
-/// copies in other folders share one root. A jar is
-/// named by its SHA-512 in `m.jars`, and counts only if it is in `jar_store`.
 /// Lightweight stamp for code-only / assets-only mod sets (`has_content == false`): the overlay
 /// links `base` untouched and writes only `sunrise-enabled-mods.json` and an empty
 /// `GENERATED_FILES` list, so it needs neither a full executable hash nor hashing mod `assets/`.
@@ -1437,6 +1429,14 @@ fn code_only_stamp(
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// What a content root is built from: this build of the game, the base's
+/// manifest and the tables [`build`] rewrites, and every file of every mod
+/// in order. The base's tables count by path, size and modification time (the
+/// root links into the base, so its real path belongs in the key). The
+/// game's build (its commit, else its executable's contents) and every mod
+/// file count by name and contents, not by where they sit, so identical
+/// copies in other folders share one root. A jar is
+/// named by its SHA-512 in `m.jars`, and counts only if it is in `jar_store`.
 fn stamp(
     base: &Path,
     jar_store: &Path,

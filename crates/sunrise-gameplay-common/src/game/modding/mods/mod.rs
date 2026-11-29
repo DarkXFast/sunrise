@@ -997,22 +997,21 @@ pub(in crate::game) fn content_overlay_with_refusals(
             return Err(e.into());
         }
         let empty_known = std::collections::BTreeSet::new();
-        let needs_known =
-            !content.items.is_empty() || content.blocks.iter().any(|block| block.item);
-        let known_ref: &std::collections::BTreeSet<String> = if needs_known {
-            match &mut known {
-                Some(types) => types,
-                None => match mod_content::known_components(root) {
-                    Ok(types) => known.insert(types),
-                    Err(e) => {
-                        log::warn!("Sunrise: content mods not loaded: {e}");
-                        return Err(e);
-                    }
-                },
-            }
-        } else {
-            &empty_known
-        };
+        let known_ref: &std::collections::BTreeSet<String> =
+            if mod_content::needs_known_components(&content) {
+                match &mut known {
+                    Some(types) => types,
+                    None => match mod_content::known_components(root) {
+                        Ok(types) => known.insert(types),
+                        Err(e) => {
+                            log::warn!("Sunrise: content mods not loaded: {e}");
+                            return Err(e);
+                        }
+                    },
+                }
+            } else {
+                &empty_known
+            };
         let candidate = ContentMod {
             id: m.id.clone(),
             content,

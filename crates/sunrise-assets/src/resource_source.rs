@@ -942,6 +942,16 @@ impl ResourceSource {
                 hidden,
                 ..
             } => {
+                struct PrefixCache(std::sync::Mutex<HashMap<String, Vec<String>>>);
+                let cache = self.cached(|| PrefixCache(std::sync::Mutex::new(HashMap::new())));
+                if let Some(hit) = cache
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(prefix)
+                {
+                    return hit.clone();
+                }
                 let mut out: BTreeSet<String> = base
                     .list(prefix)
                     .into_iter()
@@ -953,7 +963,13 @@ impl ResourceSource {
                     }
                     out.insert(name.clone());
                 }
-                out.into_iter().collect()
+                let result: Vec<String> = out.into_iter().collect();
+                cache
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(prefix.to_owned(), result.clone());
+                result
             }
         }
     }
@@ -1606,6 +1622,24 @@ mod tests {
             indexed.list_under("data", &["tags"])
         );
         assert_eq!(overlay.namespaces("assets"), indexed.namespaces("assets"));
+        // Also exercise the empty-`hidden` fast path of `namespaces` and confirm empty
+        // directories under `assets/` are omitted by both overlay and indexed views.
+        let empty_dir = fixture.0.join("base/assets/empty_ns");
+        fs::create_dir_all(&empty_dir).unwrap();
+        let overlay_no_hidden = ResourceSource::overlay_with_layers(
+            ResourceSource::directory(fixture.0.join("base")),
+            BTreeMap::from([(
+                "assets/mod_a/lang/en_us.json".to_owned(),
+                Resource::file(l1.clone(), "assets/mod_a/lang/en_us.json".to_owned()),
+            )]),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            None,
+        );
+        assert_eq!(
+            overlay_no_hidden.namespaces("assets"),
+            ["minecraft", "mod_a"]
+        );
         for name in [
             "assets/minecraft/lang/en_us.json",
             "assets/minecraft/textures/gui/base.png",
@@ -1615,6 +1649,37 @@ mod tests {
         ] {
             assert!(overlay.contains(name));
             assert_eq!(overlay.read(name).unwrap(), indexed.read(name).unwrap());
+            assert_eq!(
+                overlay.read_head(name, 4).unwrap(),
+                indexed.read_head(name, 4).unwrap(),
+                "read_head({name})"
+            );
+            assert_eq!(
+                overlay.folder_of(name),
+                indexed.folder_of(name),
+                "folder_of({name})"
+            );
+            let mut o_bytes = Vec::new();
+            let mut i_bytes = Vec::new();
+            overlay
+                .open_resource(ResourcePath::new(name).unwrap())
+                .unwrap()
+                .unwrap()
+                .read_to_end(&mut o_bytes)
+                .unwrap();
+            indexed
+                .open_resource(ResourcePath::new(name).unwrap())
+                .unwrap()
+                .unwrap()
+                .read_to_end(&mut i_bytes)
+                .unwrap();
+            assert_eq!(o_bytes, i_bytes, "open_resource({name})");
+            let (mut o_arch, mut i_arch) = (HashMap::new(), HashMap::new());
+            assert_eq!(
+                overlay.file_fingerprint(name, &mut o_arch),
+                indexed.file_fingerprint(name, &mut i_arch),
+                "file_fingerprint({name})"
+            );
         }
         assert!(!overlay.contains("assets/minecraft/hidden.txt"));
         assert!(!indexed.contains("assets/minecraft/hidden.txt"));
@@ -1624,6 +1689,24 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            overlay
+                .read_head("assets/minecraft/hidden.txt", 4)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(
+            overlay
+                .open_resource(ResourcePath::new("assets/minecraft/hidden.txt").unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(overlay.folder_of("assets/minecraft/hidden.txt"), None);
+        assert_eq!(
+            overlay.file_fingerprint("assets/minecraft/hidden.txt", &mut HashMap::new()),
+            None
         );
         let overlay_stack: Vec<_> = overlay
             .stack("assets/minecraft/lang/en_us.json")
