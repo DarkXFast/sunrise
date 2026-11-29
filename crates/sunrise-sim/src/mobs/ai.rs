@@ -5442,11 +5442,21 @@ fn check_despawn(m: &mut Mob, w: &MobWorld) -> bool {
         mod_api::Despawn::Deny => return true,
         _ => {}
     }
+    check_despawn_at(m, w.difficulty.effective == 0.0, w.nearest_player)
+}
+/// Distance, peaceful, and idle-timeout portion of `Mob.checkDespawn`.
+fn check_despawn_at(m: &mut Mob, peaceful: bool, nearest_player: Option<Vec3>) -> bool {
     // Mob.checkDespawn discards disallowed types even when persistent or NoAI.
-    if w.difficulty.effective == 0.0 && !m.kind.allowed_in_peaceful() {
+    if peaceful && !m.kind.allowed_in_peaceful() {
         return false;
     }
-    let Some(p) = w.nearest_player else {
+    // WitherBoss.checkDespawn: outside the Peaceful discard it only clears
+    // noActionTime: no player distance, no removeWhenFarAway, no nextInt(800).
+    if m.species() == Species::Wither {
+        m.ai.no_action_time = 0;
+        return true;
+    }
+    let Some(p) = nearest_player else {
         return true;
     };
     let d = m.distance_sqr(p);
@@ -5491,8 +5501,7 @@ fn feline_removed_when_far(s: Species, tamed: bool, ticks: u32) -> bool {
 }
 /// The types whose `removeWhenFarAway` is always false (`Villager`,
 /// `WanderingTrader`, `AbstractGolem`: iron, snow and copper golems and
-/// shulkers; `Allay`, `Warden`), and the wither, whose `checkDespawn` never
-/// removes it for distance.
+/// shulkers; `Allay`, `Warden`).
 fn never_removed_when_far(s: Species) -> bool {
     matches!(
         s,
@@ -5504,7 +5513,6 @@ fn never_removed_when_far(s: Species) -> bool {
             | Species::Shulker
             | Species::Allay
             | Species::Warden
-            | Species::Wither
     )
 }
 /// The ambient, hurt and death sounds of species that pick them by state
@@ -6629,6 +6637,82 @@ mod despawn_tests {
             // A name is not persistence for anything else.
             assert!(!checked("minecraft:zombie", Some("Bubbles")));
         });
+    }
+
+    fn kind_of(species: Species, category: &str) -> std::sync::Arc<crate::mobs::MobType> {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.species = species;
+        kind.id = format!("minecraft:{species:?}").to_ascii_lowercase();
+        kind.category = category.into();
+        kind.flags = Default::default();
+        std::sync::Arc::new(kind)
+    }
+
+    #[test]
+    fn a_wither_clears_its_idle_time_without_a_despawn_roll() {
+        // (a) Wither 40 blocks from player: resets no_action_time and does not draw nextInt(800).
+        let mut m = Mob::new(
+            1,
+            kind_of(Species::Wither, "monster"),
+            Vec3::new(0.0, 64.0, 0.0),
+            0.0,
+        );
+        m.ai.no_action_time = 601;
+        let mut before = m.random.clone();
+        assert!(check_despawn_at(
+            &mut m,
+            false,
+            Some(Vec3::new(40.0, 64.0, 0.0))
+        ));
+        assert_eq!(m.ai.no_action_time, 0);
+        assert_eq!(
+            m.random.next_int(),
+            before.next_int(),
+            "no nextInt(800) draw"
+        );
+
+        // (b) Wither with no player at all still resets no_action_time.
+        m.ai.no_action_time = 601;
+        assert!(check_despawn_at(&mut m, false, None));
+        assert_eq!(m.ai.no_action_time, 0);
+
+        // (c) Wither 200 blocks away (past 128) survives.
+        m.ai.no_action_time = 0;
+        assert!(check_despawn_at(
+            &mut m,
+            false,
+            Some(Vec3::new(200.0, 64.0, 0.0))
+        ));
+
+        // Peaceful discard runs before the Wither's no_action_time reset.
+        let mut peaceful_kind = (*kind_of(Species::Wither, "monster")).clone();
+        peaceful_kind.flags.not_in_peaceful = true;
+        let mut mp = Mob::new(
+            3,
+            std::sync::Arc::new(peaceful_kind),
+            Vec3::new(0.0, 64.0, 0.0),
+            0.0,
+        );
+        mp.ai.no_action_time = 601;
+        assert!(!check_despawn_at(&mut mp, true, None));
+
+        // (d) Zombie control at 40 blocks: keeps no_action_time and draws nextInt(800) once.
+        let mut z = Mob::new(
+            2,
+            kind_of(Species::Zombie, "monster"),
+            Vec3::new(0.0, 64.0, 0.0),
+            0.0,
+        );
+        z.ai.no_action_time = 601;
+        let mut expected = z.random.clone();
+        let _ = expected.next_int_bound(800);
+        let _ = check_despawn_at(&mut z, false, Some(Vec3::new(40.0, 64.0, 0.0)));
+        assert_eq!(z.ai.no_action_time, 601);
+        assert_eq!(
+            z.random.next_int(),
+            expected.next_int(),
+            "the generic path draws once"
+        );
     }
 }
 
