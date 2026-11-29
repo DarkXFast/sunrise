@@ -86,14 +86,17 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
         }
         // A falling block hanging in the cauldron's cell (`NoGravity`, so it
         // does not land and break there) is lit for 300 ticks;
-        // `FallingBlockEntity.hurtServer` takes no damage and plays nothing,
-        // and it has no `baseTick` to burn the fire down.
+        // `FallingBlockEntity.hurtServer` takes no damage and plays nothing
+        // but marks it hurt (its motion is sent again), and it has no
+        // `baseTick` to burn the fire down.
         Ok("falling_block") => {
             let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
             summon(game, "minecraft:falling_block", 64.5, nbt);
+            assert!(!game.entities.falling[0].sync_velocity);
             assert_eq!(burns(game, ordered_tick), 0);
             assert_eq!(game.entities.falling.len(), 1);
-            assert_eq!(game.entities.falling[0].fire_ticks, 300);
+            let block = &game.entities.falling[0];
+            assert_eq!((block.fire_ticks, block.sync_velocity), (300, true));
         }
         // `AbstractBoat.tick`'s two `applyEffectsFromBlocks` each hurt it for
         // 40: the second breaks it, both with the burn sound.

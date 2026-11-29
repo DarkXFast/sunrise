@@ -1401,6 +1401,43 @@ def vehicle_saved_ground_and_fall():
                        f'/forceload remove {x0} {z0}')
 
 
+def lava_cauldron_entity_contacts():
+    """LavaCauldronBlock.entityInside (LAVA_IGNITE, then Entity.lavaHurt) on the kinds that check lava themselves.
+
+    Each stands in its own filled lava cauldron on a stone floor: an experience orb on the cauldron's floor, a
+    NoGravity falling block hanging in it, a boat and a minecart. Read after summoning, after one tick and after two:
+    whether each is still there, its Fire, and the orb's Health.
+    """
+    x0, y0, z0 = 4224, 300, 4224
+    chunk = [[x0 >> 4, z0 >> 4]]
+    subjects = [('experience_orb', '25', ',Value:1'),
+                ('falling_block', '5', ',BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b'),
+                ('oak_boat', '25', ''),
+                ('minecart', '25', '')]
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    for n, (kind, dy, body) in enumerate(subjects, 1):
+        x, z = x0 + 3 * n, z0 + 4
+        ops += [cmd(f'/setblock {x} {y0} {z} minecraft:lava_cauldron', expect_result=1),
+                cmd(f'/summon {kind} {x}.5 {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1)]
+
+    def reads():
+        for n, (kind, _, _) in enumerate(subjects, 1):
+            entity = f'000030e6-0000-0000-0000-{n:04x}00000001'
+            ops.append(cmd(f'/execute if entity {entity}'))
+            for key in ['Fire'] + (['Health'] if kind == 'experience_orb' else []):
+                ops.append(cmd(f'/execute as {entity} run data get entity @s {key}'))
+
+    reads()
+    for _ in range(2):
+        ops.append({'op': 'tick', 'n': 1})
+        reads()
+    return ops + setup(f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
+                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
+                       f'/forceload remove {x0} {z0}')
+
+
 def ravager_saved_movement_speed():
     """Ravager.aiStep sets the movement_speed base to 0.0 while biting, stunned or roaring, then lerps it back
     toward 0.3. The instance exists only from that first aiStep (AttributeMap.getInstance makes it lazily), and
@@ -9711,6 +9748,7 @@ def groups():
         ('rocket fall distance', rocket_fall_distance()),
         ('vehicle ground and fall', vehicle_ground_and_fall()),
         ('vehicle saved ground and fall', vehicle_saved_ground_and_fall()),
+        ('lava cauldron entity contacts', lava_cauldron_entity_contacts()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         (STAND_LIVING_GROUP, armor_stand_living_counters()),
         ('summon custom name replies', summon_custom_name_replies()),

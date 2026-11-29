@@ -5832,7 +5832,18 @@ pub fn fluid_height(
     p: BlockPos,
     family: sunrise_world::fluid::FluidKind,
 ) -> Option<f64> {
-    let fluid = fluids.fluid(world.block(p.x, p.y, p.z));
+    fluid_height_in(world, fluids, p, world.block(p.x, p.y, p.z), family)
+}
+
+/// [`fluid_height`] for the cell at `p` whose block state the caller already read.
+fn fluid_height_in(
+    world: &World,
+    fluids: &crate::motion::FluidResources,
+    p: BlockPos,
+    state: sunrise_world::registry::BlockStateId,
+    family: sunrise_world::fluid::FluidKind,
+) -> Option<f64> {
+    let fluid = fluids.fluid(state);
     if !fluid.kind().same_family(family) {
         return None;
     }
@@ -5880,11 +5891,21 @@ impl LavaCell {
         fluids: &crate::motion::FluidResources,
         p: BlockPos,
     ) -> Self {
+        let state = world.block(p.x, p.y, p.z);
+        if registry
+            .state(state)
+            .is_some_and(|s| s.name == "minecraft:lava_cauldron")
+        {
+            // `LavaCauldronBlock` keeps the default empty fluid state.
+            return Self {
+                cauldron: true,
+                fluid: None,
+            };
+        }
+        let lava = sunrise_world::fluid::FluidKind::Lava;
         Self {
-            cauldron: registry
-                .state(world.block(p.x, p.y, p.z))
-                .is_some_and(|s| s.name == "minecraft:lava_cauldron"),
-            fluid: fluid_height(world, fluids, p, sunrise_world::fluid::FluidKind::Lava),
+            cauldron: false,
+            fluid: fluid_height_in(world, fluids, p, state, lava),
         }
     }
 }
