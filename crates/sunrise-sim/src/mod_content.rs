@@ -1400,19 +1400,32 @@ pub fn check_jars(root: &Path, jar_store: &Path) -> std::result::Result<(), JarI
 /// Lightweight stamp for code-only / assets-only mod sets (`has_content == false`): the overlay
 /// links `base` untouched and writes only `sunrise-enabled-mods.json` and an empty
 /// `GENERATED_FILES` list, so it needs neither a full executable hash nor hashing mod `assets/`.
+/// When `SUNRISE_COMMIT` is unset (dev/local builds), keys the overlay to the executable's size
+/// and mtime (one `stat` call) so a new local build never serves a stale overlay.
 fn code_only_stamp(
     base: &Path,
     inventory: &sunrise_mod_package::enabled::EnabledMods,
 ) -> Result<String> {
     use sha2::{Digest, Sha256};
     let base = real_base(base)?;
-    let build = crate::save::level_mods::build_commit().unwrap_or(env!("CARGO_PKG_VERSION"));
+    let build = match crate::save::level_mods::build_commit() {
+        Some(commit) => commit.to_owned(),
+        None => {
+            let exe = std::env::current_exe()?;
+            let meta = fs::metadata(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+            let modified = meta
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            format!("exe {} {}", meta.len(), modified.as_nanos())
+        }
+    };
     let resources =
         String::from_utf8_lossy(&fs::read(base.join("sunrise-resources.json"))?).into_owned();
     let parts = [
         "sunrise mod content code-only 1".to_owned(),
         serde_json::to_string(inventory)?,
-        build.to_owned(),
+        build,
         base.display().to_string(),
         resources,
     ];

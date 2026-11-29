@@ -1505,4 +1505,144 @@ mod tests {
         assert_eq!(after.list("data/"), ["data/demo/new.json"]);
         assert!(!fixture.0.join("assets").exists());
     }
+
+    #[test]
+    fn overlay_with_layers_matches_indexed_with_layers_across_reads_and_listings() {
+        let fixture = Fixture::new();
+        let base_dir = fixture.0.join("base");
+        let layer1_dir = fixture.0.join("layer1");
+        let layer2_dir = fixture.0.join("layer2");
+        let write = |root: &Path, rel: &str, bytes: &[u8]| {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        };
+        // Base files: one untouched, one overridden by layer 1, one hidden.
+        write(&base_dir, "assets/minecraft/lang/en_us.json", b"base-lang");
+        write(
+            &base_dir,
+            "assets/minecraft/textures/gui/base.png",
+            b"base-tex",
+        );
+        write(&base_dir, "assets/minecraft/hidden.txt", b"secret");
+        write(&base_dir, "data/minecraft/tags/block/base.json", b"tag");
+
+        // Layer 1 overrides a base file and adds its own file.
+        write(
+            &layer1_dir,
+            "assets/minecraft/lang/en_us.json",
+            b"layer1-lang",
+        );
+        write(&layer1_dir, "assets/mod_a/lang/en_us.json", b"mod-a-lang");
+
+        // Layer 2 overrides layer 1's file and adds a second namespace.
+        write(
+            &layer2_dir,
+            "assets/minecraft/lang/en_us.json",
+            b"layer2-lang",
+        );
+        write(&layer2_dir, "assets/mod_b/textures/icon.png", b"mod-b-icon");
+
+        let base = ResourceSource::directory(base_dir);
+        let l1 = ResourceSource::directory(layer1_dir);
+        let l2 = ResourceSource::directory(layer2_dir);
+
+        let overrides = BTreeMap::from([
+            (
+                "assets/minecraft/lang/en_us.json".to_owned(),
+                Resource::file(l2.clone(), "assets/minecraft/lang/en_us.json".to_owned()),
+            ),
+            (
+                "assets/mod_a/lang/en_us.json".to_owned(),
+                Resource::file(l1.clone(), "assets/mod_a/lang/en_us.json".to_owned()),
+            ),
+            (
+                "assets/mod_b/textures/icon.png".to_owned(),
+                Resource::file(l2.clone(), "assets/mod_b/textures/icon.png".to_owned()),
+            ),
+        ]);
+        let hidden = BTreeSet::from(["assets/minecraft/hidden.txt".to_owned()]);
+        let stacks = BTreeMap::from([(
+            "assets/minecraft/lang/en_us.json".to_owned(),
+            vec![
+                Resource::file(base.clone(), "assets/minecraft/lang/en_us.json".to_owned()),
+                Resource::file(l1.clone(), "assets/minecraft/lang/en_us.json".to_owned()),
+                Resource::file(l2.clone(), "assets/minecraft/lang/en_us.json".to_owned()),
+            ],
+        )]);
+
+        // Equivalent eager indexed source (the old path).
+        let mut flat: BTreeMap<String, Resource> = base
+            .list("")
+            .into_iter()
+            .filter(|name| !hidden.contains(name))
+            .map(|name| (name.clone(), Resource::file(base.clone(), name)))
+            .collect();
+        flat.extend(overrides.clone());
+        let indexed = ResourceSource::indexed_with_layers(flat, stacks.clone(), None);
+        let overlay = ResourceSource::overlay_with_layers(base, overrides, hidden, stacks, None);
+
+        for prefix in [
+            "",
+            "assets/",
+            "assets/minecraft/",
+            "assets/mod_a/",
+            "assets/mod_b/",
+            "data/",
+            "missing/",
+        ] {
+            assert_eq!(
+                overlay.list(prefix),
+                indexed.list(prefix),
+                "list({prefix:?})"
+            );
+        }
+        assert_eq!(
+            overlay.list_under("assets", &["lang", "textures"]),
+            indexed.list_under("assets", &["lang", "textures"])
+        );
+        assert_eq!(
+            overlay.list_under("data", &["tags"]),
+            indexed.list_under("data", &["tags"])
+        );
+        assert_eq!(overlay.namespaces("assets"), indexed.namespaces("assets"));
+        for name in [
+            "assets/minecraft/lang/en_us.json",
+            "assets/minecraft/textures/gui/base.png",
+            "assets/mod_a/lang/en_us.json",
+            "assets/mod_b/textures/icon.png",
+            "data/minecraft/tags/block/base.json",
+        ] {
+            assert!(overlay.contains(name));
+            assert_eq!(overlay.read(name).unwrap(), indexed.read(name).unwrap());
+        }
+        assert!(!overlay.contains("assets/minecraft/hidden.txt"));
+        assert!(!indexed.contains("assets/minecraft/hidden.txt"));
+        assert_eq!(
+            overlay
+                .read("assets/minecraft/hidden.txt")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        let overlay_stack: Vec<_> = overlay
+            .stack("assets/minecraft/lang/en_us.json")
+            .into_iter()
+            .map(|r| r.read().unwrap())
+            .collect();
+        let indexed_stack: Vec<_> = indexed
+            .stack("assets/minecraft/lang/en_us.json")
+            .into_iter()
+            .map(|r| r.read().unwrap())
+            .collect();
+        assert_eq!(overlay_stack, indexed_stack);
+        assert_eq!(
+            overlay_stack,
+            vec![
+                b"base-lang".to_vec(),
+                b"layer1-lang".to_vec(),
+                b"layer2-lang".to_vec(),
+            ]
+        );
+    }
 }
