@@ -44,8 +44,21 @@ a telemetry placeholder or an official-build promotion in the options screen.
 | Play with Friends | hosting: `game/friends.rs`, `game/friends/screen.rs`; joining: crate `sunrise-friends` (`game`) | hosting: the `friends` feature (`game/friends_off.rs` stands in); joining: only the official executable registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The anonymous "I'm playing" ping | crate `sunrise-heartbeat` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The performance overlay (frames per second, frame times and their graph) and its Performance Overlay row on Sunrise Settings' Gameplay page | crate `sunrise-perf-overlay` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
+| Sunrise's own settings: `sunrise-extras.txt` (every extra, PvP & HUD, the shader pack key K) and `sunrise-graphics.txt` (far terrain, TAA, FXAA, HDR, shader packs, culling, budgets) | `settings.rs` (`Settings::load` and `save`), `extras.rs` (`Extras::vanilla`), `graphics.rs` (`Graphics::vanilla_effective`) | none applies: each stays at its vanilla value whatever the file says, no renderer override takes effect even with a renderer-controls mod linked, no shader pack runs, vanilla's graphics backend is options.txt's `preferredGraphicsBackend`, and the files stay on disk byte for byte, never written, for a build with the extras (`tests/vanilla_settings.rs`) |
+| `--pregen`, `SUNRISE_SHADER_PACK`, `SUNRISE_HDR_OUTPUT`, `SUNRISE_FLAT_DRAWS`, `SUNRISE_VISBUFFER` | `cut_layout/game.rs` (`run_with`), `shader_packs.rs`, `gfx/hdr.rs`, `gfx/renderer_construction.rs`, `gfx/visbuffer.rs` | ignored (`--pregen` says so) |
+| Sunrise's pages through `sunrise-ctl options` (shader packs, extras, Sunrise Settings, agent; the mod platform's Mods pages stay open) | `game/runtime/control.rs`, `options_ui.rs` (`Page::is_vanilla`) | refused |
 
 Credits & Attribution then says where the official build is (`sunrise.plain.official`).
+
+The mod list (`sunrise-mods.txt`: which mods are on, and their keys) is the mod platform's, not an extra: every
+build that can load mods reads and writes it, with or without the feature.
+
+Shader packs and HDR are extras because they change the picture, like far terrain, TAA, FXAA and
+Fullbright. A resource pack's core shaders (`assets/minecraft/shaders/core/`) are vanilla's own
+mechanism and still apply in a build without the feature.
+
+`options_ui::SUNRISE_EXTRAS` is said first thing in `entry::prepare`, before any setting or launch
+argument is read. The Extras code itself is still compiled into such a build; it stays inert.
 
 `grep -rn sunrise-extras crates/` lists every gate. Apart from the `friends` feature above, the gates
 are `cfg!(feature = "sunrise-extras")`: both sides compile in every build, so no stub has to follow
@@ -56,12 +69,9 @@ gate guards.
 
 - The launcher (`https://github.com/sunrise-org/sunrise-launcher`) holds its themes, the telemetry consent and updates. A build of the game alone has none of them; without the
   launcher's consent the game keeps no crash or performance report (docs/telemetry.md).
-- The graphics screen's dynamic lights and hiding block-break particles: renderer
-  options, off by default (docs/extras.md). A `sunrise-extras.txt` left by an official install is
-  still read.
 - The mod runtime: nothing installs a mod without the launcher, so it stays idle.
 - The `sunrise` brand reply to a Sunrise server, for its protocol extensions (`net.rs`).
-- Agent control (`--control`, `sunrise-ctl`), controllers, HDR, shader packs.
+- Agent control (`--control`, `sunrise-ctl`), with vanilla's pages only, and controllers.
 
 ## Microsoft sign-in in a fork
 

@@ -121,6 +121,15 @@ fn bool_text(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 impl Extras {
+    /// What a game built without `sunrise-extras` uses, whatever the file says: every extra off,
+    /// no key of its own (not even the shader pack toggle), and the file never written.
+    pub fn vanilla() -> Self {
+        Self {
+            shader_pack_key: "key.keyboard.unknown".into(),
+            keep_file: true,
+            ..Self::default()
+        }
+    }
     pub fn load(dir: &Path) -> Self {
         let (text, keep) = Self::read_text(dir);
         Self::from_text(&text, keep)

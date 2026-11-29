@@ -32,6 +32,8 @@ extras stay out of the way of other input and options work.
 `sunrise-extras.txt` beside `options.txt`, in the same `key:value` format as
 `sunrise-graphics.txt`. `options.txt` is untouched, so a vanilla client can share
 the folder. Unknown or broken lines fall back to the defaults.
+A game built without the `sunrise-extras` feature reads neither file and never
+writes them: every extra stays off whatever the file says ([forking.md](forking.md)).
 
 Extras' keys (the sort key) are Sunrise settings stored in that file and bound on
 Sunrise Settings' Gameplay page, not in vanilla's Key Binds screen: Sunrise has no Sunrise category

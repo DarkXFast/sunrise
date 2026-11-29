@@ -913,10 +913,15 @@ impl Graphics {
     /// Effective graphics settings when no extended renderer-controls mod is active:
     /// vanilla-exact defaults for every non-vanilla option, while preserving vanilla's
     /// `preferredGraphicsBackend` (`api`), staying shader-pack settings (`shader_pack`,
-    /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines.
+    /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines. A game built without
+    /// `sunrise-extras` keeps no shader pack: shader packs change the picture, so they are an
+    /// extra (docs/forking.md); a resource pack's core shaders still apply, as in vanilla.
     pub fn vanilla_effective(saved: &Self) -> Self {
         let mut g = Self::default();
         g.copy_vanilla_fields_from(saved);
+        if !crate::options_ui::sunrise_extras() {
+            g.shader_pack = Self::default().shader_pack;
+        }
         g
     }
     /// Clamp every bounded numeric field to the engine's own limits (shared between
@@ -1200,6 +1205,10 @@ impl Graphics {
     /// The settings stores of this file follow these lines (`sunrise_hooks::settings`).
     pub fn save(&self, dir: &Path) {
         use sunrise_hooks::settings::engine;
+        // A game built without `sunrise-extras` never writes the file (`Settings::load`).
+        if !crate::options_ui::sunrise_extras() {
+            return;
+        }
         let mut text = self.serialize();
         let mut stores = String::new();
         engine::append(FILE, &mut stores);

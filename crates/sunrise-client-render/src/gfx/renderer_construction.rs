@@ -2075,7 +2075,8 @@ impl Renderer {
             let min_sections = if flat::is_broken_intel_vulkan(&info)
                 || flat::is_adreno_dx12(&info)
                 || info.backend == wgpu::Backend::Metal
-                || std::env::var("SUNRISE_FLAT_DRAWS").as_deref() == Ok("1")
+                || (std::env::var("SUNRISE_FLAT_DRAWS").as_deref() == Ok("1")
+                    && crate::options_ui::sunrise_extras())
             {
                 0
             } else if flat::for_vanilla(&info) {

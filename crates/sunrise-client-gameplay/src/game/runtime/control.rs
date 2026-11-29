@@ -1261,7 +1261,8 @@ impl crate::game::ClientGame<'_> {
             }
             "options" => {
                 use sunrise_client::options_ui::Page;
-                let page = match words.get(1).copied().unwrap_or("main") {
+                let name = words.get(1).copied().unwrap_or("main");
+                let page = match name {
                     "main" => Page::Main,
                     "video" => Page::Video,
                     "sound" => Page::Sound,
@@ -1281,6 +1282,17 @@ impl crate::game::ClientGame<'_> {
                     "agent" => Page::Agent,
                     other => return Err(format!("unknown options page {other}").into()),
                 };
+                // The extras' pages a build without `sunrise-extras` hides stay closed to agents too; the
+                // mod platform's pages are not extras.
+                if !sunrise_client::options_ui::sunrise_extras()
+                    && !page.is_vanilla()
+                    && !page.is_mod_platform()
+                {
+                    return Err(format!(
+                        "the {name} page is a Sunrise extra, and this build has none"
+                    )
+                    .into());
+                }
                 if self.client.screen == Screen::Playing && self.client.title.0.is_none() {
                     self.capture(false);
                 }

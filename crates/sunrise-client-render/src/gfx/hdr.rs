@@ -53,7 +53,11 @@ const NAMES: [(Output, &str); 2] = [(Output::Pq, "pq"), (Output::ScRgb, "scrgb")
 /// The HDR output `caps` can present: HDR10 where offered, else scRGB.
 /// `SUNRISE_HDR_OUTPUT=pq` or `scrgb` allows only that one.
 pub fn output(caps: &wgpu::SurfaceCapabilities) -> Option<Output> {
-    pick(caps, std::env::var("SUNRISE_HDR_OUTPUT").ok().as_deref())
+    // A Sunrise switch: a game built without `sunrise-extras` reads none.
+    let only = std::env::var("SUNRISE_HDR_OUTPUT")
+        .ok()
+        .filter(|_| crate::options_ui::sunrise_extras());
+    pick(caps, only.as_deref())
 }
 fn pick(caps: &wgpu::SurfaceCapabilities, only: Option<&str>) -> Option<Output> {
     NAMES

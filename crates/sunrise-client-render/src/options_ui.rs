@@ -48,10 +48,12 @@ fn tr(key: &str) -> Text {
 }
 
 /// False only in a game built without the `sunrise-extras` feature (docs/forking.md), which says
-/// so once at startup: the Options screen then has vanilla's Telemetry Data slot instead of
-/// Sunrise Settings and Mods, and Credits & Attribution names the official build.
+/// so first thing at startup, before any setting is read: the Options screen then has vanilla's
+/// Telemetry Data slot instead of Sunrise Settings and Mods, Credits & Attribution names the
+/// official build, and none of Sunrise's own settings, keys, launch arguments or switches act
+/// (`Settings::load`).
 pub static SUNRISE_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-fn sunrise_extras() -> bool {
+pub fn sunrise_extras() -> bool {
     SUNRISE_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
 }
 /// `text` cut into lines of at most `width` characters, at spaces where it has them.
@@ -1385,6 +1387,33 @@ pub enum Page {
 }
 
 impl Page {
+    /// Whether this page is the mod platform's (the Mods screen and a mod's own pages), which is not
+    /// an extra: a game built without `sunrise-extras` still loads mods.
+    pub fn is_mod_platform(self) -> bool {
+        matches!(self, Page::Mods | Page::NativeMod(_) | Page::Added(_))
+    }
+    /// Whether vanilla's Options has this page. A game built without `sunrise-extras` opens no
+    /// other page but the mod platform's ([`Self::is_mod_platform`]): the rest are Sunrise's extras
+    /// (its settings, shader packs, HDR calibration, music).
+    pub fn is_vanilla(self) -> bool {
+        matches!(
+            self,
+            Page::Main
+                | Page::Video
+                | Page::Sound
+                | Page::Controls
+                | Page::KeyBinds
+                | Page::Mouse
+                | Page::Chat
+                | Page::Accessibility
+                | Page::Language
+                | Page::Font
+                | Page::Packs
+                | Page::Credits
+                | Page::Skin
+                | Page::Online
+        )
+    }
     /// Vanilla screen identity reported on `ScreenView.id` for this Options page.
     ///
     /// Actual vanilla Options subscreens have distinct identities so `screen_opening`,

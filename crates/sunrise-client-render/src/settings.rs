@@ -277,10 +277,16 @@ impl Settings {
             .map_or(-1, |i| i as i32)
     }
     pub fn load(path: &Path) -> Self {
-        let (extras_text, keep_extras) = path
+        // A game built without `sunrise-extras` reads neither of the Extras' own files (the Extras
+        // and the graphics): each stays at its vanilla value, and the files stay on disk as they are
+        // for a build with the extras (`save` leaves them too). The mod list is read below in
+        // every build.
+        let own = path
             .parent()
-            .map_or((String::new(), false), crate::extras::Extras::read_text);
-        let graphics_text = path.parent().and_then(|dir| {
+            .filter(|_| crate::options_ui::sunrise_extras());
+        let (extras_text, keep_extras) =
+            own.map_or((String::new(), false), crate::extras::Extras::read_text);
+        let graphics_text = own.and_then(|dir| {
             sunrise_hooks::settings::engine::read(&dir.join(crate::graphics::FILE))
                 .ok()
                 .flatten()
@@ -289,7 +295,7 @@ impl Settings {
         // The settings stores of the crates above the engine: their lines of `sunrise-extras.txt`
         // and `sunrise-graphics.txt`, or of their own files (docs/layers.md, "Platform
         // registries"). First, as the graphics settings below may be saved again with them.
-        sunrise_hooks::settings::engine::load(&mut |file| match path.parent() {
+        sunrise_hooks::settings::engine::load(&mut |file| match own {
             _ if file == crate::extras::FILE => Some(extras_text.clone()),
             _ if file == crate::graphics::FILE => graphics_text.clone(),
             Some(dir) => sunrise_hooks::settings::engine::read(&dir.join(file))
@@ -298,8 +304,7 @@ impl Settings {
                 .map(|read| read.text),
             None => None,
         });
-        let sunrise = path
-            .parent()
+        let sunrise = own
             .map(|dir| {
                 crate::graphics::Graphics::load_text(
                     dir,
@@ -308,8 +313,14 @@ impl Settings {
             })
             .unwrap_or_default();
         crate::mipmap::set_dither_cutouts(sunrise.dither_cutout_mips);
-        let extras = crate::extras::Extras::from_text(&extras_text, keep_extras);
+        let extras = match own {
+            Some(_) => crate::extras::Extras::from_text(&extras_text, keep_extras),
+            None if !crate::options_ui::sunrise_extras() => crate::extras::Extras::vanilla(),
+            None => crate::extras::Extras::default(),
+        };
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
+        // The mod list (which mods are on, and their keys) is the mod platform's, not an extra: every build that can
+        // load mods reads it, with or without `sunrise-extras` (docs/forking.md).
         let mods = path
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
@@ -334,6 +345,16 @@ impl Settings {
                 ..Self::default()
             },
         };
+        // Without `sunrise-extras` vanilla's backend choice is options.txt's, as in vanilla:
+        // `sunrise-graphics.txt`, where a build with the extras keeps it, is not read.
+        if !crate::options_ui::sunrise_extras() {
+            settings.sunrise.api = match settings.file.name("preferredGraphicsBackend").as_str() {
+                "opengl" => crate::graphics::GraphicsApi::OpenGl,
+                "vulkan" => crate::graphics::GraphicsApi::Vulkan,
+                _ => crate::graphics::GraphicsApi::Auto,
+            };
+            settings.sunrise_saved.api = settings.sunrise.api;
+        }
         settings.render_distance_saved = settings.render_distance;
         settings.render_distance_edited = false;
         settings.render_overrides_active = true;
@@ -657,6 +678,9 @@ impl Settings {
     }
     /// Pure state update for the startup effective-mod gate (no process-global side effects).
     pub fn gate_render_overrides(&mut self, active: bool) {
+        // A game built without `sunrise-extras` takes no renderer override, even from a fork
+        // that links a renderer-controls mod.
+        let active = active && crate::options_ui::sunrise_extras();
         self.render_overrides_active = active;
         if active {
             self.sunrise = self.sunrise_saved.clone();
@@ -683,7 +707,18 @@ impl Settings {
         if let Err(e) = fs::write(path, self.serialize()) {
             log::warn!("Sunrise: options.txt is not saved: {e}");
         }
+        // The mod list is the mod platform's, so every build writes it; the Extras' and the graphics files only a
+        // build with `sunrise-extras` writes, so without it they stay as they are.
         if let Some(dir) = path.parent() {
+            let shared = crate::logging::shared_dir(dir);
+            if let Err(e) = self.mods.save(&shared) {
+                log::warn!("Sunrise: {} is not saved: {e}", crate::mod_list::FILE);
+            }
+        }
+        if let Some(dir) = path
+            .parent()
+            .filter(|_| crate::options_ui::sunrise_extras())
+        {
             if self.render_overrides_active {
                 self.sunrise.save(dir);
             } else {
@@ -697,9 +732,6 @@ impl Settings {
                 &[crate::extras::FILE, crate::graphics::FILE],
             ) {
                 log::warn!("Sunrise: {file} is not saved: {e}");
-            }
-            if let Err(e) = self.mods.save(&crate::logging::shared_dir(dir)) {
-                log::warn!("Sunrise: {} is not saved: {e}", crate::mod_list::FILE);
             }
         }
     }

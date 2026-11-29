@@ -117,6 +117,11 @@ required-features = ["audio", "test-support"]
 name = "standard_pack_gpu_entities"
 path = "tests/standard_pack_gpu_entities.rs"
 
+# Says the game was built without `sunrise-extras`, a process-wide switch.
+[[test]]
+name = "vanilla_settings"
+path = "tests/vanilla_settings.rs"
+
 [[example]]
 name = "standard_pack_gpu_entities"
 path = "examples/standard_pack_gpu_entities.rs"
