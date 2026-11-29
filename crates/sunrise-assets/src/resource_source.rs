@@ -79,6 +79,16 @@ enum Storage {
         Arc<[(String, ResourceSource)]>,
         Option<ResourceSource>,
     ),
+    /// Sparse overlay over `base`: holds only overriding/merged files, hidden
+    /// names, and stacked layers without walking or cloning `base` (matching
+    /// vanilla `MultiPackResourceManager` / `FallbackResourceManager`).
+    Overlay {
+        base: ResourceSource,
+        overrides: BTreeMap<String, Resource>,
+        hidden: BTreeSet<String>,
+        layers: BTreeMap<String, Vec<Resource>>,
+        raw: Option<ResourceSource>,
+    },
 }
 
 fn check_server_resource(name: &str) -> io::Result<()> {
@@ -158,6 +168,7 @@ impl std::fmt::Debug for ResourceSource {
             Storage::Archive(_) => "Archive",
             Storage::Prefix { .. } => "Prefix",
             Storage::Index(..) => "Index",
+            Storage::Overlay { .. } => "Overlay",
             Storage::Fixed { .. } => "Fixed",
         };
         f.debug_tuple("ResourceSource").field(&kind).finish()
@@ -349,6 +360,16 @@ impl ResourceSource {
                 collect(archive.names().filter(|name| stays_inside(name)), top)
             }
             Storage::Index(files, ..) => collect(files.keys().map(String::as_str), top),
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } if hidden.is_empty() => {
+                let mut names: BTreeSet<String> = base.namespaces(top).into_iter().collect();
+                names.extend(collect(overrides.keys().map(String::as_str), top));
+                names.into_iter().collect()
+            }
             _ => collect(
                 self.list(&format!("{top}/")).iter().map(String::as_str),
                 top,
@@ -385,10 +406,27 @@ impl ResourceSource {
     ) -> Self {
         Self::from(Storage::Index(files, layers, Arc::from([]), raw))
     }
+    /// A sparse overlay over `base` holding only overriding files, hidden names,
+    /// and stacked layers without walking or cloning `base`.
+    pub fn overlay_with_layers(
+        base: Self,
+        overrides: BTreeMap<String, Resource>,
+        hidden: BTreeSet<String>,
+        layers: BTreeMap<String, Vec<Resource>>,
+        raw: Option<Self>,
+    ) -> Self {
+        Self::from(Storage::Overlay {
+            base,
+            overrides,
+            hidden,
+            layers,
+            raw,
+        })
+    }
     /// The original pack winners, before rendering merges and runtime textures.
     pub fn raw_pack_files(&self) -> &Self {
         match self.0.as_ref() {
-            Storage::Index(.., Some(raw)) => raw,
+            Storage::Index(.., Some(raw)) | Storage::Overlay { raw: Some(raw), .. } => raw,
             _ => self,
         }
     }
@@ -403,6 +441,7 @@ impl ResourceSource {
     pub fn named_sources(&self) -> &[(String, ResourceSource)] {
         match self.0.as_ref() {
             Storage::Index(_, _, sources, _) => sources,
+            Storage::Overlay { base, .. } => base.named_sources(),
             _ => &[],
         }
     }
@@ -416,6 +455,20 @@ impl ResourceSource {
                 Some(layers) => layers.clone(),
                 None => files.get(name).cloned().into_iter().collect(),
             },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                layers,
+                ..
+            } => match layers.get(name) {
+                Some(layers) => layers.clone(),
+                None => match overrides.get(name) {
+                    Some(file) => vec![file.clone()],
+                    None if hidden.contains(name) => Vec::new(),
+                    None => base.stack(name),
+                },
+            },
             _ if self.contains(name) => vec![Resource::file(self.clone(), name.to_owned())],
             _ => Vec::new(),
         }
@@ -423,7 +476,7 @@ impl ResourceSource {
     /// The layers of the names an index keeps them for ([`ResourceSource::indexed_with_layers`]).
     pub fn layers(&self) -> Option<&BTreeMap<String, Vec<Resource>>> {
         match self.0.as_ref() {
-            Storage::Index(_, layers, ..) => Some(layers),
+            Storage::Index(_, layers, ..) | Storage::Overlay { layers, .. } => Some(layers),
             _ => None,
         }
     }
@@ -437,25 +490,16 @@ impl ResourceSource {
                 self.1.clone(),
             );
         }
-        let mut index: BTreeMap<_, _> = self
-            .list("")
-            .into_iter()
-            .map(|name| (name.clone(), Resource::file(self.clone(), name)))
-            .collect();
-        index.extend(files);
         let layers = self.layers().cloned().unwrap_or_default();
-        let sources = match self.0.as_ref() {
-            Storage::Index(_, _, sources, _) => sources.clone(),
-            _ => Arc::from([]),
-        };
         let memo = self.1.lock().unwrap_or_else(|e| e.into_inner()).clone();
         Self(
-            Arc::new(Storage::Index(
-                index,
+            Arc::new(Storage::Overlay {
+                base: self.clone(),
+                overrides: files,
+                hidden: BTreeSet::new(),
                 layers,
-                sources,
-                Some(self.raw_pack_files().clone()),
-            )),
+                raw: Some(self.raw_pack_files().clone()),
+            }),
             Arc::new(std::sync::Mutex::new(memo)),
         )
     }
@@ -543,6 +587,20 @@ impl ResourceSource {
                 .get(name)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                 .read(),
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => {
+                if let Some(file) = overrides.get(name) {
+                    file.read()
+                } else if hidden.contains(name) {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                } else {
+                    base.read(name)
+                }
+            }
         }
     }
     /// Open a relative resource path. Directory and archive backends stream it;
@@ -590,6 +648,25 @@ impl ResourceSource {
                 }
                 None => Ok(None),
             },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => match overrides.get(name).map(|file| &file.0) {
+                Some(ResourceStorage::Bytes(bytes)) => Ok(Some(Box::new(bytes.as_ref()))),
+                Some(ResourceStorage::File { source, name }) => {
+                    let path = ResourcePath::new(name).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "unsafe indexed resource name")
+                    })?;
+                    let reader = source
+                        .open_resource(path)?
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?;
+                    Ok(Some(reader))
+                }
+                None if hidden.contains(name) => Ok(None),
+                None => base.open_resource(ResourcePath(name)),
+            },
         }
     }
     /// The folder that supplies `name`, following an index to the layer its
@@ -608,6 +685,17 @@ impl ResourceSource {
             Storage::Index(files, ..) => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.folder_of(name),
                 ResourceStorage::Bytes(_) => None,
+            },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => match overrides.get(name) {
+                Some(Resource(ResourceStorage::File { source, name })) => source.folder_of(name),
+                Some(Resource(ResourceStorage::Bytes(_))) => None,
+                None if hidden.contains(name) => None,
+                None => base.folder_of(name),
             },
         }
     }
@@ -640,6 +728,23 @@ impl ResourceSource {
             {
                 ResourceStorage::File { source, name } => source.copy_to(name, out, budget),
                 ResourceStorage::Bytes(bytes) => copy_resource_bytes(bytes, out, budget),
+            },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => match overrides.get(name) {
+                Some(Resource(ResourceStorage::File { source, name })) => {
+                    source.copy_to(name, out, budget)
+                }
+                Some(Resource(ResourceStorage::Bytes(bytes))) => {
+                    copy_resource_bytes(bytes, out, budget)
+                }
+                None if hidden.contains(name) => {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                }
+                None => base.copy_to(name, out, budget),
             },
             Storage::Fixed { names, read, .. } => {
                 copy_resource_bytes(&read_fixed(names, read.as_ref(), name, None)?, out, budget)
@@ -684,6 +789,23 @@ impl ResourceSource {
                     [..bytes.len().min(usize::try_from(max).unwrap_or(usize::MAX))]
                     .to_vec()),
             },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => match overrides.get(name) {
+                Some(Resource(ResourceStorage::File { source, name })) => {
+                    source.read_head(name, max)
+                }
+                Some(Resource(ResourceStorage::Bytes(bytes))) => Ok(bytes
+                    [..bytes.len().min(usize::try_from(max).unwrap_or(usize::MAX))]
+                    .to_vec()),
+                None if hidden.contains(name) => {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                }
+                None => base.read_head(name, max),
+            },
         }
     }
     /// Whether a resource exists, without inflating an archive entry.
@@ -704,6 +826,12 @@ impl ResourceSource {
             Storage::Archive(archive) => archive.contains(name),
             Storage::Prefix { source, prefix } => source.contains(&format!("{prefix}{name}")),
             Storage::Index(files, ..) => files.contains_key(name),
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => overrides.contains_key(name) || (!hidden.contains(name) && base.contains(name)),
             Storage::Fixed { names, .. } => {
                 names.binary_search_by(|n| n.as_str().cmp(name)).is_ok()
             }
@@ -738,6 +866,20 @@ impl ResourceSource {
                     .get(name)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                     .read_limited(max);
+            }
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => {
+                if let Some(file) = overrides.get(name) {
+                    return file.read_limited(max);
+                }
+                if hidden.contains(name) {
+                    return Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()));
+                }
+                return base.read_limited(name, max);
             }
         };
         if bytes.len() as u64 > max {
@@ -794,6 +936,25 @@ impl ResourceSource {
                 .range(prefix.to_owned()..)
                 .map_while(|(name, _)| name.starts_with(prefix).then(|| name.clone()))
                 .collect(),
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => {
+                let mut out: BTreeSet<String> = base
+                    .list(prefix)
+                    .into_iter()
+                    .filter(|name| !hidden.contains(name))
+                    .collect();
+                for (name, _) in overrides.range(prefix.to_owned()..) {
+                    if !name.starts_with(prefix) {
+                        break;
+                    }
+                    out.insert(name.clone());
+                }
+                out.into_iter().collect()
+            }
         }
     }
     /// Namespace/kind listing. Folder layers visit only the requested kinds;
@@ -803,6 +964,17 @@ impl ResourceSource {
         if !stays_inside(top) || kinds.iter().any(|kind| !stays_inside(kind)) {
             return Vec::new();
         }
+        let matches_kind = |name: &str| {
+            name.strip_prefix(top)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .and_then(|rest| rest.split_once('/'))
+                .is_some_and(|(_, rest)| {
+                    kinds.iter().any(|kind| {
+                        rest.strip_prefix(kind)
+                            .is_some_and(|tail| tail.starts_with('/'))
+                    })
+                })
+        };
         match self.0.as_ref() {
             Storage::Directory(root) => {
                 let Ok(entries) = fs::read_dir(root.join(top)) else {
@@ -819,20 +991,32 @@ impl ResourceSource {
                 out.sort();
                 out
             }
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => {
+                let mut out: BTreeSet<String> = base
+                    .list_under(top, kinds)
+                    .into_iter()
+                    .filter(|name| !hidden.contains(name))
+                    .collect();
+                let prefix = format!("{top}/");
+                for (name, _) in overrides.range(prefix.clone()..) {
+                    if !name.starts_with(&prefix) {
+                        break;
+                    }
+                    if matches_kind(name) {
+                        out.insert(name.clone());
+                    }
+                }
+                out.into_iter().collect()
+            }
             _ => self
                 .list(&format!("{top}/"))
                 .into_iter()
-                .filter(|name| {
-                    name.strip_prefix(top)
-                        .and_then(|rest| rest.strip_prefix('/'))
-                        .and_then(|rest| rest.split_once('/'))
-                        .is_some_and(|(_, rest)| {
-                            kinds.iter().any(|kind| {
-                                rest.strip_prefix(kind)
-                                    .is_some_and(|tail| tail.starts_with('/'))
-                            })
-                        })
-                })
+                .filter(|name| matches_kind(name))
                 .collect(),
         }
     }
@@ -888,6 +1072,23 @@ impl ResourceSource {
                     bytes.hash(&mut hash);
                     Some(hash.finish())
                 }
+            },
+            Storage::Overlay {
+                base,
+                overrides,
+                hidden,
+                ..
+            } => match overrides.get(name) {
+                Some(Resource(ResourceStorage::File { source, name })) => {
+                    source.file_fingerprint(name, archives)
+                }
+                Some(Resource(ResourceStorage::Bytes(bytes))) => {
+                    let mut hash = DefaultHasher::new();
+                    bytes.hash(&mut hash);
+                    Some(hash.finish())
+                }
+                None if hidden.contains(name) => None,
+                None => base.file_fingerprint(name, archives),
             },
         }
     }
