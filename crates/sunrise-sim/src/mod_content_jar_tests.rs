@@ -500,18 +500,11 @@ fn assets_only_mod_skips_table_rebuild_and_serves_its_assets() {
     // `needs_known_components` is false for assets-only content and true once an item or
     // item-bearing block is declared (shared with `validate_components`).
     assert!(!super::super::needs_known_components(&lang_mod.content));
-    let mut with_item = lang_mod.content.clone();
-    with_item.items.push(sunrise_mod_package::content::Item {
-        id: "lang_only:coin".into(),
-        template: Some("minecraft:iron_ingot".into()),
-        block: None,
-        components: Default::default(),
-        stack_size: None,
-        rarity: None,
-        fire_resistant: false,
-        crafting_remainder: None,
-        arm_pose: None,
-    });
+    fixture.write(
+        "lang_only/data/lang_only/sunrise/item/coin.json",
+        r#"{"template":"minecraft:iron_ingot"}"#,
+    );
+    let with_item = Content::read(&mod_dir, &pkg.manifest).unwrap();
     assert!(super::super::needs_known_components(&with_item));
 }
 

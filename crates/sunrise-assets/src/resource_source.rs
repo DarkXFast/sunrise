@@ -1622,8 +1622,9 @@ mod tests {
             indexed.list_under("data", &["tags"])
         );
         assert_eq!(overlay.namespaces("assets"), indexed.namespaces("assets"));
-        // Also exercise the empty-`hidden` fast path of `namespaces` and confirm empty
-        // directories under `assets/` are omitted by both overlay and indexed views.
+        // Also exercise the empty-`hidden` fast path of `namespaces`: it delegates to
+        // `base.namespaces` (which reports namespace directories, including empty ones,
+        // matching `Storage::Directory`) while `list` still omits empty directories.
         let empty_dir = fixture.0.join("base/assets/empty_ns");
         fs::create_dir_all(&empty_dir).unwrap();
         let overlay_no_hidden = ResourceSource::overlay_with_layers(
@@ -1638,7 +1639,14 @@ mod tests {
         );
         assert_eq!(
             overlay_no_hidden.namespaces("assets"),
-            ["minecraft", "mod_a"]
+            ["empty_ns", "minecraft", "mod_a"]
+        );
+        assert!(
+            overlay_no_hidden
+                .list("assets/")
+                .iter()
+                .all(|name| !name.contains("empty_ns")),
+            "list() must not emit empty directories"
         );
         for name in [
             "assets/minecraft/lang/en_us.json",
