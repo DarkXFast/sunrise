@@ -88,6 +88,7 @@ enum Storage {
         hidden: BTreeSet<String>,
         layers: BTreeMap<String, Vec<Resource>>,
         raw: Option<ResourceSource>,
+        list_cache: std::sync::Mutex<HashMap<String, Vec<String>>>,
     },
 }
 
@@ -421,6 +422,7 @@ impl ResourceSource {
             hidden,
             layers,
             raw,
+            list_cache: std::sync::Mutex::new(HashMap::new()),
         })
     }
     /// The original pack winners, before rendering merges and runtime textures.
@@ -499,6 +501,7 @@ impl ResourceSource {
                 hidden: BTreeSet::new(),
                 layers,
                 raw: Some(self.raw_pack_files().clone()),
+                list_cache: std::sync::Mutex::new(HashMap::new()),
             }),
             Arc::new(std::sync::Mutex::new(memo)),
         )
@@ -940,12 +943,10 @@ impl ResourceSource {
                 base,
                 overrides,
                 hidden,
+                list_cache,
                 ..
             } => {
-                struct PrefixCache(std::sync::Mutex<HashMap<String, Vec<String>>>);
-                let cache = self.cached(|| PrefixCache(std::sync::Mutex::new(HashMap::new())));
-                if let Some(hit) = cache
-                    .0
+                if let Some(hit) = list_cache
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get(prefix)
@@ -964,8 +965,7 @@ impl ResourceSource {
                     out.insert(name.clone());
                 }
                 let result: Vec<String> = out.into_iter().collect();
-                cache
-                    .0
+                list_cache
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(prefix.to_owned(), result.clone());
@@ -1733,6 +1733,52 @@ mod tests {
                 b"base-lang".to_vec(),
                 b"layer1-lang".to_vec(),
                 b"layer2-lang".to_vec(),
+            ]
+        );
+    }
+
+    #[test]
+    fn extended_overlay_does_not_inherit_stale_list_cache() {
+        let base = ResourceSource::indexed(BTreeMap::from([(
+            "assets/minecraft/textures/a.png".to_owned(),
+            Resource::bytes(b"a".to_vec()),
+        )]));
+        let overlay = ResourceSource::overlay_with_layers(
+            base,
+            BTreeMap::from([(
+                "assets/minecraft/textures/b.png".to_owned(),
+                Resource::bytes(b"b".to_vec()),
+            )]),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            None,
+        );
+        // Warm the overlay's per-prefix list cache before extending it.
+        assert_eq!(
+            overlay.list("assets/minecraft/textures/"),
+            [
+                "assets/minecraft/textures/a.png",
+                "assets/minecraft/textures/b.png",
+            ]
+        );
+        let extended = overlay.extended(BTreeMap::from([(
+            "assets/minecraft/textures/runtime.png".to_owned(),
+            Resource::bytes(b"rt".to_vec()),
+        )]));
+        assert_eq!(
+            extended.list("assets/minecraft/textures/"),
+            [
+                "assets/minecraft/textures/a.png",
+                "assets/minecraft/textures/b.png",
+                "assets/minecraft/textures/runtime.png",
+            ]
+        );
+        // The extended listing must not leak back into the base overlay.
+        assert_eq!(
+            overlay.list("assets/minecraft/textures/"),
+            [
+                "assets/minecraft/textures/a.png",
+                "assets/minecraft/textures/b.png",
             ]
         );
     }
