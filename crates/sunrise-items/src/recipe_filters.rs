@@ -5,10 +5,13 @@
 //! Each filter has match keys, all of which must hold (none matches every
 //! recipe), and exactly one action:
 //! - `id`: the recipe id, `*` matching any run of characters
-//!   (`minecraft:*_planks`);
+//!   (`minecraft:*_planks`; a glob may leave out the colon, `*_planks`, and is
+//!   matched against the whole id);
 //! - `type`: the recipe's `type`, with the same `*`;
 //! - `namespace`: the recipe id's namespace (`gtceu`);
-//! - `input`: an item id or `#tag` among the recipe's inputs;
+//! - `input`: an item id or `#tag` among the recipe's inputs (without a
+//!   namespace, `stick` or `#logs`, it is `minecraft`'s, and so is a recipe's own
+//!   bare item string);
 //! - `output`: an item id or `#tag` among its outputs (under `result`,
 //!   `results`, `output` or `outputs`);
 //! - `remove: true`, or `replace_input` / `replace_output`
@@ -247,13 +250,19 @@ fn glob(pattern: &str, s: &str) -> bool {
 }
 
 /// Whether `s` at `key` is `item`. A `tag` key's value is a tag without its
-/// `#`; an item is never a tag, and the other way round.
+/// `#`; an item is never a tag, and the other way round. A recipe's reference
+/// without a namespace is `minecraft`'s, as vanilla reads it (`stick` is
+/// `minecraft:stick`).
 fn references(key: Option<&str>, s: &str, item: &RecipeItem) -> bool {
+    let id = item.identifier().as_str();
+    let same = |reference: &str| match reference.split_once(':') {
+        Some(_) => reference == id,
+        None => id.strip_prefix("minecraft:") == Some(reference),
+    };
     if item.is_tag() {
-        (key == Some("tag") && s == item.identifier().as_str())
-            || s.strip_prefix('#') == Some(item.identifier().as_str())
+        (key == Some("tag") && same(s)) || s.strip_prefix('#').is_some_and(same)
     } else {
-        key != Some("tag") && s == item.identifier().as_str()
+        key != Some("tag") && same(s)
     }
 }
 
@@ -364,6 +373,49 @@ mod tests {
         assert!(f.apply("x:y", &mut planks.clone()));
     }
 
+    /// Forms the loader took before the typed filters, kept (#7169): a glob without a colon
+    /// is matched against the whole id, and an item or tag without a namespace is
+    /// `minecraft`'s, matching a recipe's bare or namespaced reference alike.
+    #[test]
+    fn colonless_globs_and_bare_items_load_and_apply() {
+        let planks = json!({"type": "minecraft:crafting_shapeless",
+            "ingredients": ["#minecraft:oak_logs"], "result": {"id": "minecraft:oak_planks", "count": 4}});
+        let f = filters(json!({"filters": [{"id": "*_planks", "remove": true}]}));
+        assert!(!f.is_empty(), "the colonless glob loads");
+        assert!(!f.apply("minecraft:oak_planks", &mut planks.clone()));
+        assert!(!f.apply("mymod:ash_planks", &mut planks.clone()));
+        assert!(f.apply("minecraft:stick", &mut planks.clone()));
+
+        let bare = json!({"type": "minecraft:crafting_shaped", "key": {"#": "stick"},
+            "result": {"id": "minecraft:ladder"}});
+        let full = json!({"type": "minecraft:crafting_shaped", "key": {"#": "minecraft:stick"},
+            "result": {"id": "minecraft:ladder"}});
+        let other = json!({"type": "minecraft:crafting_shaped", "key": {"#": "mymod:stick"},
+            "result": {"id": "minecraft:ladder"}});
+        let f = filters(json!({"filters": [{"input": "stick", "remove": true}]}));
+        assert!(!f.is_empty(), "the bare item loads");
+        assert!(!f.apply("x:a", &mut bare.clone()));
+        assert!(!f.apply("x:b", &mut full.clone()));
+        assert!(
+            f.apply("x:c", &mut other.clone()),
+            "another namespace's stick is not it"
+        );
+
+        // A bare operand swaps a bare or a namespaced reference, writing the full id.
+        let f = filters(json!({"filters": [
+            {"replace_input": {"from": "stick", "to": "#logs"}}
+        ]}));
+        let mut swapped = bare.clone();
+        assert!(f.apply("x:a", &mut swapped));
+        assert_eq!(swapped["key"]["#"], "#minecraft:logs");
+        let mut swapped = full.clone();
+        assert!(f.apply("x:b", &mut swapped));
+        assert_eq!(swapped["key"]["#"], "#minecraft:logs");
+        let mut untouched = other.clone();
+        assert!(f.apply("x:c", &mut untouched));
+        assert_eq!(untouched["key"]["#"], "mymod:stick");
+    }
+
     #[test]
     fn a_bare_star_pattern_matches_every_recipe() {
         let f = filters(json!({"filters": [{"id": "*", "remove": true}]}));
@@ -407,6 +459,7 @@ mod tests {
             {"remove": true, "replace_input": {"from": "a:b", "to": "c:d"}},
             {"replace_input": {"from": "a:b"}},
             {"namespace": "MyMod", "remove": true},
+            // An id without a colon or a glob could never match a namespaced id.
             {"id": "stick", "remove": true},
             {"output": "#", "remove": true}
         ]}));
