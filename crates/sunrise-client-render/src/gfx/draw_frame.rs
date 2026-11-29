@@ -1055,8 +1055,7 @@ impl Renderer {
                 core.upload(&mut self.uploads, &mut encoder, &data);
             }
         }
-        // A pack's core/sky and core/stars: the disc with the sky colour, the stars with their
-        // brightness, both turned with the camera only (SkyRenderer's model view).
+        // A pack's core/sky and core/stars use SkyRenderer's camera-relative model views.
         if let Some(core) = &self.core_sky
             && !frame.title
         {
@@ -1068,6 +1067,7 @@ impl Renderer {
             let [r, g, b, ..] = frame.sky.sky_color;
             let sky =
                 core_sky::uniforms(block, projection, view.view, [r, g, b, 1.0], fog_color, fog);
+            let dark = core_sky::dark_disc_uniforms(block, projection, view.view, fog_color, fog);
             let stars = frame.stars.map(|(rotation, brightness)| {
                 let b = brightness.clamp(0.0, 1.0);
                 core_sky::uniforms(
@@ -1079,7 +1079,13 @@ impl Renderer {
                     fog,
                 )
             });
-            core.prepare(&mut self.uploads, &mut encoder, &sky, stars.as_deref());
+            core.prepare(
+                &mut self.uploads,
+                &mut encoder,
+                &sky,
+                &dark,
+                stars.as_deref(),
+            );
         }
         let view_target = target_texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.output.frame.format),
