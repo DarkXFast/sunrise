@@ -488,17 +488,20 @@ impl crate::game::ServerGame<'_> {
             .update(i, |stored| std::mem::swap(stored, c));
         let _ = self.server_process_level_events();
     }
-    /// `lavaHurt` twice a tick in lava: from `LavaFluid.entityInside` in the
-    /// behaviour's `applyEffectsFromBlocks`, then from `AbstractMinecart.tick`'s
-    /// own `isInLava`. The second breaks the cart, or primes a TNT minecart
-    /// (`MinecartTNT.destroy` for a fire source). A cart has no `baseTick`,
-    /// so the fire `lavaIgnite` lights never burns it.
+    /// `lavaHurt` twice a tick in lava or a filled lava cauldron: the
+    /// behaviour runs `applyEffectsFromBlocks` twice (`OldMinecartBehavior`
+    /// after its `move` and again in its `tick`, `NewMinecartBehavior` twice a
+    /// track step), each meeting `LavaFluid.entityInside` or
+    /// `LavaCauldronBlock.entityInside`. The second breaks the cart, or primes
+    /// a TNT minecart (`MinecartTNT.destroy` for a fire source), before
+    /// `AbstractMinecart.tick`'s own `isInLava`, which a cauldron never gives.
+    /// A cart has no `baseTick`, so the fire `lavaIgnite` lights never burns it.
     pub(in crate::game::server_side) fn cart_lava_tick(&mut self, id: u32, slot: usize) {
         for _ in 0..2 {
             let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
                 return;
             };
-            if !self.in_lava(self.common.entities.carts[i].bounds()) {
+            if !self.meets_lava(self.common.entities.carts[i].bounds()) {
                 return;
             }
             let p = self.common.entities.carts[i].core.position;

@@ -7,6 +7,9 @@ mod entity_tick_families_tests;
 #[cfg(test)]
 #[path = "game/entities/entity_tick_schedule_tests.rs"]
 mod entity_tick_schedule_tests;
+#[cfg(test)]
+#[path = "game/entities/lava_cauldron_contact_tests.rs"]
+mod lava_cauldron_contact_tests;
 #[path = "game/state_seam.rs"]
 mod state_seam;
 #[allow(unused_imports)]

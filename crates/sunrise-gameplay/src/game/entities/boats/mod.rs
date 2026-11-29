@@ -560,11 +560,12 @@ impl crate::game::ServerGame<'_> {
         }
     }
     /// `LavaFluid.entityInside` (`lavaHurt`) from the two
-    /// `applyEffectsFromBlocks` calls in `AbstractBoat.tick`: twice 40
-    /// damage, so lava breaks a boat on its first tick inside, and the fire
+    /// `applyEffectsFromBlocks` calls in `AbstractBoat.tick`, or the same from
+    /// a filled lava cauldron (`LavaCauldronBlock.entityInside`): twice 40
+    /// damage, so either breaks a boat on its first tick inside, and the fire
     /// `lavaIgnite` lights never gets to burn it. True when the boat broke.
     pub(in crate::game::server_side) fn boat_lava_tick(&mut self, i: usize) -> bool {
-        if !self.in_lava(self.common.entities.boats[i].bounds()) {
+        if !self.meets_lava(self.common.entities.boats[i].bounds()) {
             return false;
         }
         for _ in 0..2 {
@@ -599,6 +600,18 @@ impl crate::game::ServerGame<'_> {
             }
         }
         false
+    }
+    /// Whether a vehicle's box meets lava in its `applyEffectsFromBlocks`:
+    /// lava fluid ([`Self::in_lava`]) or a filled lava cauldron's inside shape
+    /// (`LavaCauldronBlock.entityInside`). A cauldron holds no fluid, so it
+    /// never counts for `isInLava`.
+    pub(in crate::game) fn meets_lava(&self, bb: Aabb) -> bool {
+        self.in_lava(bb)
+            || sunrise_sim::entities::lava_cauldron_contacts(
+                &self.common.world,
+                self.common.pack.assets.registry,
+                bb,
+            ) > 0
     }
     /// `AbstractBoat.modifyPassengerFluidInteractionBox`: the ridden boat's box
     /// and whether it is underwater, for `Entity.getFluidInteractionBox`. A boat

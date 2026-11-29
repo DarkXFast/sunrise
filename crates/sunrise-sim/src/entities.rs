@@ -777,10 +777,13 @@ impl ItemEntity {
     }
 }
 
+/// The filled lava cauldrons a box standing still at `bounds` touches
+/// (`Entity.checkInsideBlocks` from its position to itself), each one a
+/// `LavaCauldronBlock.entityInside`. The touch is against
 /// `LavaCauldronBlock.getEntityInsideCollisionShape`: the cauldron's solid
 /// shape plus its contents (12 pixels wide, from 4 through 15 pixels high).
 /// In particular, the rim and feet count too, but air above the contents does not.
-fn lava_cauldron_contacts(
+pub fn lava_cauldron_contacts(
     world: &World,
     registry: &sunrise_world::registry::BlockRegistry,
     bounds: Aabb,
@@ -1309,7 +1312,7 @@ impl ExperienceOrb {
             && !burnt_out
             && self.apply_lava_contact_damage_inner(
                 world,
-                fluids,
+                (collision.registry(), fluids),
                 wanted,
                 lava.next_float,
                 lava.on_sound,
@@ -1350,15 +1353,21 @@ impl ExperienceOrb {
         self.age = self.age.wrapping_add(1);
         !discarded && !burnt_out && self.age < 6000
     }
-    /// `LavaFluid.entityInside` on the server: `Entity.lavaIgnite` (300 ticks),
-    /// then `Entity.lavaHurt`, four damage through the orb's existing hurt/discard
+    /// `LavaFluid.entityInside` on the server, and the same from each filled
+    /// lava cauldron (`LavaCauldronBlock.entityInside`), once for each the move
+    /// touches ([`lava_contacts`]): `Entity.lavaIgnite` (300 ticks), then
+    /// `Entity.lavaHurt`, four damage through the orb's existing hurt/discard
     /// policy, playing the generic burn sound (`minecraft:entity.generic.burn`,
     /// volume 0.4, pitch 2.0 + random * 0.4) on each hurt contact. This is
-    /// separate from the lava impulse at the start of the tick.
+    /// separate from the lava impulse at the start of the tick, which only
+    /// lava fluid gives.
     pub fn apply_lava_contact_damage(
         &mut self,
         world: &World,
-        fluids: &crate::motion::FluidResources,
+        lava: (
+            &sunrise_world::registry::BlockRegistry,
+            &crate::motion::FluidResources,
+        ),
         wanted: Vec3,
         next_float: &mut dyn FnMut() -> f32,
         on_sound: &mut dyn FnMut([f64; 3], f32),
@@ -1366,7 +1375,7 @@ impl ExperienceOrb {
         let mut world = world;
         self.apply_lava_contact_damage_inner(
             &mut world,
-            fluids,
+            lava,
             wanted,
             next_float,
             on_sound,
@@ -1377,18 +1386,21 @@ impl ExperienceOrb {
     fn apply_lava_contact_damage_inner<W: std::ops::Deref<Target = World>>(
         &mut self,
         world: &mut W,
-        fluids: &crate::motion::FluidResources,
+        (registry, fluids): (
+            &sunrise_world::registry::BlockRegistry,
+            &crate::motion::FluidResources,
+        ),
         wanted: Vec3,
         next_float: &mut dyn FnMut() -> f32,
         on_sound: &mut dyn FnMut([f64; 3], f32),
         invulnerable: &mut dyn FnMut(&mut W) -> bool,
     ) -> bool {
-        let contacts = fluid_contacts(
+        let contacts = lava_contacts(
             self.previous,
             self.core.position,
             Some(wanted),
             ExperienceOrb::box_at,
-            |p| fluid_height(world, fluids, p, sunrise_world::fluid::FluidKind::Lava),
+            |p| LavaCell::at(world, registry, fluids, p),
         );
         if contacts > 0 {
             // LAVA_IGNITE applies before its step's lavaHurt
@@ -5798,7 +5810,7 @@ mod orb_lava_tests {
             let mut multi_sounds = Vec::new();
             let discarded = multi_orb.apply_lava_contact_damage(
                 world,
-                fluids,
+                (assets.registry, fluids),
                 wanted,
                 &mut || float_draws.remove(0),
                 &mut |pos, pitch| multi_sounds.push((pos, pitch)),
@@ -5844,6 +5856,85 @@ pub fn fluid_contacts(
     bounds_at: impl Fn(Vec3) -> Aabb,
     mut height: impl FnMut(BlockPos) -> Option<f64>,
 ) -> usize {
+    cell_contacts(from, to, wanted, bounds_at, |p, touches| {
+        usize::from(height(p).is_some_and(|height| touches(&fluid_box(p, height))))
+    })
+}
+
+/// The lava a cell holds for `Entity.checkInsideBlocks`: a filled lava cauldron,
+/// met through its inside shape (`LavaCauldronBlock.getEntityInsideCollisionShape`),
+/// and the height of its lava fluid, met through the fluid's box
+/// (`collidedWithFluid`; None where there is none).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LavaCell {
+    pub cauldron: bool,
+    pub fluid: Option<f64>,
+}
+
+impl LavaCell {
+    /// The lava at `p` of `world`: `Entity.checkInsideBlocks`'s
+    /// `level.getBlockState(pos)` and that state's `getFluidState`.
+    pub fn at(
+        world: &World,
+        registry: &sunrise_world::registry::BlockRegistry,
+        fluids: &crate::motion::FluidResources,
+        p: BlockPos,
+    ) -> Self {
+        Self {
+            cauldron: registry
+                .state(world.block(p.x, p.y, p.z))
+                .is_some_and(|s| s.name == "minecraft:lava_cauldron"),
+            fluid: fluid_height(world, fluids, p, sunrise_world::fluid::FluidKind::Lava),
+        }
+    }
+}
+
+/// `Entity.checkInsideBlocks` meeting lava over a move, as [`fluid_contacts`]
+/// walks it: each filled lava cauldron (`LavaCauldronBlock.entityInside`) and
+/// each lava fluid (`LavaFluid.entityInside`) the entity's box touches. Both
+/// queue `LAVA_IGNITE` and a `lavaHurt`, so a cell counts once for each of the
+/// two it touches, and is visited once. A lava cauldron is no fluid: what sees
+/// only lava fluid (`isInLava`) never sees one.
+pub fn lava_contacts(
+    from: Vec3,
+    to: Vec3,
+    wanted: Option<Vec3>,
+    bounds_at: impl Fn(Vec3) -> Aabb,
+    mut lava: impl FnMut(BlockPos) -> LavaCell,
+) -> usize {
+    cell_contacts(from, to, wanted, bounds_at, |p, touches| {
+        let cell = lava(p);
+        let offset = Vec3::from_block(p);
+        let cauldron = cell.cauldron
+            && crate::block_contact::lava_cauldron_filled_shape()
+                .boxes()
+                .iter()
+                .any(|b| touches(&b.move_by(offset)));
+        let fluid = cell
+            .fluid
+            .is_some_and(|height| touches(&fluid_box(p, height)));
+        usize::from(cauldron) + usize::from(fluid)
+    })
+}
+
+/// `FluidState.getAABB`: the fluid's box in the cell at `p`, `height` tall.
+fn fluid_box(p: BlockPos, height: f64) -> Aabb {
+    let min = Vec3::from_block(p);
+    Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)))
+}
+
+/// The walk [`fluid_contacts`] and [`lava_contacts`] share: `touched(p, touches)`
+/// says how many of the cell's shapes the move touches, where `touches(box)`
+/// sweeps the entity's box along the current segment against that world-space
+/// box (`collidedWithShapeMovingFrom`). A cell something touched is visited and
+/// never counted again; the others stay open to a later segment.
+fn cell_contacts(
+    from: Vec3,
+    to: Vec3,
+    wanted: Option<Vec3>,
+    bounds_at: impl Fn(Vec3) -> Aabb,
+    mut touched: impl FnMut(BlockPos, &dyn Fn(&Aabb) -> bool) -> usize,
+) -> usize {
     let delta = to.subtract(from);
     let mut visited = std::collections::HashSet::new();
     let mut contacts = 0;
@@ -5865,13 +5956,14 @@ pub fn fluid_contacts(
                 if visited.contains(&p) {
                     return true;
                 }
-                if let Some(height) = height(p) {
-                    let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-                    let fluid = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
-                    if bounds_at(start).collided_along_vector(end.subtract(start), &[fluid]) {
-                        visited.insert(p);
-                        contacts += 1;
-                    }
+                let touches = |shape: &Aabb| {
+                    bounds_at(start)
+                        .collided_along_vector(end.subtract(start), std::slice::from_ref(shape))
+                };
+                let count = touched(p, &touches);
+                if count > 0 {
+                    visited.insert(p);
+                    contacts += count;
                 }
                 true
             },
@@ -5930,6 +6022,58 @@ mod orb_lava_shape_tests {
         assert_eq!(contacts(through, end), 1);
         let away = Vec3::new(-1.0, 0.1, -1.0);
         assert_eq!(contacts(away, away), 0);
+    }
+
+    /// A filled lava cauldron at the origin and, where `fluid`, lava (8/9
+    /// high) in the cell east of it; an orb moving from `from` to `to`.
+    fn lava(from: Vec3, to: Vec3, cauldron: bool, fluid: bool) -> usize {
+        lava_contacts(
+            from,
+            to,
+            Some(to.subtract(from)),
+            ExperienceOrb::box_at,
+            |p| LavaCell {
+                cauldron: cauldron && p == BlockPos::new(0, 0, 0),
+                fluid: (fluid && p == BlockPos::new(1, 0, 0)).then_some(f64::from(8.0_f32 / 9.0)),
+            },
+        )
+    }
+
+    #[test]
+    fn a_lava_cauldron_is_met_through_its_filled_shape() {
+        let still = |at: Vec3| lava(at, at, true, false);
+        // On the floor (4 pixels up), in the lava.
+        assert_eq!(still(Vec3::new(0.5, 0.25, 0.5)), 1);
+        // The same cell holding no lava cauldron.
+        let floor = Vec3::new(0.5, 0.25, 0.5);
+        assert_eq!(lava(floor, floor, false, false), 0);
+        // Above the lava (15 pixels) inside the rim: the opening is not part of the shape.
+        assert_eq!(still(Vec3::new(0.5, 0.95, 0.5)), 0);
+        // Into the outer wall, which is part of the shape.
+        assert_eq!(still(Vec3::new(-0.2, 0.5, 0.5)), 1);
+        // Flush against the outer wall: the deflated box never reaches the cell.
+        assert_eq!(still(Vec3::new(-0.25, 0.5, 0.5)), 0);
+        // Dropping through the opening into the lava.
+        assert_eq!(
+            lava(
+                Vec3::new(0.5, 1.5, 0.5),
+                Vec3::new(0.5, 0.5, 0.5),
+                true,
+                false
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn a_lava_cauldron_and_lava_fluid_each_count_once() {
+        // Over the cauldron's east wall and into the lava beside it.
+        let between = Vec3::new(1.0, 0.25, 0.5);
+        assert_eq!(lava(between, between, true, true), 2);
+        assert_eq!(lava(between, between, false, true), 1);
+        // Every axis segment of this move is inside the cauldron: still one hurt.
+        let (from, to) = (Vec3::new(0.5, 0.5, 0.3), Vec3::new(0.6, 0.3, 0.5));
+        assert_eq!(lava(from, to, true, false), 1);
     }
 
     #[test]
