@@ -483,6 +483,10 @@ pub struct Guest {
     pub sent_health: Option<(f32, i32, bool)>,
     /// Whether the entity tracker has sent the initial health metadata to this player.
     pub(super) sent_health_data: bool,
+    /// The `Avatar.DATA_PLAYER_MODE_CUSTOMISATION` skin layers the player's
+    /// client was last sent about itself; a client starts with 0, every part
+    /// hidden.
+    pub(super) sent_model_customisation: u8,
     pub sent_xp: Option<(f32, i32, i32)>,
     pub(super) sent_score: i32,
     /// The air supply and absorption the player's client was last sent
@@ -1057,6 +1061,7 @@ impl Guest {
             menu_state: 0,
             sent_health: None,
             sent_health_data: false,
+            sent_model_customisation: 0,
             sent_xp: None,
             sent_score: 0,
             sent_air: (300, 0.0),
