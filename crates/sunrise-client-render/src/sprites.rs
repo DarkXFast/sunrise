@@ -279,12 +279,44 @@ fn shrink_map(frame: Vec<u8>, side: u32, max: u32) -> (u32, Vec<u8>) {
     (max, resample(&frame, side, max))
 }
 /// Nearest-resample a square RGBA frame directly into `out`.
-fn resample_into(frame: &[u8], from: u32, to: u32, out: &mut Vec<u8>) {
+pub(crate) fn resample_into(frame: &[u8], from: u32, to: u32, out: &mut Vec<u8>) {
+    if from == 0 || to == 0 {
+        return;
+    }
     if from == to {
         out.extend_from_slice(frame);
         return;
     }
-    out.reserve((to * to * 4) as usize);
+    let from_usize = from as usize;
+    let to_usize = to as usize;
+    out.reserve(to_usize * to_usize * 4);
+    if to > from && to.is_multiple_of(from) {
+        let scale = to_usize / from_usize;
+        let row_bytes = to_usize * 4;
+        for src_row in frame.chunks_exact(from_usize * 4) {
+            let row_start = out.len();
+            for pixel in src_row.as_chunks::<4>().0 {
+                for _ in 0..scale {
+                    out.extend_from_slice(pixel);
+                }
+            }
+            for _ in 1..scale {
+                out.extend_from_within(row_start..row_start + row_bytes);
+            }
+        }
+        return;
+    }
+    if from > to && from.is_multiple_of(to) {
+        let step = from_usize / to_usize;
+        for row in 0..to_usize {
+            let src_row = row * step * from_usize;
+            for column in 0..to_usize {
+                let offset = (src_row + column * step) * 4;
+                out.extend_from_slice(&frame[offset..offset + 4]);
+            }
+        }
+        return;
+    }
     for row in 0..to {
         let source_row = row * from / to;
         for column in 0..to {
@@ -412,9 +444,27 @@ impl Sprites {
             let pbr_size = self.pbr_size;
             log::info!("Sunrise: LabPBR maps at {pbr_size} px, {layers} layers");
             for animation in &mut self.animations {
-                animation.materials = self.pbr[animation.layer as usize]
-                    .each_ref()
-                    .map(|map| map.as_ref().map(|(_, frames)| Arc::clone(frames)));
+                animation.materials = self.pbr[animation.layer as usize].each_ref().map(|map| {
+                    map.as_ref().map(|(from, frames)| {
+                        if *from > pbr_size {
+                            // Oversized companion maps clamped to `pbr_size` are reduced once
+                            // here so frames neither retain oversized buffers nor downscale on
+                            // every animation tick.
+                            Arc::new(
+                                frames
+                                    .iter()
+                                    .map(|frame| {
+                                        let (side, shrunk) =
+                                            shrink_map(frame.clone(), *from, pbr_size);
+                                        resample(&shrunk, side, pbr_size)
+                                    })
+                                    .collect(),
+                            )
+                        } else {
+                            Arc::clone(frames)
+                        }
+                    })
+                });
             }
             for (layer, maps) in std::mem::take(&mut self.pbr).into_iter().enumerate() {
                 for (map, (out, none)) in maps.into_iter().zip([
@@ -1365,13 +1415,21 @@ mod tests {
             [11, 22, 33, 255].repeat(8 * 8),
             [44, 55, 66, 255].repeat(8 * 8),
         ]);
+        let oversized_side = SPRITE_SIZE * 2;
+        let oversized_norm = Arc::new(vec![
+            [70, 80, 90, 255].repeat((oversized_side * oversized_side) as usize),
+            [100, 110, 120, 255].repeat((oversized_side * oversized_side) as usize),
+        ]);
         let metadata = r#"{"frametime":2}"#;
         let mut sprites = Sprites {
             native: vec![
                 (SPRITE_SIZE, Arc::clone(&native), 1),
                 (8, Arc::clone(&smaller), 0),
             ],
-            pbr: vec![[None, None], [None, Some((8, Arc::clone(&smaller_spec)))]],
+            pbr: vec![
+                [Some((oversized_side, Arc::clone(&oversized_norm))), None],
+                [None, Some((8, Arc::clone(&smaller_spec)))],
+            ],
             animations: vec![
                 test_frames(0, pixels.clone(), metadata),
                 test_frames(1, smaller.as_ref().clone(), metadata),
@@ -1385,6 +1443,15 @@ mod tests {
             sprites.animations[1].materials[1].as_ref().unwrap(),
             &smaller_spec,
         ));
+        let shrunk_norm = sprites.animations[0].materials[0].as_ref().unwrap();
+        assert_eq!(
+            shrunk_norm[0],
+            resample(&oversized_norm[0], oversized_side, sprites.pbr_size)
+        );
+        assert_eq!(
+            shrunk_norm[1],
+            resample(&oversized_norm[1], oversized_side, sprites.pbr_size)
+        );
         assert_eq!(sprites.animations[0].pixels(1), pixels[1].as_slice());
         assert_eq!(sprites.animations[1].pixels(0), smaller[0].as_slice());
         let resized = resample(&smaller[0], 8, SPRITE_SIZE);
