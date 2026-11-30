@@ -17,7 +17,10 @@ use sunrise_assets::resource_source::ResourceRoot;
 #[cfg(feature = "client")]
 use sunrise_client::gfx::PreparedTextures;
 #[cfg(feature = "client")]
-use sunrise_client::{hud::HudAtlas, level_loading::OverlayFade};
+use sunrise_client::{
+    hud::HudAtlas,
+    level_loading::{OVERLAY_FADE_IN, OverlayFade},
+};
 use sunrise_client::{
     pack_screen::{self, Compat, PackInfo, Source as PackSource},
     packs::{self, Pack, Position},
@@ -505,7 +508,7 @@ impl crate::game::ClientGame<'_> {
     ) -> Option<(f32, OverlayFade)> {
         let overlay = self.client.reload_overlay.as_mut()?;
         let now = Instant::now();
-        let since = |at: Instant| now.duration_since(at).as_millis() as u64;
+        let since = |at: Instant| now.duration_since(at);
         let fade_in = since(*overlay.fade_in.get_or_insert(now));
         let Some(fade) = OverlayFade::at(fade_in, overlay.fade_out.map(since)) else {
             self.client.reload_overlay = None;
@@ -517,20 +520,27 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or(1.0, |reload| reload.progress.fraction());
-        overlay.bar = sunrise_client::level_loading::ease_overlay(overlay.bar, actual);
-        Some((overlay.bar, fade))
+        Some((overlay.bar.ease(actual, now), fade))
     }
     /// `LoadingOverlay.tick` once the reload is done: the staged pack is
     /// applied on the render thread, and its outcome goes to whoever asked
     /// (`reloadResourcePacks`' callback, or `PackReloadConfig.Callbacks`).
     pub fn drive_pack_reload(&mut self) {
-        let Some((kind, staged)) = self
-            .client
-            .pack_reload
-            .0
-            .as_mut()
-            .and_then(PackReload::finished)
-        else {
+        let Some(reload) = self.client.pack_reload.0.as_mut() else {
+            return;
+        };
+        // A player's own reload waits for the overlay's fade-in, measured
+        // from its first frame, so a reload that stages before that frame
+        // still shows the whole fade-in. A server's reload keeps vanilla's
+        // one-second gate in `PackReload`, measured from the worker's start,
+        // so the server is told the client loaded when vanilla tells it.
+        if reload.kind() == ReloadKind::Selection
+            && let Some(overlay) = &self.client.reload_overlay
+            && !overlay.fade_in_done(Instant::now(), self.client.renderer.0.is_some())
+        {
+            return;
+        }
+        let Some((kind, staged)) = reload.finished() else {
             return;
         };
         self.client.pack_reload.0 = None;
@@ -1045,12 +1055,26 @@ pub struct ReloadOverlay {
     /// `fadeOutStart`: when the reload was applied.
     pub(in crate::game) fade_out: Option<Instant>,
     /// `currentProgress`: the bar as drawn.
-    pub(in crate::game) bar: f32,
+    pub(in crate::game) bar: sunrise_client::level_loading::OverlayBar,
 }
-/// `LoadingOverlay.isReadyToFadeOut`: a reload started from inside the game
-/// (`fadeIn`) is not ready while `Util.getMillis() - fadeInStart < 1000L`, so
-/// a pack that stages in a few frames still shows its overlay for a second
-/// instead of flashing.
+impl ReloadOverlay {
+    /// Whether the overlay has been drawn for its fade-in, measured
+    /// from its first frame (`fadeInStart`), so a reload that stages before
+    /// that frame still shows the whole fade-in. `drawing` is whether frames
+    /// are rendered at all: without a renderer there is no overlay to wait
+    /// for, and the reload completes as soon as its worker does.
+    pub(in crate::game) fn fade_in_done(&self, now: Instant, drawing: bool) -> bool {
+        match self.fade_in {
+            Some(at) => now.saturating_duration_since(at) >= OVERLAY_FADE_IN,
+            None => !drawing,
+        }
+    }
+}
+/// `LoadingOverlay.isReadyToFadeOut`: a server's reload (`fadeIn`) is not
+/// ready while `Util.getMillis() - fadeInStart < 1000L`, so the client tells
+/// the server it loaded when vanilla does. A player's own reload is instead
+/// held by its overlay's own fade-in (`ReloadOverlay::fade_in_done`), so a
+/// pack that stages in a few frames does not flash the logo.
 pub const OVERLAY_HOLD: Duration = Duration::from_millis(1000);
 #[cfg(feature = "client")]
 impl PackReload {
@@ -1059,7 +1083,14 @@ impl PackReload {
         kind: ReloadKind,
         stage: impl FnOnce(&super::Progress) -> StageResult + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn_holding(kind, OVERLAY_HOLD, stage)
+        // A server's reload keeps vanilla's one-second gate before the client
+        // reports that it loaded; a player's own reload waits for its
+        // overlay's fade-in instead (`ReloadOverlay::fade_in_done`).
+        let hold = match kind {
+            ReloadKind::Server => OVERLAY_HOLD,
+            ReloadKind::Selection => Duration::ZERO,
+        };
+        Self::spawn_holding(kind, hold, stage)
     }
     /// `spawn` with the overlay's hold spelled out, so a test need not wait it.
     pub fn spawn_holding(
@@ -1115,3 +1146,23 @@ mod pack_generation_rebuild_tests;
 
 #[cfg(all(test, feature = "client"))]
 mod retained_mod_gpu_tests;
+
+#[cfg(all(test, feature = "client"))]
+mod overlay_gate_tests {
+    use super::*;
+
+    /// A player's own reload that stages before the overlay's first frame
+    /// must still show the whole fade-in before it is applied. A renderer
+    /// that never draws a frame must not hold it, and a server's reload is
+    /// gated by `PackReload`'s own hold instead.
+    #[test]
+    fn a_players_reload_waits_for_the_overlays_fade_in() {
+        let now = Instant::now();
+        let mut overlay = ReloadOverlay::default();
+        assert!(!overlay.fade_in_done(now, true), "no frame drawn yet");
+        assert!(overlay.fade_in_done(now, false), "nothing to draw with");
+        overlay.fade_in = Some(now);
+        assert!(!overlay.fade_in_done(now + OVERLAY_FADE_IN - Duration::from_millis(1), true));
+        assert!(overlay.fade_in_done(now + OVERLAY_FADE_IN, true));
+    }
+}
