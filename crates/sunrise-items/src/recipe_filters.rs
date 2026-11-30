@@ -249,15 +249,38 @@ fn glob(pattern: &str, s: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
+/// The keys whose strings are item or tag references in a recipe: ingredients (shapeless,
+/// cooking, stonecutting, smithing, transmute), a stack's `id`, an older `item` or `tag`, and a
+/// plain `result`. A shaped recipe's `key` symbols (one character each) hold ingredients too.
+const ITEM_KEYS: [&str; 11] = [
+    "ingredient",
+    "ingredients",
+    "base",
+    "addition",
+    "template",
+    "input",
+    "material",
+    "result",
+    "id",
+    "item",
+    "tag",
+];
+
+/// Whether `key` holds item or tag references, so a bare one (`stick`) can be read there.
+fn item_key(key: Option<&str>) -> bool {
+    key.is_none_or(|k| ITEM_KEYS.contains(&k) || k.chars().count() == 1)
+}
+
 /// Whether `s` at `key` is `item`. A `tag` key's value is a tag without its
 /// `#`; an item is never a tag, and the other way round. A recipe's reference
 /// without a namespace is `minecraft`'s, as vanilla reads it (`stick` is
-/// `minecraft:stick`).
+/// `minecraft:stick`), but only in a field that holds items ([`item_key`]): a shaped
+/// `pattern` row (`"bow"`) is never one.
 fn references(key: Option<&str>, s: &str, item: &RecipeItem) -> bool {
     let id = item.identifier().as_str();
     let same = |reference: &str| match reference.split_once(':') {
         Some(_) => reference == id,
-        None => id.strip_prefix("minecraft:") == Some(reference),
+        None => item_key(key) && id.strip_prefix("minecraft:") == Some(reference),
     };
     if item.is_tag() {
         (key == Some("tag") && same(s)) || s.strip_prefix('#').is_some_and(same)
@@ -414,6 +437,32 @@ mod tests {
         let mut untouched = other.clone();
         assert!(f.apply("x:c", &mut untouched));
         assert_eq!(untouched["key"]["#"], "mymod:stick");
+
+        // A shaped pattern row is never an item: `bow` there is three symbols, whatever an
+        // `input` names, while the true ingredient beside it still matches.
+        let bow = json!({"type": "minecraft:crafting_shaped",
+            "pattern": [" bo", "b w", " bo"],
+            "key": {"b": "minecraft:stick", "o": "minecraft:string", "w": "minecraft:bow"},
+            "result": {"id": "minecraft:crossbow"}});
+        let row = json!({"type": "minecraft:crafting_shaped",
+            "pattern": ["bow"],
+            "key": {"b": "minecraft:stick", "o": "minecraft:string", "w": "minecraft:iron_ingot"},
+            "result": {"id": "minecraft:crossbow"}});
+        let f = filters(json!({"filters": [{"input": "minecraft:bow", "remove": true}]}));
+        assert!(
+            f.apply("x:row", &mut row.clone()),
+            "a pattern row is not an input"
+        );
+        assert!(
+            !f.apply("x:bow", &mut bow.clone()),
+            "the real ingredient is"
+        );
+        let f = filters(json!({"filters": [
+            {"replace_input": {"from": "minecraft:bow", "to": "minecraft:stick"}}
+        ]}));
+        let mut kept = row.clone();
+        assert!(f.apply("x:row", &mut kept));
+        assert_eq!(kept, row, "nothing in the row is rewritten");
     }
 
     #[test]
