@@ -102,8 +102,8 @@ returned from its closure is wrapped in the outer transaction's `Aborted` varian
   them. If you open a nested transaction, forward the new context inside it, not its parent's.
 - Partial acceptance is not an overanswer. The helper attempts to extract exactly the accepted
   amount. If the source cannot supply it exactly, the step rolls back.
-- The separate `move_energy` helper keeps its source-first order: partial acceptance rolls
-  back its attempt and retries at the smaller amount.
+- The separate `move_energy` helper accepts `EnergyEndpoint` (`&Capability<dyn EnergyHandler>`
+  or a journaled `&dyn EnergyHandler`) in source-first order; see [Block energy](capabilities/block-energy.md).
 
 ### Hopper and dropper attempts
 
