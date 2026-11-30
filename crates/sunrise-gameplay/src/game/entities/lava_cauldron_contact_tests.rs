@@ -57,6 +57,23 @@ fn burns(game: &mut ServerGame<'_>, tick: impl FnOnce(&mut ServerGame<'_>)) -> u
     heard(game, "minecraft:entity.generic.burn", tick)
 }
 
+/// Run `tick` with the server's sounds captured; how many burn and
+/// extinguish sounds it played.
+fn burns_and_extinguishes(
+    game: &mut ServerGame<'_>,
+    tick: impl FnOnce(&mut ServerGame<'_>),
+) -> (usize, usize) {
+    game.start_audio_capture();
+    tick(game);
+    let sounds = std::mem::take(&mut game.server.pending_sounds);
+    game.stop_audio_capture();
+    let count = |event: &str| sounds.iter().filter(|sound| sound.event == event).count();
+    (
+        count("minecraft:entity.generic.burn"),
+        count("minecraft:entity.generic.extinguish_fire"),
+    )
+}
+
 /// Put `block` where the cauldron is.
 fn replace_cauldron(game: &mut ServerGame<'_>, block: &str) {
     let [x, y, z] = CAULDRON;
@@ -134,6 +151,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "burning_minecart_in_powder_snow",
             "cancelled_boat",
             "cancelled_minecart",
+            "frozen_boat_between_cauldrons",
+            "frozen_boat_on_fire",
         ],
     ) {
         return;
@@ -199,8 +218,11 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     assert_eq!((orb.health, orb.fire_ticks), (5, 300));
                 }
             }
-            // `VehicleEntity.hurtServer` refuses both hurts: no sound, no damage,
-            // and the boat burns at 300 after each tick.
+            // `VehicleEntity.hurtServer` refuses both hurts: no burn sound, no
+            // damage, and the boat burns at 300 after each tick. Lava's
+            // CLEAR_FREEZE (`lavaIgnite` clears it too) thaws it in the first
+            // pass, which ends with the extinguish sound (`wasFreezing &&
+            // !isFreezing()`); later passes find it thawed.
             "invulnerable_boat" => {
                 summon(
                     game,
@@ -209,11 +231,11 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     "{Invulnerable:1b,TicksFrozen:100}",
                 );
                 assert_eq!(game.entities.boats[0].ticks_frozen, 100);
-                for _ in 0..2 {
-                    assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                for thaws in [1, 0] {
+                    let heard = burns_and_extinguishes(game, |game| game.tick_boats());
+                    assert_eq!(heard, (0, thaws));
                     let boat = &game.entities.boats[0];
                     assert_eq!((boat.damage, boat.fire_ticks), (0.0, 300));
-                    // CLEAR_FREEZE (`lavaIgnite` clears it too).
                     assert_eq!(boat.ticks_frozen, 0);
                 }
             }
@@ -226,8 +248,9 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     "{Invulnerable:1b,TicksFrozen:100}",
                 );
                 assert_eq!(game.entities.carts[0].ticks_frozen, 100);
-                for _ in 0..2 {
-                    assert_eq!(burns(game, |game| game.tick_carts()), 0);
+                for thaws in [1, 0] {
+                    let heard = burns_and_extinguishes(game, |game| game.tick_carts());
+                    assert_eq!(heard, (0, thaws));
                     let cart = &game.entities.carts[0];
                     assert_eq!((cart.damage, cart.fire_ticks), (0.0, 300));
                     assert_eq!(cart.ticks_frozen, 0);
@@ -303,14 +326,28 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 let orb = &game.entities.orbs[0];
                 assert_eq!((orb.health, orb.fire_ticks), (1, 300));
             }
+            // The thaw's extinguish sound has no `Silent` check
+            // (`playEntityOnFireExtinguishedSound`).
             "silent_boat" => {
-                summon(game, "minecraft:oak_boat", 64.25, "{Silent:1b}");
-                assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                summon(
+                    game,
+                    "minecraft:oak_boat",
+                    64.25,
+                    "{Silent:1b,TicksFrozen:100}",
+                );
+                let heard = burns_and_extinguishes(game, |game| game.tick_boats());
+                assert_eq!(heard, (0, 1));
                 assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
             }
             "silent_minecart" => {
-                summon(game, "minecraft:minecart", 64.25, "{Silent:1b}");
-                assert_eq!(burns(game, |game| game.tick_carts()), 0);
+                summon(
+                    game,
+                    "minecraft:minecart",
+                    64.25,
+                    "{Silent:1b,TicksFrozen:100}",
+                );
+                let heard = burns_and_extinguishes(game, |game| game.tick_carts());
+                assert_eq!(heard, (0, 1));
                 assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
             }
             // A cart runs no `Entity.baseTick`: nothing burns its fire down.
@@ -354,6 +391,45 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!(burns(game, |game| game.tick_carts()), 0);
                 let cart = &game.entities.carts[0];
                 assert_eq!((cart.damage, cart.fire_ticks), (0.0, 300));
+            }
+            // A frozen boat on the edge between two cauldrons meets both in its
+            // first pass: thawed, then two hurts break it there. The thaw's
+            // extinguish sound still plays, after the two burn sounds, since
+            // `applyEffectsFromBlocks` checks it after `applyAndClear`.
+            "frozen_boat_between_cauldrons" => {
+                let [x, y, z] = CAULDRON;
+                let command = format!("setblock {} {y} {z} minecraft:lava_cauldron", x + 1);
+                assert!(game.as_console(|g| g.run_command(&command)));
+                let at = [f64::from(x + 1), 64.25, f64::from(z) + 0.5];
+                game.summon_with_nbt("minecraft:oak_boat", at, "{TicksFrozen:100}")
+                    .unwrap()
+                    .expect("summon the boat");
+                let heard = burns_and_extinguishes(game, |game| game.tick_boats());
+                assert_eq!(heard, (2, 1));
+                assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
+            }
+            // A fire block clears the frost too (`BaseFireBlock.entityInside`'s
+            // CLEAR_FREEZE, and `igniteForSeconds(8)`), with the extinguish
+            // sound; `Invulnerable` refuses its `inFire` hurts.
+            "frozen_boat_on_fire" => {
+                // Fire needs a floor to stay; the fixture's chunks are empty.
+                let [x, y, z] = CAULDRON;
+                let command = format!("setblock {x} {} {z} minecraft:stone", y - 1);
+                assert!(game.as_console(|g| g.run_command(&command)));
+                replace_cauldron(game, "minecraft:fire");
+                let state = game.world.block(x, y, z);
+                assert_eq!(&*game.res.facts().get(state).name, "minecraft:fire");
+                summon(
+                    game,
+                    "minecraft:oak_boat",
+                    64.0,
+                    "{Invulnerable:1b,TicksFrozen:100}",
+                );
+                let heard = burns_and_extinguishes(game, |game| game.tick_boats());
+                assert_eq!(heard, (0, 1));
+                let boat = &game.entities.boats[0];
+                assert_eq!((boat.damage, boat.ticks_frozen), (0.0, 0));
+                assert_eq!(boat.fire_ticks, 160);
             }
             case => panic!("unknown case {case:?}"),
         })

@@ -1410,8 +1410,10 @@ def lava_cauldron_entity_contacts():
     cell and rises out of it in one tick: the boat's two applyEffectsFromBlocks sweep its move, so the cauldron still
     burns it although its box ends clear of the cauldron (an Invulnerable one shows where it ends, lit). A NoGravity
     minecart rising the same way is left alone: OldMinecartBehavior's applyEffectsFromBlocks only looks at the cart's
-    box where it is. Last, minecarts saved burning (Fire:300s), which run no baseTick: one in dry air keeps its fire,
-    water puts one out, and powder snow puts one out after the burning cart melts it (mob_griefing). Read after
+    box where it is. Then minecarts saved burning (Fire:300s), which run no baseTick: one in dry air keeps its fire,
+    water puts one out, and powder snow puts one out after the burning cart melts it (mob_griefing). Last, two
+    frozen boats: one on the edge between two cauldrons, which meets both in one pass and breaks there, and an
+    Invulnerable one on a fire block, which the fire lights and thaws (BaseFireBlock's CLEAR_FREEZE). Read after
     summoning, after one tick and after two: whether each is still there, its Fire, an orb's Health, a rising one's
     height, a frozen one's TicksFrozen, and whether the powder snow is still there.
     """
@@ -1430,7 +1432,9 @@ def lava_cauldron_entity_contacts():
                 ('oak_boat', '5', ',Invulnerable:1b' + rise, cauldron),
                 ('minecart', '0', burning, None),
                 ('minecart', '0', burning, 'water'),
-                ('minecart', '0', burning, 'powder_snow')]
+                ('minecart', '0', burning, 'powder_snow'),
+                ('oak_boat', '25', ',TicksFrozen:100', 'lava_cauldron_pair'),
+                ('oak_boat', '0', ',Invulnerable:1b,TicksFrozen:100', 'fire')]
     ops = setup('/weather clear') + [
         cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
         cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
@@ -1438,9 +1442,15 @@ def lava_cauldron_entity_contacts():
     for n, (kind, dy, body, block) in enumerate(subjects, 1):
         x, z = x0 + 3 * ((n - 1) % 4 + 1), z0 + 2 + 4 * ((n - 1) // 4)
         where[n] = (x, z)
-        if block:
+        at = f'{x}.5'
+        if block == 'lava_cauldron_pair':
+            # Cauldrons at x and x + 1; the boat's middle on the edge between them.
+            for cx in (x, x + 1):
+                ops.append(cmd(f'/setblock {cx} {y0} {z} minecraft:lava_cauldron', expect_result=1))
+            at = f'{x + 1}.0'
+        elif block:
             ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:{block}', expect_result=1))
-        ops.append(cmd(f'/summon {kind} {x}.5 {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1))
+        ops.append(cmd(f'/summon {kind} {at} {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1))
 
     def reads():
         for n, (kind, _, body, block) in enumerate(subjects, 1):

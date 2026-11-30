@@ -377,7 +377,7 @@ impl crate::game::ServerGame<'_> {
         ) {
             c.fall_distance = 0.0;
         }
-        // PowderSnowBlock's FREEZE contact is counted here too.
+        // The powder snow cells go to the fire pass (FREEZE, EXTINGUISH).
         // WebBlock.entityInside: makeStuckInBlock(0.25, 0.05, 0.25) for every
         // cobweb the box (deflated by 1.0E-5) is in; it resets the fall distance.
         let b = c.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
@@ -412,11 +412,6 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         }
-        if !snow.is_empty() {
-            // InsideBlockEffectType.FREEZE: once per applyEffectsFromBlocks.
-            c.ticks_frozen = (c.ticks_frozen + 1)
-                .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-        }
         self.cart_fire_pass(c, old, &snow);
     }
     /// The lava and fire of one `applyEffectsFromBlocks` of a cart. A
@@ -429,10 +424,13 @@ impl crate::game::ServerGame<'_> {
     /// (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`) lights the
     /// cart (`LAVA_IGNITE`, `igniteForSeconds(15)`) and queues its
     /// `Entity.lavaHurt` for the stored row ([`Self::queue_vehicle_lava_hurts`]).
-    /// A burning cart melts the powder snow it is in (`snow`; with
-    /// `mob_griefing`, `PowderSnowBlock.entityInside`'s `runBefore`), then
-    /// water, powder snow (`EXTINGUISH`) and rain put it out, with the
-    /// extinguish sound, and a cart that is not burning ends at 0
+    /// Powder snow (`snow`) freezes it a tick (`FREEZE`, once a pass) and lava
+    /// thaws it (`CLEAR_FREEZE`, after). A burning cart melts the powder snow
+    /// it is in (with `mob_griefing`, `PowderSnowBlock.entityInside`'s
+    /// `runBefore`), then water, powder snow (`EXTINGUISH`) and rain put it
+    /// out. A pass that puts the cart out or thaws it ends with the extinguish
+    /// sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no
+    /// `Silent` check), and a cart that is not burning ends at 0
     /// (`-getFireImmuneTicks()`).
     pub(in crate::game::server_side) fn cart_fire_pass(
         &mut self,
@@ -489,10 +487,14 @@ impl crate::game::ServerGame<'_> {
                 },
             ) > 0
         };
-        let before = c.fire_ticks;
+        let (before, was_freezing) = (c.fire_ticks, c.ticks_frozen > 0);
+        if !snow.is_empty() {
+            c.ticks_frozen = (c.ticks_frozen + 1)
+                .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+        }
         if lava > 0 {
-            // CLEAR_FREEZE, then LAVA_IGNITE (`igniteForTicks` clears it too),
-            // after the FREEZE above.
+            // CLEAR_FREEZE, then LAVA_IGNITE (`igniteForTicks` clears it too);
+            // the hurts come after the tick.
             c.ticks_frozen = 0;
             c.fire_ticks = c.fire_ticks.max(300);
             self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
@@ -514,7 +516,7 @@ impl crate::game::ServerGame<'_> {
         {
             c.fire_ticks = 0;
         }
-        if before > 0 && c.fire_ticks <= 0 && !self.entity_silent(c.core.id) {
+        if (before > 0 && c.fire_ticks <= 0) || (was_freezing && c.ticks_frozen <= 0) {
             self.extinguish_sound([at.x, at.y, at.z]);
         }
         // Not burning and not lit: `setRemainingFireTicks(-getFireImmuneTicks())`.
