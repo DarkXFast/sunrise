@@ -1599,3 +1599,138 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
     let unknown: Arc<dyn DensitySampler> = cached_child;
     assert_eq!(vertical_cell_alignment(&unknown), None);
 }
+
+#[test]
+fn binary_min_max_bulk_respects_active_blender_outside_compiled_range() {
+    use crate::density::graph::{DensityCompiler, DensityGraph, GraphBinary, GraphNode};
+
+    #[derive(Debug)]
+    struct OverrideBlender {
+        value: f32,
+    }
+    impl DensityBlender for OverrideBlender {
+        fn is_empty(&self) -> bool {
+            false
+        }
+        fn blend_density(&self, _position: [i32; 3], _input: f32) -> f32 {
+            self.value
+        }
+    }
+
+    // Build compiled Minimum and Maximum graphs whose left and right compile-time
+    // ranges overlap (so GraphCompiler emits BinarySampler with finite right_min /
+    // right_max) while the right branch wraps BlendDensity.
+    let mut graph = DensityGraph::new();
+    let left_grad = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Y,
+            tiling: TilingMode::ClampToEdge,
+            from: 0,
+            to: 4,
+            low: 0.0,
+            high: 1.0,
+        })
+        .unwrap();
+    let right_hi_input = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Y,
+            tiling: TilingMode::ClampToEdge,
+            from: 0,
+            to: 4,
+            low: 0.5,
+            high: 2.0,
+        })
+        .unwrap();
+    let right_hi_blended = graph
+        .insert(GraphNode::BlendDensity(right_hi_input))
+        .unwrap();
+    let min_node = graph
+        .insert(GraphNode::Binary {
+            kind: GraphBinary::Minimum,
+            left: left_grad,
+            right: right_hi_blended,
+        })
+        .unwrap();
+
+    let right_lo_input = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Y,
+            tiling: TilingMode::ClampToEdge,
+            from: 0,
+            to: 4,
+            low: -1.0,
+            high: 0.5,
+        })
+        .unwrap();
+    let right_lo_blended = graph
+        .insert(GraphNode::BlendDensity(right_lo_input))
+        .unwrap();
+    let max_node = graph
+        .insert(GraphNode::Binary {
+            kind: GraphBinary::Maximum,
+            left: left_grad,
+            right: right_lo_blended,
+        })
+        .unwrap();
+
+    let mut compiler = DensityCompiler::new(graph);
+    let min_sampler = compiler.get_sampler(min_node).unwrap();
+    let max_sampler = compiler.get_sampler(max_node).unwrap();
+
+    // Volume covers y = 0..5 where left = [0.0, 0.25, 0.5, 0.75, 1.0].
+    let volume = DensityVolume::new([1, 5, 1], [0, 0, 0], [1; 3]).unwrap();
+
+    // Minimum: right_min = 0.5, left[1] = 0.25 <= 0.5, active blender returns -0.5.
+    // Bulk evaluation must select -0.5 for every y, matching unshortcircuited bulk min.
+    let mut min_ctx = SamplerContext::default().with_world_fields(
+        WorldFields::default().with_blender(Arc::new(OverrideBlender { value: -0.5 })),
+    );
+    let mut min_vol = vec![0.0; volume.size()];
+    min_sampler
+        .sample_volume(&mut min_ctx, &mut min_vol, volume)
+        .unwrap();
+    assert_eq!(min_vol, vec![-0.5; 5]);
+
+    let mask = [0b10110u64]; // y = 1 (0.25), y = 2 (0.5), y = 4 (1.0)
+    let mut min_needed = vec![99.0; volume.size()];
+    min_sampler
+        .sample_needed(&mut min_ctx, &mut min_needed, volume, &mask)
+        .unwrap();
+    for y in [1usize, 2, 4] {
+        assert_eq!(min_needed[y], -0.5, "min sample_needed at y={y}");
+    }
+
+    // Maximum: right_max = 0.5, left[3] = 0.75 >= 0.5, active blender returns 1.5.
+    // Bulk evaluation must select 1.5 for every y, matching unshortcircuited bulk max.
+    let mut max_ctx = SamplerContext::default().with_world_fields(
+        WorldFields::default().with_blender(Arc::new(OverrideBlender { value: 1.5 })),
+    );
+    let mut max_vol = vec![0.0; volume.size()];
+    max_sampler
+        .sample_volume(&mut max_ctx, &mut max_vol, volume)
+        .unwrap();
+    assert_eq!(max_vol, vec![1.5; 5]);
+
+    let mut max_needed = vec![-99.0; volume.size()];
+    max_sampler
+        .sample_needed(&mut max_ctx, &mut max_needed, volume, &mask)
+        .unwrap();
+    for y in [1usize, 2, 4] {
+        assert_eq!(max_needed[y], 1.5, "max sample_needed at y={y}");
+    }
+
+    // With EmptyBlender, BlendDensity is identity and the compiled bounds hold:
+    // min(left, right_hi) = left for y = 0..=4; max(left, right_lo) = left for y = 0..=4.
+    let mut empty_ctx = SamplerContext::default()
+        .with_world_fields(WorldFields::default().with_blender(Arc::new(EmptyBlender)));
+    let mut unblended_min = vec![0.0; volume.size()];
+    min_sampler
+        .sample_volume(&mut empty_ctx, &mut unblended_min, volume)
+        .unwrap();
+    assert_eq!(unblended_min, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+    let mut unblended_max = vec![0.0; volume.size()];
+    max_sampler
+        .sample_volume(&mut empty_ctx, &mut unblended_max, volume)
+        .unwrap();
+    assert_eq!(unblended_max, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+}

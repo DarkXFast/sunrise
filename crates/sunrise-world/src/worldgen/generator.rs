@@ -2677,6 +2677,16 @@ where
                         done: false,
                     });
                 }
+                // Keep columns sharing an aquifer quadrant consecutive so the shared
+                // aquifer's quadrant-scoped cell statuses are reused across the whole quadrant.
+                sweeps.sort_unstable_by_key(|col| {
+                    (
+                        col.z.wrapping_sub(5) >> 4,
+                        col.x.wrapping_sub(5) >> 4,
+                        col.z,
+                        col.x,
+                    )
+                });
 
                 let sweep_band = |col: &mut ColSweep,
                                   band_lo: i32,

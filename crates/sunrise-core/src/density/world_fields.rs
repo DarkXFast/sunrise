@@ -63,6 +63,12 @@ impl WorldFields {
         self.blender = Some(blender);
         self
     }
+    /// True when runtime field or blender bindings can produce values outside
+    /// the static compile-time range of `BlendDensity` or `WorldField` nodes.
+    pub(super) fn has_active_overrides(&self) -> bool {
+        self.blender.as_ref().is_some_and(|b| !b.is_empty())
+            || self.samplers.iter().any(Option::is_some)
+    }
 }
 impl SamplerContext {
     pub fn with_world_fields(mut self, fields: WorldFields) -> Self {

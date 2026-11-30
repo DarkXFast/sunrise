@@ -580,6 +580,7 @@ impl DensitySampler for InterpolatedSampler {
             return self.sample_volume(context, output, volume);
         };
         if context.sparse
+            || context.capture.is_some()
             || volume.steps() != [1; 3]
             || (0..3).all(|i| {
                 (volume.steps()[i] == self.cell_size[i] || volume.sizes()[i] == 1)

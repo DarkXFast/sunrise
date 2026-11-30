@@ -363,14 +363,21 @@ impl BinarySampler {
         // Vanilla reads a volume-sized temporary through every output index.
         // Restrict this API to the valid equal-size case before invoking children.
         sample_with(&*self.left, context, buffer, volume, needed)?;
-        let right_needed = match self.operation {
-            BinaryOp::Minimum { right_min } if right_min.is_finite() => {
-                needed_where(buffer, volume, needed, |left| left > right_min)
+        // Preserve unshortcircuited bulk evaluation whenever runtime world-field
+        // or blender bindings are active: `BlendDensity` inherits its input's
+        // compile-time range, while a live blender can substitute values outside it.
+        let right_needed = if context.fields.has_active_overrides() {
+            None
+        } else {
+            match self.operation {
+                BinaryOp::Minimum { right_min } if right_min.is_finite() => {
+                    needed_where(buffer, volume, needed, |left| left > right_min)
+                }
+                BinaryOp::Maximum { right_max } if right_max.is_finite() => {
+                    needed_where(buffer, volume, needed, |left| left < right_max)
+                }
+                _ => None,
             }
-            BinaryOp::Maximum { right_max } if right_max.is_finite() => {
-                needed_where(buffer, volume, needed, |left| left < right_max)
-            }
-            _ => None,
         };
         let effective_right = right_needed.as_deref().or(needed);
         context.with_buffer(volume.size(), |context, right| {
