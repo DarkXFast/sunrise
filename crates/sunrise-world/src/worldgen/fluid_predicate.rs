@@ -1,14 +1,14 @@
 //! Resolved fluid holder sets bound to immutable vanilla block-state identities.
 use super::{DecodeError, density::identifier};
 use crate::{
-    fluid::{FluidKind, FluidStateTable},
+    fluid::{FluidKind, FluidSet, FluidStateTable},
     registry::{BlockRegistry, BlockStateId},
 };
 use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone)]
 pub struct FluidPredicateBindings {
     table: Arc<FluidStateTable>,
-    tags: BTreeMap<String, u8>,
+    tags: BTreeMap<String, FluidSet>,
     tag_keys: BTreeMap<String, Vec<String>>,
 }
 impl FluidPredicateBindings {
@@ -28,15 +28,15 @@ impl FluidPredicateBindings {
         let mut resolved = BTreeMap::new();
         let mut resolved_keys = BTreeMap::new();
         for (tag, names) in tags {
-            let mut mask = 0;
+            let mut set = FluidSet::default();
             let mut canonical_names = Vec::with_capacity(names.len());
             for name in names {
                 let canonical = identifier(name)?;
-                mask |= fluid(&canonical)?.mask();
+                set.insert(fluid(&canonical)?);
                 canonical_names.push(canonical);
             }
             let tag_id = super::tags::identifier(tag)?;
-            if resolved.insert(tag_id.clone(), mask).is_some() {
+            if resolved.insert(tag_id.clone(), set).is_some() {
                 return Err(DecodeError::Field("duplicate fluid tag"));
             }
             resolved_keys.insert(tag_id, canonical_names);
@@ -53,58 +53,67 @@ impl FluidPredicateBindings {
     }
     /// Missing tags have no members, as for a native tag-key membership query.
     pub fn state_matches_tag(&self, block: BlockStateId, tag: &str) -> bool {
-        self.table.get(block).is_some_and(|state| {
-            self.tags
-                .get(tag)
-                .is_some_and(|mask| state.kind().mask() & mask != 0)
-        })
+        self.table
+            .get(block)
+            .is_some_and(|state| self.tag_contains(tag, state.kind()))
     }
-    /// A fluid holder set in any form `crate::holder_set` reads, as a mask.
+    /// `FluidState.is(TagKey)` for a fluid of `kind`: a mod's fluid in the tag matches as
+    /// vanilla's do (#7383).
+    pub fn tag_contains(&self, tag: &str, kind: FluidKind) -> bool {
+        self.tags.get(tag).is_some_and(|set| set.contains(kind))
+    }
+    /// A fluid holder set in any form `crate::holder_set` reads.
     pub fn resolve(&self, json: &str) -> Result<BoundFluidSet, DecodeError> {
         let set: serde_json::Value = serde_json::from_str(json)?;
-        let mask = crate::holder_set::resolve(&set, self)
-            .map_err(DecodeError::Registry)?
-            .into_iter()
-            .fold(0, |mask, bit| mask | bit);
+        let mut fluids = FluidSet::default();
+        for index in crate::holder_set::resolve(&set, self).map_err(DecodeError::Registry)? {
+            fluids.insert_index(index);
+        }
         Ok(BoundFluidSet {
             table: self.table.clone(),
-            mask,
+            fluids,
         })
     }
 }
-/// Members are single mask bits, so `not` complements the mask.
+/// Members are fluid registry indices (`FluidKind::registry_index`), mods' fluids included.
 impl crate::holder_set::HolderLookup for FluidPredicateBindings {
-    type Id = u8;
+    type Id = u32;
     fn what(&self) -> &str {
         "fluid"
     }
     fn registry_key(&self) -> Option<&str> {
         Some("minecraft:fluid")
     }
-    fn entry(&self, id: &str) -> Result<Vec<u8>, String> {
+    fn entry(&self, id: &str) -> Result<Vec<u32>, String> {
         fluid(id)
-            .map(|kind| bits(kind.mask()))
+            .map(|kind| vec![kind.registry_index()])
             .map_err(|e| e.to_string())
     }
-    fn tag(&self, tag: &str) -> Result<Vec<u8>, String> {
+    fn tag(&self, tag: &str) -> Result<Vec<u32>, String> {
         let tag = super::tags::identifier(tag).map_err(|e| e.to_string())?;
         self.tags
             .get(&tag)
-            .map(|mask| bits(*mask))
+            .map(FluidSet::indices)
             .ok_or_else(|| format!("unknown fluid tag {tag}"))
     }
-    fn all(&self) -> Result<Vec<u8>, String> {
-        Ok(bits(u8::MAX))
+    fn all(&self) -> Result<Vec<u32>, String> {
+        Ok(FluidSet::every().indices())
     }
     fn entry_keys(&self) -> Option<Result<Vec<String>, String>> {
-        // Vanilla `net.minecraft.world.level.material.Fluids` registration order.
-        Some(Ok(vec![
+        // Vanilla `net.minecraft.world.level.material.Fluids` registration order, then each mod
+        // fluid's source and flowing fluid, as the registry lists them.
+        let mut keys: Vec<String> = vec![
             "minecraft:empty".into(),
             "minecraft:flowing_water".into(),
             "minecraft:water".into(),
             "minecraft:flowing_lava".into(),
             "minecraft:lava".into(),
-        ]))
+        ];
+        for (_, fluid) in crate::fluid::mod_fluids() {
+            keys.push(fluid.id.clone());
+            keys.push(fluid.flowing_id.clone());
+        }
+        Some(Ok(keys))
     }
     fn defined_tag_keys(&self, tag: &str) -> Option<Result<Vec<String>, String>> {
         let tag = match super::tags::identifier(tag) {
@@ -114,29 +123,23 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
         Some(Ok(self.tag_keys.get(&tag)?.clone()))
     }
 }
-fn bits(mask: u8) -> Vec<u8> {
-    (0..8)
-        .map(|bit| 1 << bit)
-        .filter(|bit| mask & bit != 0)
-        .collect()
-}
 fn fluid(name: &str) -> Result<FluidKind, DecodeError> {
     FluidKind::from_name(&identifier(name)?)
         .ok_or_else(|| DecodeError::Registry(format!("unknown fluid {name}")))
 }
 
-/// A fluid-family mask over one shared immutable state table. Membership needs
-/// one indexed lookup and avoids allocating large sets of equivalent states.
+/// A fluid set over one shared immutable state table. Membership needs one indexed lookup
+/// and avoids allocating large sets of equivalent states.
 #[derive(Clone, Debug)]
 pub struct BoundFluidSet {
     table: Arc<FluidStateTable>,
-    mask: u8,
+    fluids: FluidSet,
 }
 impl BoundFluidSet {
     pub fn contains(&self, state: BlockStateId) -> bool {
         self.table
             .get(state)
-            .is_some_and(|value| value.kind().mask() & self.mask != 0)
+            .is_some_and(|value| self.fluids.contains(value.kind()))
     }
 }
 
@@ -170,6 +173,70 @@ mod tests {
                 .as_bytes(),
         )
         .unwrap()
+    }
+
+    /// #7383: a mod's world fluid listed in a fluid tag is in it, as `FluidState.is` tests the
+    /// fluid's holder: tag membership, a `#tag` holder set and a holder set naming it, while
+    /// its flowing fluid, not listed, stays out, and vanilla's members are unchanged.
+    #[test]
+    fn a_mod_fluid_in_a_fluid_tag_matches_it() {
+        let creosote = crate::fluid::register_mod_fluid(crate::fluid::ModFluidType {
+            id: "test:creosote_7383".into(),
+            flowing_id: "test:flowing_creosote_7383".into(),
+            block_id: "test:creosote_7383".into(),
+            bucket: None,
+            rules: crate::fluid::ModFluidRules {
+                tick_delay: 5,
+                drop_off: 1,
+                slope_find_distance: 4,
+                converts_to_source: false,
+            },
+        })
+        .unwrap();
+        let (source, flowing) = (FluidKind::Mod(creosote), FluidKind::ModFlowing(creosote));
+        let tags = std::collections::BTreeMap::from([
+            (
+                "minecraft:water".to_owned(),
+                vec![
+                    "minecraft:water".to_owned(),
+                    "minecraft:flowing_water".to_owned(),
+                    "test:creosote_7383".to_owned(),
+                ],
+            ),
+            (
+                "minecraft:lava".to_owned(),
+                vec!["minecraft:lava".to_owned()],
+            ),
+        ]);
+        let bindings = FluidPredicateBindings::new(&registry())
+            .unwrap()
+            .with_resolved_tags(&tags)
+            .unwrap();
+        assert!(bindings.tag_contains("minecraft:water", source));
+        assert!(!bindings.tag_contains("minecraft:water", flowing));
+        assert!(!bindings.tag_contains("minecraft:lava", source));
+        assert!(bindings.tag_contains("minecraft:water", FluidKind::Water));
+        assert!(!bindings.tag_contains("minecraft:water", FluidKind::Lava));
+
+        let members = |json: serde_json::Value| -> FluidSet {
+            crate::holder_set::resolve(&json, &bindings)
+                .unwrap()
+                .into_iter()
+                .fold(FluidSet::default(), |mut set, index| {
+                    set.insert_index(index);
+                    set
+                })
+        };
+        let tagged = members(serde_json::json!("#minecraft:water"));
+        assert!(tagged.contains(source) && tagged.contains(FluidKind::Water));
+        assert!(!tagged.contains(flowing));
+        let named = members(serde_json::json!(["test:flowing_creosote_7383"]));
+        assert!(named.contains(flowing) && !named.contains(source));
+        // Every fluid of the registry, mods' included, for a holder set that complements.
+        let every = FluidSet::every();
+        assert!(
+            every.contains(source) && every.contains(flowing) && every.contains(FluidKind::Lava)
+        );
     }
 
     #[test]
@@ -262,16 +329,22 @@ mod tests {
             .unwrap()
             .with_resolved_tags(&tags)
             .unwrap();
-        assert_eq!(
-            bindings.entry_keys().unwrap().unwrap(),
-            vec![
-                "minecraft:empty",
-                "minecraft:flowing_water",
-                "minecraft:water",
-                "minecraft:flowing_lava",
-                "minecraft:lava",
-            ]
-        );
+        // Vanilla's fluids in registration order, then each mod fluid this process registered
+        // (other tests register some), source then flowing, as the registry lists them (#7383).
+        let mut expected: Vec<String> = [
+            "minecraft:empty",
+            "minecraft:flowing_water",
+            "minecraft:water",
+            "minecraft:flowing_lava",
+            "minecraft:lava",
+        ]
+        .map(String::from)
+        .to_vec();
+        for (_, fluid) in crate::fluid::mod_fluids() {
+            expected.push(fluid.id.clone());
+            expected.push(fluid.flowing_id.clone());
+        }
+        assert_eq!(bindings.entry_keys().unwrap().unwrap(), expected);
         assert_eq!(
             bindings
                 .defined_tag_keys("test:hot_then_cold")
