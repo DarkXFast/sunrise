@@ -520,6 +520,10 @@ impl crate::game::ClientGame<'_> {
             game.run_boat_rider_fixture(std::path::Path::new(&directory))?;
             return Ok(false);
         }
+        if let Some(directory) = std::env::var_os("SUNRISE_PASSENGER_ROTATION_FIXTURE") {
+            game.run_passenger_rotation_fixture(std::path::Path::new(&directory))?;
+            return Ok(false);
+        }
         if let Some(directory) = std::env::var_os("SUNRISE_BOAT_AUTHORITY_FIXTURE") {
             game.run_boat_authority_fixture(std::path::Path::new(&directory))?;
             return Ok(false);
