@@ -1,0 +1,3 @@
+sunrise-client cut_layout::game::client_side::remote_vehicles::tests::a_rider_turns_to_its_horses_view_on_the_passenger_list lib daily resources
+sunrise-client cut_layout::game::client_side::remote_vehicles::tests::every_rider_on_the_list_turns_to_its_camels_view lib daily resources
+sunrise-client cut_layout::game::client_side::remote_vehicles::tests::boarding_a_boat_faces_its_way_once lib daily resources

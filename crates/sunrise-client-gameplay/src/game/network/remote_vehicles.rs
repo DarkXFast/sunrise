@@ -19,9 +19,19 @@ use sunrise_client::keybinds;
 use sunrise_core::geometry::Vec3;
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::remote::passengers::{PassengerSeat, passenger_chain};
+use sunrise_gameplay_common::game::remote::wrap_degrees;
 use sunrise_protocol::packets::play::{self, Serverbound as S};
 use sunrise_sim::mobs::{Mob, equine, happy_ghast};
 use sunrise_world::stepped_interpolation::PosRot;
+
+/// `LivingEntity.getViewYRot(0)` / `getViewXRot(0)`: `Mth.rotLerp(0,
+/// previous, current)`, whose zero-length turn still makes a -0.0 previous
+/// angle 0.0.
+fn view_rotation(m: &Mob) -> (f32, f32) {
+    let yaw = m.previous_head_yaw + 0.0 * wrap_degrees(m.head_yaw - m.previous_head_yaw);
+    let pitch = m.previous_head_pitch + 0.0 * (m.head_pitch - m.previous_head_pitch);
+    (yaw, pitch)
+}
 
 impl Remote {
     pub(in crate::game::client_side) fn riding_entity_exists(
@@ -184,6 +194,9 @@ impl crate::game::ClientGame<'_> {
     /// `vehicle` now. The local player gets in or out; mobs and other
     /// players sit where the server keeps them.
     pub fn remote_set_passengers(&mut self, vehicle: i32, mut passengers: Vec<i32>) {
+        // `vehicle.hasIndirectPassenger(player)`, asked before `ejectPassengers`
+        // clears the map the indirect check reads.
+        let was_mounted = self.display_has_indirect_local_player(vehicle as u32);
         let Some(remote) = self.client.remote.as_mut() else {
             return;
         };
@@ -225,6 +238,7 @@ impl crate::game::ClientGame<'_> {
             true
         });
         self.apply_remote_passengers(vehicle, &passengers);
+        self.snap_admitted_riders(vehicle_id, &passengers, was_mounted);
     }
 
     /// Removing a vehicle ejects its passengers even without a final packet.
@@ -285,6 +299,66 @@ impl crate::game::ClientGame<'_> {
                     .collect();
                 self.apply_remote_passengers(parent.vehicle as i32, &ids);
             }
+        }
+    }
+
+    /// `AbstractHorse.addPassenger` runs for every rider the list puts back:
+    /// an equine's riders turn to its view (`absSnapRotationTo(
+    /// getViewYRot(0), getViewXRot(0))`), whatever store they live in. A
+    /// first boarding of a boat turns the local player to its yaw; a rider
+    /// already on the boat through another vehicle keeps its own.
+    fn snap_admitted_riders(&mut self, vehicle: u32, passengers: &[i32], was_mounted: bool) {
+        let me = self.client.remote.as_ref().map(|r| r.entity_id);
+        if let Some((yaw, pitch)) = self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .find(|m| m.core.id == vehicle && equine::is_equine(m.species()))
+            .map(view_rotation)
+        {
+            let (yaw, pitch) = (yaw % 360.0, pitch.clamp(-90.0, 90.0));
+            for &passenger in passengers {
+                if Some(passenger) == me {
+                    (self.yaw, self.pitch) = (yaw, pitch);
+                    self.client.rope_rot_old = (yaw, pitch);
+                    self.snap_player_model_pitch();
+                } else if let Some(m) = self
+                    .common
+                    .mob_index
+                    .get_mut(&mut self.common.entities.mobs, passenger as u32)
+                {
+                    (m.yaw, m.previous_yaw) = (yaw, yaw);
+                    (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
+                } else if let Some(a) = self
+                    .common
+                    .entities
+                    .armor_stands
+                    .iter_mut()
+                    .find(|a| a.core.id == passenger as u32)
+                {
+                    (a.yaw, a.previous_yaw) = (yaw, yaw);
+                    (a.pitch, a.previous_pitch) = (pitch, pitch);
+                } else if let Some(d) = self.client.text_displays.0.get_mut(&passenger) {
+                    let at = d.position;
+                    d.snap_to(at, yaw, pitch);
+                } else if let Some(i) = self.client.interactions.get_mut(&passenger) {
+                    crate::game::client_side::interactions::snap_to(i, i.position, yaw, pitch);
+                }
+            }
+        } else if let Some(me) = me
+            && !was_mounted
+            && passengers.contains(&me)
+            && let Some(b) = self
+                .common
+                .entities
+                .boats
+                .iter()
+                .find(|b| b.core.id == vehicle)
+        {
+            (self.yaw, self.pitch) = (b.yaw % 360.0, b.pitch.clamp(-90.0, 90.0));
+            self.client.rope_rot_old = (self.yaw, self.pitch);
+            self.snap_player_model_pitch();
         }
     }
 

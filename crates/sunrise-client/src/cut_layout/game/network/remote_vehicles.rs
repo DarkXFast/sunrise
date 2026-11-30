@@ -150,6 +150,107 @@ pub(crate) mod tests {
         });
     }
 
+    /// A mount whose yaw, body, head and previous head all differ, so only
+    /// the view vanilla reads (`getViewYRot(0)` = `yHeadRotO`, `getViewXRot(0)`
+    /// = `xRotO`) passes; the previous pitch is past 90 so the clamp shows.
+    fn distinct_mount_view(game: &mut sunrise_client_gameplay::game::ClientGame<'_>, id: u32) {
+        let m = game
+            .common
+            .entities
+            .mobs
+            .iter_mut()
+            .find(|m| m.core.id == id)
+            .unwrap();
+        (m.yaw, m.previous_yaw, m.body_yaw) = (10.0, 10.0, 20.0);
+        (m.head_yaw, m.previous_head_yaw) = (30.0, -170.5);
+        (m.head_pitch, m.previous_head_pitch) = (5.0, 95.0);
+    }
+
+    /// `AbstractHorse.addPassenger` on this client: a passenger list naming
+    /// the player snaps it to the horse's view (`absSnapRotationTo(
+    /// getViewYRot(0), getViewXRot(0))`), whatever way it faced, and the
+    /// turn's old look with it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_rider_turns_to_its_horses_view_on_the_passenger_list() {
+        sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+            game.connect_local(client, "HorseRider").unwrap();
+            game.client.remote.as_mut().unwrap().entity_id = 7;
+            game.client.remote.as_mut().unwrap().logged_in = true;
+            game.spawn_entity(8, "minecraft:horse", [0.5, 64.0, 2.5], [0.0; 3]);
+            distinct_mount_view(game, 8);
+            (game.yaw, game.pitch) = (0.0, 25.0);
+            game.remote_set_passengers(8, vec![7]);
+            assert_eq!((game.yaw, game.pitch), (-170.5, 90.0));
+            assert_eq!(game.client.rope_rot_old, (-170.5, 90.0));
+        });
+    }
+
+    /// `AbstractHorse.addPassenger` runs for every rider the list puts back:
+    /// a camel's second rider, a mob, turns to the camel's view too.
+    #[test]
+    #[ignore = "daily"]
+    fn every_rider_on_the_list_turns_to_its_camels_view() {
+        sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+            game.connect_local(client, "CamelRiders").unwrap();
+            game.client.remote.as_mut().unwrap().entity_id = 7;
+            game.client.remote.as_mut().unwrap().logged_in = true;
+            game.spawn_entity(8, "minecraft:camel", [0.5, 64.0, 2.5], [0.0; 3]);
+            game.spawn_entity(9, "minecraft:zombie", [0.5, 65.0, 2.5], [0.0; 3]);
+            distinct_mount_view(game, 8);
+            let rider = game
+                .common
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.core.id == 9)
+                .unwrap();
+            (rider.head_pitch, rider.previous_head_pitch) = (-40.0, -40.0);
+            (game.yaw, game.pitch) = (0.0, 25.0);
+            game.remote_set_passengers(8, vec![7, 9]);
+            assert_eq!((game.yaw, game.pitch), (-170.5, 90.0));
+            let rider = game
+                .common
+                .entities
+                .mobs
+                .iter()
+                .find(|m| m.core.id == 9)
+                .unwrap();
+            assert_eq!(
+                (
+                    rider.yaw,
+                    rider.previous_yaw,
+                    rider.head_pitch,
+                    rider.previous_head_pitch
+                ),
+                (-170.5, -170.5, 90.0, 90.0)
+            );
+        });
+    }
+
+    /// `handleSetEntityPassengersPacket`: the list that puts the player in a
+    /// boat it wasn't on turns it to the boat's yaw; a later list for the
+    /// same boat leaves its view alone.
+    #[test]
+    #[ignore = "daily"]
+    fn boarding_a_boat_faces_its_way_once() {
+        sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+            game.connect_local(client, "BoatRider").unwrap();
+            game.client.remote.as_mut().unwrap().entity_id = 7;
+            game.client.remote.as_mut().unwrap().logged_in = true;
+            game.spawn_entity(8, "minecraft:oak_boat", [0.5, 64.0, 2.5], [200.0; 3]);
+            game.yaw = 40.0;
+            game.remote_set_passengers(8, vec![7]);
+            assert_eq!((game.yaw, game.client.rope_rot_old.0), (200.0, 200.0));
+            game.yaw = 40.0;
+            game.remote_set_passengers(8, vec![7]);
+            assert_eq!(game.yaw, 40.0);
+        });
+    }
+
     #[test]
     #[ignore = "requires prepared resources and the vanilla mount-control reference"]
     fn steering_mount_control_matches_vanilla() {
