@@ -733,3 +733,17 @@ use crate::game::side_ops::modapi_modding::ModapiModdingSideGameExt as _;
 use crate::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 use crate::game::native_hooks::entity_entering_section::GameHooks as _;
+
+#[cfg(test)]
+mod tests {
+    use super::LiveSectionHost;
+    use mod_api::prelude::ClientRenderClientHost;
+
+    #[test]
+    fn live_section_host_fluid_look_returns_none_without_panicking() {
+        let host = LiveSectionHost::new(None);
+        let stack =
+            mod_api::FluidStack::new(mod_api::__private::parts_installation::fluid_key(0), 1000);
+        assert_eq!(host.fluid_look(&stack), None);
+    }
+}
