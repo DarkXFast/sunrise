@@ -1,0 +1,21 @@
+# Vehicle lava and block effects in steps
+
+Experience orbs, falling blocks, boats and minecarts now meet filled lava cauldrons, and boats and minecarts meet lava, fire blocks, water and powder snow in one walk of each `applyEffectsFromBlocks` pass. They apply its effects step by step, as `InsideBlockEffectApplier.StepBasedCollector` does (#7528). The stable `mod_api` surface is unchanged. These native mixin targets change:
+
+Removed. A `[[native.mixin]]` on one of them no longer resolves:
+- `sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_lava_tick`. A boat's lava is part of each pass now: target `boat_lava_pass` (one step's lava: `LAVA_IGNITE`, then each `lavaHurt`) or `boat_fire_passes` (both passes).
+- `sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_lava_tick`. The loop that hurt carts after every cart's tick is gone: target `cart_fire_pass` (one pass's lava, water and powder snow).
+- `sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::water_reaches`. A boat's water comes from the pass's walk now (`vehicle_inside_steps`).
+
+Changed signatures:
+- `boat_fire_passes(&mut self, i: usize) -> bool` is now `boat_fire_passes(&mut self, i: usize, moves: [sunrise_sim::entities::Movement; 2]) -> bool`. The two moves come from the new `boat_pass_moves`.
+- `cart_block_effects(&mut self, c: &mut Minecart)` is now `cart_block_effects(&mut self, c: &mut Minecart, old: Vec3)`, where `old` is the `oldPosition` a `NewMinecartBehavior` pass sweeps from.
+
+New targets: `boat_pass_moves`, `boat_lava_pass`, `cart_fire_pass`, `vehicle_inside_steps` and `queue_vehicle_lava_hurts` on `ServerGame`.
+
+`vehicle_contact_hurt` still runs for every block-contact hurt (`EntityWrite::Hurt`) a vehicle's tick queues. A vehicle's lava hurt goes through the private `vehicle_block_hurt` instead, which adds the burn sound. To observe or cancel lava damage on a boat or minecart, use the `vehicle_damage` hook, or `entity_invulnerability_check` to refuse it.
+
+Public Rust items of the gameplay crates that changed with it (not `mod_api`):
+- New fields: `Boat::recorded_move`, `Minecart::fire_ticks` (saved as `Fire`), `Minecart::recorded_moves`, and `OrbLavaEffects::silent`, a callback asked only after a lava hurt went through.
+- `ExperienceOrb::move_before_fall` takes `refuses_burn: bool` after `server`. `ExperienceOrb::apply_lava_contact_damage` takes `(&BlockRegistry, &FluidResources)` where it took `&FluidResources`.
+- New in `sunrise_sim::entities`: `Movement`, `walk_inside_blocks`, `lava_contacts`, `lava_contacts_along`, `fluid_contacts_along`, `touches_fluid`, `LavaCell` (with `at` and `contacts`) and `ExperienceOrb::in_lava_for_base_tick`.

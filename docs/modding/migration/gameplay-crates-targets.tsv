@@ -2971,9 +2971,9 @@ sunrise_client::game::server_side::boats::Game::attack_boat	sunrise_gameplay::ga
 sunrise_client::game::server_side::boats::Game::boat_above_bubble_column	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_above_bubble_column	moved	body changed
 sunrise_client::game::server_side::boats::Game::boat_bubble_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_bubble_tick	moved	body changed
 sunrise_client::game::server_side::boats::Game::boat_dismount_target	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_dismount_target	moved	body changed
-sunrise_client::game::server_side::boats::Game::boat_fire_passes	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_passes	moved	body changed
+sunrise_client::game::server_side::boats::Game::boat_fire_passes	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_passes	moved	body changed; signature changed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::boats::Game::boat_fire_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_tick	moved	body changed
-sunrise_client::game::server_side::boats::Game::boat_lava_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_lava_tick	moved	body changed
+sunrise_client::game::server_side::boats::Game::boat_lava_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_lava_tick	moved	body changed; removed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::boats::Game::boat_loot_pending	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_loot_pending	moved	
 sunrise_client::game::server_side::boats::Game::boat_player_dismount_target	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_player_dismount_target	moved	body changed
 sunrise_client::game::server_side::boats::Game::boat_powder_snow_cells	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_powder_snow_cells	moved	body changed
@@ -3000,7 +3000,7 @@ sunrise_client::game::server_side::boats::Game::tick_boat_bubble_column	sunrise_
 sunrise_client::game::server_side::boats::Game::tick_boats	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::tick_boats	moved	
 sunrise_client::game::server_side::boats::Game::tick_boats_now	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::tick_boats_now	moved	body changed
 sunrise_client::game::server_side::boats::Game::unpack_boat_loot	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::unpack_boat_loot	moved	body changed
-sunrise_client::game::server_side::boats::Game::water_reaches	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::water_reaches	moved	body changed
+sunrise_client::game::server_side::boats::Game::water_reaches	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::water_reaches	moved	body changed; removed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::boats::below_world::Game::boat_below_world	sunrise_gameplay::game::server_side::boats::below_world::ServerGame::boat_below_world	moved	body changed
 sunrise_client::game::server_side::boats::below_world::Game::cart_in_world	sunrise_gameplay::game::server_side::boats::below_world::ServerGame::cart_in_world	moved	body changed
 sunrise_client::game::server_side::boats::below_world::below_world	sunrise_gameplay::game::server_side::boats::below_world::below_world	moved	
@@ -5908,9 +5908,9 @@ sunrise_client::game::server_side::minecarts_server::CartIndex::usable	sunrise_g
 sunrise_client::game::server_side::minecarts_server::Game::activate_cart	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::activate_cart	moved	body changed
 sunrise_client::game::server_side::minecarts_server::Game::adjust_cart_to_rails	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::adjust_cart_to_rails	moved	
 sunrise_client::game::server_side::minecarts_server::Game::arrow_hits_cart	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::arrow_hits_cart	moved	body changed
-sunrise_client::game::server_side::minecarts_server::Game::cart_block_effects	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_block_effects	moved	body changed
+sunrise_client::game::server_side::minecarts_server::Game::cart_block_effects	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_block_effects	moved	body changed; signature changed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::minecarts_server::Game::cart_inside_blocks	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_inside_blocks	moved	body changed
-sunrise_client::game::server_side::minecarts_server::Game::cart_lava_tick	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_lava_tick	moved	body changed
+sunrise_client::game::server_side::minecarts_server::Game::cart_lava_tick	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_lava_tick	moved	body changed; removed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::minecarts_server::Game::cart_max_speed	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::cart_max_speed	moved	
 sunrise_client::game::server_side::minecarts_server::Game::close_cart_container	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::close_cart_container	moved	body changed
 sunrise_client::game::server_side::minecarts_server::Game::come_off_track	sunrise_gameplay::game::server_side::minecarts_server::crate::game::ServerGame::come_off_track	moved	
