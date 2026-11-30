@@ -159,16 +159,9 @@ pub struct NoiseBasedAquifer<P, F, B> {
     schedule: bool,
 }
 impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquifer<P, F, B> {
-    /// The positional factory is the caller's aquifer factory, not the world's
-    /// unmodified factory. Every sampler uses the caller's shared context.
-    pub fn new(
-        samplers: AquiferSamplers,
-        picker: P,
-        random: F,
-        blocks: B,
+    fn grid_bounds(
         volume: DensityVolume,
-        context: &mut SamplerContext,
-    ) -> Result<Self, AquiferError> {
+    ) -> Result<([i32; 3], [i32; 3], [i32; 3], usize), AquiferError> {
         let low = volume.minimum();
         let high = volume.maximum();
         let minimum = [
@@ -194,6 +187,21 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             })
             .filter(|n| *n <= 16_777_216)
             .ok_or(AquiferError::InvalidGrid)?;
+        Ok((minimum, maximum, sizes, count))
+    }
+    /// The positional factory is the caller's aquifer factory, not the world's
+    /// unmodified factory. Every sampler uses the caller's shared context.
+    pub fn new(
+        samplers: AquiferSamplers,
+        picker: P,
+        random: F,
+        blocks: B,
+        volume: DensityVolume,
+        context: &mut SamplerContext,
+    ) -> Result<Self, AquiferError> {
+        let low = volume.minimum();
+        let high = volume.maximum();
+        let (minimum, maximum, sizes, count) = Self::grid_bounds(volume)?;
         let mut statuses = Vec::new();
         statuses
             .try_reserve_exact(count)
@@ -247,6 +255,84 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         let skip_grid = max_surface.wrapping_add(12).div_euclid(12).wrapping_add(1);
         result.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
         Ok(result)
+    }
+    /// Re-targets this aquifer to `volume`, reusing its grid allocations and
+    /// batch-local surface-level cache while staying bounded within one batch.
+    pub fn reconfigure(
+        &mut self,
+        volume: DensityVolume,
+        context: &mut SamplerContext,
+    ) -> Result<(), AquiferError> {
+        let low = volume.minimum();
+        let high = volume.maximum();
+        let (minimum, maximum, sizes, count) = Self::grid_bounds(volume)?;
+        self.statuses.clear();
+        self.statuses
+            .try_reserve(count)
+            .map_err(|_| AquiferError::Allocation)?;
+        self.statuses.resize(count, None);
+        self.locations.clear();
+        self.locations
+            .try_reserve(count)
+            .map_err(|_| AquiferError::Allocation)?;
+        self.locations.resize(count, i64::MAX);
+        self.points.clear();
+        self.points
+            .try_reserve(count)
+            .map_err(|_| AquiferError::Allocation)?;
+        self.points.resize(count, [0; 3]);
+        self.minimum = minimum;
+        self.size_x = sizes[0];
+        self.size_z = sizes[2];
+        self.anchor = None;
+        self.column = [0; 2];
+        self.columns = [[low[0], low[2]], [high[0], high[2]]];
+        self.schedule = false;
+        if self.surfaces.len() > 65_536 {
+            self.surfaces.clear();
+        }
+        let max_surface = self
+            .max_surface_level_cached(
+                context,
+                [minimum[0].wrapping_shl(4), minimum[2].wrapping_shl(4)],
+                [
+                    maximum[0].wrapping_shl(4).wrapping_add(9),
+                    maximum[2].wrapping_shl(4).wrapping_add(9),
+                ],
+            )?
+            .wrapping_add(8);
+        let skip_grid = max_surface.wrapping_add(12).div_euclid(12).wrapping_add(1);
+        self.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
+        Ok(())
+    }
+    /// The exact `skip_above_y` a single-column aquifer for `(x, z)` would
+    /// compute, derived from this aquifer's already-sampled `surfaces` cache.
+    pub fn skip_above_y_for_column(&self, x: i32, z: i32) -> Option<i32> {
+        let min_x = x.wrapping_sub(5) >> 4;
+        let max_x = min_x.wrapping_add(1);
+        let min_z = z.wrapping_sub(5) >> 4;
+        let max_z = min_z.wrapping_add(1);
+        let low_x = min_x.wrapping_shl(4) >> 2;
+        let high_x = max_x.wrapping_shl(4).wrapping_add(9) >> 2;
+        let low_z = min_z.wrapping_shl(4) >> 2;
+        let high_z = max_z.wrapping_shl(4).wrapping_add(9) >> 2;
+        let size_x = high_x.wrapping_sub(low_x).wrapping_add(1);
+        let size_z = high_z.wrapping_sub(low_z).wrapping_add(1);
+        if size_x <= 0 || size_z <= 0 {
+            return None;
+        }
+        let mut maximum = i32::MIN;
+        for dz in 0..size_z {
+            let bz = low_z.wrapping_add(dz).wrapping_shl(2);
+            for dx in 0..size_x {
+                let bx = low_x.wrapping_add(dx).wrapping_shl(2);
+                let &value = self.surfaces.get(&ChunkPos::new(bx, bz).pack())?;
+                maximum = maximum.max(value);
+            }
+        }
+        let max_surface = maximum.wrapping_add(8);
+        let skip_grid = max_surface.wrapping_add(12).div_euclid(12).wrapping_add(1);
+        Some(skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1))
     }
     /// Read-only diagnostic state; enumeration never populates a cache.
     pub fn cached_cells(&self) -> impl Iterator<Item = (i64, Option<FluidStatus>)> + '_ {
@@ -352,6 +438,91 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             }
         }
         Ok(maximum)
+    }
+    /// Like [`Self::max_surface_level`], but reuses already-cached `[4, 1, 4]`
+    /// entries in `self.surfaces` and samples only the bounding box of missing
+    /// entries within one batch.
+    fn max_surface_level_cached(
+        &mut self,
+        context: &mut SamplerContext,
+        minimum: [i32; 2],
+        maximum: [i32; 2],
+    ) -> Result<i32, AquiferError> {
+        let low = minimum.map(|v| v >> 2);
+        let high = maximum.map(|v| v >> 2);
+        let sizes: [i32; 2] = std::array::from_fn(|i| high[i].wrapping_sub(low[i]).wrapping_add(1));
+        if sizes[0] <= 0 || sizes[1] <= 0 {
+            return Err(AquiferError::InvalidGrid);
+        }
+        let total = (sizes[0] as usize)
+            .checked_mul(sizes[1] as usize)
+            .filter(|&n| n <= 2_097_152)
+            .ok_or(AquiferError::InvalidGrid)?;
+        if self.surfaces.is_empty() {
+            return self.max_surface_level(context, minimum, maximum);
+        }
+        let mut max_val = i32::MIN;
+        let mut miss_min_x = i32::MAX;
+        let mut miss_max_x = i32::MIN;
+        let mut miss_min_z = i32::MAX;
+        let mut miss_max_z = i32::MIN;
+        for z in 0..sizes[1] {
+            let bz = low[1].wrapping_add(z).wrapping_shl(2);
+            for x in 0..sizes[0] {
+                let bx = low[0].wrapping_add(x).wrapping_shl(2);
+                if let Some(&value) = self.surfaces.get(&ChunkPos::new(bx, bz).pack()) {
+                    max_val = max_val.max(value);
+                } else {
+                    miss_min_x = miss_min_x.min(x);
+                    miss_max_x = miss_max_x.max(x);
+                    miss_min_z = miss_min_z.min(z);
+                    miss_max_z = miss_max_z.max(z);
+                }
+            }
+        }
+        if miss_min_x <= miss_max_x {
+            let miss_sx = miss_max_x - miss_min_x + 1;
+            let miss_sz = miss_max_z - miss_min_z + 1;
+            let volume = DensityVolume::new(
+                [miss_sx, 1, miss_sz],
+                [
+                    low[0].wrapping_add(miss_min_x).wrapping_shl(2),
+                    0,
+                    low[1].wrapping_add(miss_min_z).wrapping_shl(2),
+                ],
+                [4, 1, 4],
+            )?;
+            let mut buffer = Vec::new();
+            buffer
+                .try_reserve_exact(volume.size())
+                .map_err(|_| AquiferError::Allocation)?;
+            buffer.resize(volume.size(), 0.);
+            self.samplers
+                .get(AquiferField::SurfaceLevel)
+                .sample_volume(context, &mut buffer, volume)?;
+            let _ = total;
+            self.surfaces
+                .try_reserve(volume.size())
+                .map_err(|_| AquiferError::Allocation)?;
+            let mut index = 0;
+            for dz in 0..miss_sz {
+                let bz = low[1]
+                    .wrapping_add(miss_min_z)
+                    .wrapping_add(dz)
+                    .wrapping_shl(2);
+                for dx in 0..miss_sx {
+                    let bx = low[0]
+                        .wrapping_add(miss_min_x)
+                        .wrapping_add(dx)
+                        .wrapping_shl(2);
+                    let value = (buffer[index] as f64).floor() as i32;
+                    index += 1;
+                    self.surfaces.insert(ChunkPos::new(bx, bz).pack(), value);
+                    max_val = max_val.max(value);
+                }
+            }
+        }
+        Ok(max_val)
     }
     fn grid_index(&self, position: [i32; 3]) -> Result<usize, AquiferError> {
         let relative: [i32; 3] = std::array::from_fn(|i| position[i].wrapping_sub(self.minimum[i]));
@@ -625,15 +796,27 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
     pub fn compute_substance(
         &mut self,
         context: &mut SamplerContext,
+        position: [i32; 3],
+        density: f64,
+    ) -> Result<Option<BlockStateId>, AquiferError> {
+        self.compute_substance_with_skip(context, position, density, self.skip_above_y)
+    }
+    /// Like [`Self::compute_substance`], using an explicit per-column `skip_above_y`
+    /// threshold (from [`Self::skip_above_y_for_column`]) so a shared multi-column
+    /// aquifer matches a standalone single-column aquifer bit-for-bit.
+    pub fn compute_substance_with_skip(
+        &mut self,
+        context: &mut SamplerContext,
         [x, y, z]: [i32; 3],
         density: f64,
+        skip_above_y: i32,
     ) -> Result<Option<BlockStateId>, AquiferError> {
         if density > 0. {
             self.schedule = false;
             return Ok(None);
         }
         let global = self.picker.compute([x, y, z]);
-        if y > self.skip_above_y {
+        if y > skip_above_y {
             self.schedule = false;
             return Ok(Some(global.at(y, self.blocks.air())));
         }
@@ -1259,5 +1442,68 @@ mod tests {
             assert_eq!(chunk.block(0, y, 5), air, "sea-level column at y {y}");
         }
         assert_eq!(chunk.block(8, level, 5), air);
+    }
+
+    #[test]
+    fn reconfigured_shared_aquifer_matches_single_column_aquifer() {
+        let registry = registry(&STATES);
+        let air = registry.default_state("minecraft:air").unwrap();
+        let water = registry.default_state("minecraft:water").unwrap();
+        let lava = registry.default_state("minecraft:lava").unwrap();
+        let picker = GlobalFluidPicker::new(63, water, lava, air);
+        let random = LegacyPositionalRandom::new(99);
+        let mut shared_ctx = SamplerContext::cached();
+        let mut shared = NoiseBasedAquifer::new(
+            samplers(),
+            picker,
+            random,
+            RegistryAquiferBlockStates::new(&registry).unwrap(),
+            DensityVolume::new([16, 192, 16], [-16, -64, -16], [1; 3]).unwrap(),
+            &mut shared_ctx,
+        )
+        .unwrap();
+
+        for (origin, sizes) in [
+            ([-16, -64, -16], [16, 192, 16]),
+            ([0, -64, 0], [16, 192, 16]),
+            ([32, -64, -32], [1, 192, 1]),
+            ([-48, -64, 16], [9, 192, 7]),
+        ] {
+            let vol = DensityVolume::new(sizes, origin, [1; 3]).unwrap();
+            shared_ctx.clear_caches();
+            shared.reconfigure(vol, &mut shared_ctx).unwrap();
+            for dz in [0, sizes[2] / 2, sizes[2] - 1] {
+                for dx in [0, sizes[0] / 2, sizes[0] - 1] {
+                    let x = origin[0] + dx;
+                    let z = origin[2] + dz;
+                    let mut scalar_ctx = SamplerContext::cached();
+                    let mut scalar = NoiseBasedAquifer::new(
+                        samplers(),
+                        picker,
+                        random,
+                        RegistryAquiferBlockStates::new(&registry).unwrap(),
+                        DensityVolume::new([1, sizes[1], 1], [x, origin[1], z], [1; 3]).unwrap(),
+                        &mut scalar_ctx,
+                    )
+                    .unwrap();
+                    let col_skip = shared.skip_above_y_for_column(x, z).unwrap();
+                    assert_eq!(
+                        col_skip,
+                        scalar.skip_sampling_above_y(),
+                        "skip_above_y mismatch at ({x}, {z})"
+                    );
+                    for y in (origin[1]..origin[1] + sizes[1]).rev() {
+                        let d = if (x ^ y ^ z) & 3 == 0 { 0.25 } else { -0.35 };
+                        let got = shared
+                            .compute_substance_with_skip(&mut shared_ctx, [x, y, z], d, col_skip)
+                            .unwrap();
+                        let want = scalar
+                            .compute_substance(&mut scalar_ctx, [x, y, z], d)
+                            .unwrap();
+                        assert_eq!(got, want, "substance mismatch at ({x}, {y}, {z})");
+                    }
+                }
+            }
+        }
     }
 }
