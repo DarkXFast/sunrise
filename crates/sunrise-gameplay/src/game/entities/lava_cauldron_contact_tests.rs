@@ -1,10 +1,12 @@
 //! A filled lava cauldron's `LavaCauldronBlock.entityInside` (`LAVA_IGNITE`,
 //! then `Entity.lavaHurt`) reaching the entities that check lava on their own:
 //! experience orbs, falling blocks, boats and minecarts, through their real ticks.
-//! The expected values are the ones `tools/command_exec_corpus.py`'s
-//! `lava cauldron entity contacts` group reads from a vanilla 26.3 server,
-//! except the burn sounds, which it cannot hear, and the experimental minecart,
-//! which its server cannot turn on.
+//! Lava fluid, water, powder snow and fire blocks meet them in the same walk,
+//! step by step. The expected values are the ones
+//! `tools/command_exec_corpus.py`'s `lava cauldron entity contacts` group
+//! reads from a vanilla 26.3 server, except the burn and extinguish sounds,
+//! which it cannot hear, the experimental minecarts, which its server cannot
+//! turn on, and what mods are told.
 use super::{
     ServerGame,
     native_entity_refs::tests::{prepare_entity_ticking_neighborhood, run_fresh_cases, with_game},
@@ -116,6 +118,29 @@ impl mod_api::Hooks for CancelVehicleDamage {
     }
 }
 
+/// The entities a mod was told `entity_tick_post` for, in order.
+static TOLD_POST: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// A mod that writes down each `entity_tick_post` it is told.
+struct ToldPost;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for ToldPost {
+    fn entity_tick_post(
+        &self,
+        _: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityTickPostEvent<'_>,
+    ) {
+        TOLD_POST.lock().unwrap().push(event.entity);
+    }
+}
+
+/// Put `block` at `at`.
+fn set_block(game: &mut ServerGame<'_>, [x, y, z]: [i32; 3], block: &str) {
+    let command = format!("setblock {x} {y} {z} {block}");
+    assert!(game.as_console(|g| g.run_command(&command)));
+}
+
 /// The level tick's ordered passes, where orbs and falling blocks tick: the
 /// early one, then the late one for those not yet announced to players.
 fn ordered_tick(game: &mut ServerGame<'_>) {
@@ -153,6 +178,9 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "cancelled_minecart",
             "frozen_boat_between_cauldrons",
             "frozen_boat_on_fire",
+            "told_minecart",
+            "boat_from_water_into_lava",
+            "new_minecart_from_water_into_lava",
         ],
     ) {
         return;
@@ -431,6 +459,60 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!((boat.damage, boat.ticks_frozen), (0.0, 0));
                 assert_eq!(boat.fire_ticks, 160);
             }
+            // A cart the lava breaks is gone after its tick, and a mod listening
+            // to `entity_tick_post` is still told about it, which the hook does
+            // for an entity removed in its tick.
+            "told_minecart" => {
+                summon(game, "minecraft:minecart", 64.25, "{}");
+                let id = game.entities.carts[0].core.id;
+                game.tick_carts();
+                assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+                assert_eq!(*TOLD_POST.lock().unwrap(), [id]);
+            }
+            // `InsideBlockEffectApplier.StepBasedCollector` applies a pass's
+            // steps in order. A boat that starts in water and moves toward lava
+            // fluid two blocks on stays short of it on the first tick (the
+            // water slows it). On the second its box still starts in the water
+            // and ends in the lava: the water's EXTINGUISH (the first step)
+            // comes before the lava's LAVA_IGNITE (a later step), so it ends
+            // lit. `Invulnerable` keeps it whole.
+            "boat_from_water_into_lava" => {
+                let [x, y, z] = CAULDRON;
+                set_block(game, [x, y, z], "minecraft:water");
+                set_block(game, [x + 2, y, z], "minecraft:lava");
+                let nbt = "{Invulnerable:1b,NoGravity:1b,Motion:[1.5d,0.0d,0.0d]}";
+                summon(game, "minecraft:oak_boat", 64.0, nbt);
+                for fire in [0, 300] {
+                    game.tick_boats();
+                    assert_eq!(game.entities.boats[0].fire_ticks, fire);
+                }
+                let boat = &game.entities.boats[0];
+                assert!(
+                    boat.bounds().max_position().x > f64::from(x + 2),
+                    "{:?}",
+                    boat.core.position
+                );
+            }
+            // The same order for a `NewMinecartBehavior` cart, whose passes
+            // sweep too: it falls from water through an air gap into lava fluid
+            // and ends lit. The harness's server can't turn the experiment on.
+            "new_minecart_from_water_into_lava" => {
+                with_new_minecarts(game);
+                let [x, y, z] = CAULDRON;
+                set_block(game, [x, y - 1, z], "minecraft:stone");
+                set_block(game, [x, y, z], "minecraft:lava");
+                set_block(game, [x, y + 2, z], "minecraft:water");
+                let nbt = "{Invulnerable:1b,Motion:[0.0d,-1.5d,0.0d]}";
+                summon(game, "minecraft:minecart", 66.0, nbt);
+                game.tick_carts();
+                let cart = &game.entities.carts[0];
+                assert!(
+                    cart.core.position.y < f64::from(y) + 0.888,
+                    "{:?}",
+                    cart.core.position
+                );
+                assert_eq!(cart.fire_ticks, 300);
+            }
             case => panic!("unknown case {case:?}"),
         })
     };
@@ -440,6 +522,10 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             Box::new(CancelVehicleDamage),
         )]
         .into();
+        mod_platform::testing::with_mods(mods, run);
+    } else if case == "told_minecart" {
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("told_post", Box::new(ToldPost))].into();
         mod_platform::testing::with_mods(mods, run);
     } else {
         run();

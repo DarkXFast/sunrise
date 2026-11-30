@@ -377,67 +377,43 @@ impl crate::game::ServerGame<'_> {
         ) {
             c.fall_distance = 0.0;
         }
-        // The powder snow cells go to the fire pass (FREEZE, EXTINGUISH).
         // WebBlock.entityInside: makeStuckInBlock(0.25, 0.05, 0.25) for every
         // cobweb the box (deflated by 1.0E-5) is in; it resets the fall distance.
         let b = c.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         let (lo, hi) = (b.min_position(), b.max_position());
         let facts = self.common.res.facts();
-        let mut snow = Vec::new();
         for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
             for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
-                    let cell = [x, y, z];
-                    let name = &*facts.get(self.common.world.block(x, y, z)).name;
-                    if self.fire_damage_at(cell).is_some() {
-                        in_fire = true;
-                    }
-                    if self
-                        .common
-                        .fluid_height_of(x, y, z, Some(sunrise_items::blocks::Fluid::Lava))
-                        .is_some_and(|(h, _)| low + 1.0e-5 < f64::from(y) + f64::from(h))
-                    {
-                        in_lava = true;
-                    }
-                    if self.water_reaches(cell, low) {
-                        in_water = true;
-                    }
-                    if name == "minecraft:powder_snow" {
-                        snow.push(BlockPos::new(x, y, z));
-                    }
-                    if name == "minecraft:cobweb" {
+                    if &*facts.get(self.common.world.block(x, y, z)).name == "minecraft:cobweb" {
                         c.fall_distance = 0.0;
                         c.stuck = Vec3::new(0.25, f64::from(0.05_f32), 0.25);
                     }
                 }
             }
         }
-        self.cart_fire_pass(c, old, &snow);
+        self.cart_fire_pass(c, old);
     }
-    /// The lava and fire of one `applyEffectsFromBlocks` of a cart. A
-    /// `NewMinecartBehavior` pass goes to `Entity.applyEffectsFromBlocks`,
-    /// which sweeps the moves `Entity.move` recorded since the last pass (and
-    /// on to where the cart is), or with none from `old` (`oldPosition`) to
-    /// where it is. An `OldMinecartBehavior` pass
-    /// (`AbstractMinecart.applyEffectsFromBlocks`) looks at the box where the
-    /// cart is and drops the recorded moves. Each lava block the pass meets
-    /// (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`) lights the
-    /// cart (`LAVA_IGNITE`, `igniteForSeconds(15)`) and queues its
-    /// `Entity.lavaHurt` for the stored row ([`Self::queue_vehicle_lava_hurts`]).
-    /// Powder snow (`snow`) freezes it a tick (`FREEZE`, once a pass) and lava
-    /// thaws it (`CLEAR_FREEZE`, after). A burning cart melts the powder snow
-    /// it is in (with `mob_griefing`, `PowderSnowBlock.entityInside`'s
-    /// `runBefore`), then water, powder snow (`EXTINGUISH`) and rain put it
-    /// out. A pass that puts the cart out or thaws it ends with the extinguish
-    /// sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no
-    /// `Silent` check), and a cart that is not burning ends at 0
-    /// (`-getFireImmuneTicks()`).
-    pub(in crate::game::server_side) fn cart_fire_pass(
-        &mut self,
-        c: &mut Minecart,
-        old: Vec3,
-        snow: &[BlockPos],
-    ) {
+    /// The lava, water and powder snow of one `applyEffectsFromBlocks` of a
+    /// cart. A `NewMinecartBehavior` pass goes to
+    /// `Entity.applyEffectsFromBlocks`, which sweeps the moves `Entity.move`
+    /// recorded since the last pass (and on to where the cart is), or with
+    /// none from `old` (`oldPosition`) to where it is. An
+    /// `OldMinecartBehavior` pass (`AbstractMinecart.applyEffectsFromBlocks`)
+    /// looks at the box where the cart is and drops the recorded moves. The
+    /// walk's steps ([`Self::vehicle_inside_steps`]) apply in order, each in
+    /// `InsideBlockEffectType` order: powder snow freezes the cart (FREEZE),
+    /// lava thaws it (CLEAR_FREEZE) and lights it (`LAVA_IGNITE`,
+    /// `igniteForSeconds(15)`), and a burning cart melts the powder snow (with
+    /// `mob_griefing`, `PowderSnowBlock.entityInside`'s `runBefore`) before
+    /// water and powder snow put it out (EXTINGUISH). Each lava block queues
+    /// its `Entity.lavaHurt` for the stored row
+    /// ([`Self::queue_vehicle_lava_hurts`]), after the cart's tick. Then rain
+    /// puts it out. A pass that put the cart out or thawed it ends with the
+    /// extinguish sound (`wasOnFire && !isOnFire() || wasFreezing &&
+    /// !isFreezing()`, no `Silent` check), and a cart that is not burning
+    /// ends at 0 (`-getFireImmuneTicks()`).
+    pub(in crate::game::server_side) fn cart_fire_pass(&mut self, c: &mut Minecart, old: Vec3) {
         use sunrise_sim::entities::Movement;
         let at = c.core.position;
         // The log's buffer goes back to the cart, emptied, for the next pass.
@@ -468,52 +444,42 @@ impl crate::game::ServerGame<'_> {
         } else {
             &still
         };
-        let registry = self.common.pack.assets.registry;
-        let fluids = &self.common.res.motion().fluids;
-        let world = &self.common.world;
-        let lava = sunrise_sim::entities::lava_contacts_along(
-            moves,
-            |p| c.bounds_at(p),
-            |p| sunrise_sim::entities::LavaCell::at(world, registry, fluids, p),
-        );
-        let water = |game: &Self, c: &Minecart| {
-            let fluids = &game.common.res.motion().fluids;
-            sunrise_sim::entities::fluid_contacts_along(
-                moves,
-                |p| c.bounds_at(p),
-                |p| {
-                    let water = sunrise_world::fluid::FluidKind::Water;
-                    sunrise_sim::entities::fluid_height(&game.common.world, fluids, p, water)
-                },
-            ) > 0
-        };
+        let steps = self.vehicle_inside_steps(moves, |p| c.bounds_at(p), true, false);
+        let griefing = self
+            .common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
         let (before, was_freezing) = (c.fire_ticks, c.ticks_frozen > 0);
-        if !snow.is_empty() {
-            c.ticks_frozen = (c.ticks_frozen + 1)
-                .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-        }
-        if lava > 0 {
-            // CLEAR_FREEZE, then LAVA_IGNITE (`igniteForTicks` clears it too);
-            // the hurts come after the tick.
-            c.ticks_frozen = 0;
-            c.fire_ticks = c.fire_ticks.max(300);
-            self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
-        }
-        if c.fire_ticks > 0
-            && self
-                .common
-                .ui
-                .rules
-                .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
-        {
-            for &cell in snow {
-                self.powder_snow_melt(cell);
+        let mut lava = 0;
+        for step in &steps {
+            if !step.snow.is_empty() {
+                c.ticks_frozen = (c.ticks_frozen + 1)
+                    .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+            }
+            if step.thaws() {
+                c.ticks_frozen = 0;
+            }
+            if step.lava > 0 {
+                // `igniteForTicks` clears the frost too; the hurts come after the tick.
+                c.fire_ticks = c.fire_ticks.max(300);
+                lava += step.lava;
+            }
+            if griefing && c.fire_ticks > 0 {
+                for &cell in &step.snow {
+                    self.powder_snow_melt(cell);
+                }
+            }
+            if step.extinguishes() {
+                // clearFire
+                c.fire_ticks = c.fire_ticks.min(0);
             }
         }
-        // EXTINGUISH and rain (`clearFire`); a cart not burning has nothing to put out.
-        if c.fire_ticks > 0
-            && (water(self, c) || !snow.is_empty() || self.in_rain(at, c.bounds().max_position().y))
-        {
+        if lava > 0 {
+            self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
+        }
+        // Rain (`clearFire`); a cart not burning has nothing to put out.
+        if c.fire_ticks > 0 && self.in_rain(at, c.bounds().max_position().y) {
             c.fire_ticks = 0;
         }
         if (before > 0 && c.fire_ticks <= 0) || (was_freezing && c.ticks_frozen <= 0) {
@@ -1902,8 +1868,11 @@ impl crate::game::ServerGame<'_> {
             // stored cart keeps its slots for whatever reads them meanwhile.
             let (due, section_step) =
                 self.with_entity_held_out(id, |game| section_steps::tick(game, id, i, &mut index));
-            // A contact hurt lands on the stored row, not the ticked copy.
+            // A contact hurt lands on the stored row, not the ticked copy. A
+            // cart it removed is still told `entity_tick_post`, which fires for
+            // an entity removed in its tick, as boats are.
             if self.apply_vehicle_contact_hurts(super::commands::Target::Cart(id)) {
+                self.native_tick_post_one(&round, id, kind);
                 continue;
             }
             section_steps::tell(self, id, section_step);

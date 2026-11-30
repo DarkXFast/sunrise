@@ -888,6 +888,38 @@ pub(in crate::game) fn split_contact_hurts(
     (rest, hurts)
 }
 
+/// What one step of a vehicle's `Entity.checkInsideBlocks` walk met.
+/// `InsideBlockEffectApplier.StepBasedCollector` groups a pass's effects by
+/// the walk's `iteration` (`advanceStep`). At `applyAndClear` it applies the
+/// steps in order, each in `InsideBlockEffectType` order (FREEZE,
+/// CLEAR_FREEZE, FIRE_IGNITE, LAVA_IGNITE, EXTINGUISH, each block's
+/// `runBefore` and `runAfter` beside its type), and stops at a dead entity.
+#[derive(Debug, Default)]
+pub(in crate::game) struct InsideStep {
+    /// Powder snow (`PowderSnowBlock.entityInside`): FREEZE, and a melt run
+    /// before EXTINGUISH, which it applies too.
+    pub(in crate::game) snow: Vec<BlockPos>,
+    /// Each fire block's `fireDamage` (`BaseFireBlock.entityInside`:
+    /// CLEAR_FREEZE, FIRE_IGNITE, then its `inFire` hurt).
+    pub(in crate::game) fire: Vec<f32>,
+    /// Lava blocks (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`:
+    /// CLEAR_FREEZE, LAVA_IGNITE, then a `lavaHurt` each).
+    pub(in crate::game) lava: usize,
+    /// Water (`WaterFluid.entityInside`: EXTINGUISH).
+    pub(in crate::game) water: bool,
+}
+
+impl InsideStep {
+    /// CLEAR_FREEZE: lava or fire met in this step.
+    pub(in crate::game) fn thaws(&self) -> bool {
+        self.lava > 0 || !self.fire.is_empty()
+    }
+    /// EXTINGUISH: water or powder snow met in this step.
+    pub(in crate::game) fn extinguishes(&self) -> bool {
+        self.water || !self.snow.is_empty()
+    }
+}
+
 /// A typed contact hurt a vehicle tick queued for the stored row.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::game) struct ContactHurt {
@@ -899,6 +931,57 @@ pub(in crate::game) struct ContactHurt {
 }
 
 impl crate::game::ServerGame<'_> {
+    /// The steps of one `applyEffectsFromBlocks` of a vehicle over `moves`
+    /// (`Entity.checkInsideBlocks`, [`sunrise_sim::entities::walk_inside_blocks`]):
+    /// lava when `with_lava`, fire blocks when `with_fire`, water and powder
+    /// snow. A cell none of them touch stays open to a later segment.
+    pub(in crate::game) fn vehicle_inside_steps(
+        &self,
+        moves: &[sunrise_sim::entities::Movement],
+        bounds_at: impl Fn(Vec3) -> Aabb,
+        with_lava: bool,
+        with_fire: bool,
+    ) -> Vec<InsideStep> {
+        use sunrise_sim::entities::{LavaCell, fluid_height, touches_fluid};
+        let registry = self.common.pack.assets.registry;
+        let fluids = &self.common.res.motion().fluids;
+        let world = &self.common.world;
+        let facts = self.common.res.facts();
+        let mut steps: Vec<(i32, InsideStep)> = Vec::new();
+        sunrise_sim::entities::walk_inside_blocks(moves, bounds_at, |p, step, touches| {
+            let lava = if with_lava {
+                LavaCell::at(world, registry, fluids, p).contacts(p, touches)
+            } else {
+                0
+            };
+            let fire = if with_fire {
+                self.fire_damage_at([p.x, p.y, p.z])
+            } else {
+                None
+            };
+            let snow = &*facts.get(world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow";
+            let water = sunrise_world::fluid::FluidKind::Water;
+            let water = touches_fluid(p, fluid_height(world, fluids, p, water), touches);
+            if lava == 0 && fire.is_none() && !snow && !water {
+                return false;
+            }
+            // `advanceStep`: a new step when the iteration changes.
+            if steps.last().is_none_or(|(at, _)| *at != step) {
+                steps.push((step, InsideStep::default()));
+            }
+            if let Some((_, met)) = steps.last_mut() {
+                met.lava += lava;
+                met.fire.extend(fire);
+                if snow {
+                    met.snow.push(p);
+                }
+                met.water |= water;
+            }
+            true
+        });
+        steps.into_iter().map(|(_, met)| met).collect()
+    }
+
     /// A contact hurt queued by a vehicle tick: [`Self::apply_vehicle_contact_hurts`]
     /// runs it on the stored row once the ticked copy is back.
     pub(in crate::game) fn queue_vehicle_contact_hurts(
@@ -945,9 +1028,16 @@ impl crate::game::ServerGame<'_> {
                 self.server.vehicle_contact_hurts.push(hurt);
                 continue;
             }
-            if !gone && self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, hurt.lava) {
-                gone = true;
+            if gone {
+                continue;
             }
+            // A block contact's own hurt keeps going through the replacement
+            // point it always had; only `lavaHurt` adds its sound.
+            gone = if hurt.lava {
+                self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, true)
+            } else {
+                self.vehicle_contact_hurt(target, hurt.damage_type, hurt.amount)
+            };
         }
         gone
     }

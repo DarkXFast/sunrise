@@ -10,7 +10,6 @@ use std::sync::Arc;
 use sunrise_core::nbt::Tag;
 use sunrise_core::{
     geometry::{Aabb, Vec3},
-    position::BlockPos,
     random::RandomSource,
 };
 use sunrise_gameplay_common::game::boats_common::{
@@ -209,12 +208,8 @@ impl crate::game::ServerGame<'_> {
         if !ticking(p.x.floor() as i32, p.z.floor() as i32) || round.canceled(id) {
             return;
         }
-        let lava = if Some(id) == self.common.riding {
-            [0; 2]
-        } else {
-            self.boat_lava_passes(i, driven.contains(&id))
-        };
-        if self.boat_fire_passes(i, lava) {
+        let moves = self.boat_pass_moves(i, driven.contains(&id));
+        if self.boat_fire_passes(i, moves) {
             return;
         }
         self.boat_powder_snow_snowflakes(i);
@@ -422,40 +417,40 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.boats.update(i, |b| b.fire_ticks -= 1);
         burn && self.burn_boat(i, 1.0, "minecraft:on_fire")
     }
-    /// The fire of the two `applyEffectsFromBlocks` in `AbstractBoat.tick`.
-    /// Each pass first meets its `lava` blocks ([`Self::boat_lava_pass`]).
-    /// Then `Entity.checkInsideBlocks` meets the blocks of the box the boat
-    /// started its move in, then the ones it reached, each block once; in each
-    /// step fire blocks light it (`BaseFireBlock.fireIgnite`, a cooldown tick
-    /// at a time) and each burns it, then a burning boat melts the powder snow
-    /// (with `mob_griefing`) and water and powder snow put it out. Rain puts
-    /// it out too, and a boat neither burning nor lit has its cooldown
-    /// cleared. Lava and fire clear its frost (`CLEAR_FREEZE`, before their
-    /// hurts). A pass that puts the boat out or thaws it ends with the
-    /// extinguish sound (`wasOnFire && !isOnFire() || wasFreezing &&
-    /// !isFreezing()`, no `Silent` check); the thaw's plays even when the pass
-    /// broke the boat, since the check comes after `applyAndClear`. True when
-    /// the lava or the fire broke it.
+    /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the
+    /// `moves` of [`Self::boat_pass_moves`]. Each pass walks its move
+    /// ([`Self::vehicle_inside_steps`]) and applies each step in
+    /// `InsideBlockEffectType` order: powder snow freezes the boat (FREEZE),
+    /// lava and fire thaw it (CLEAR_FREEZE), fire lights it
+    /// (`BaseFireBlock.fireIgnite`, a cooldown tick at a time) and each fire
+    /// block burns it, lava lights and hurts it ([`Self::boat_lava_pass`]),
+    /// and a burning boat melts the powder snow (with `mob_griefing`) before
+    /// water and powder snow put it out (EXTINGUISH). A hurt that breaks it
+    /// ends the pass. Then rain puts it out, and a boat neither burning nor
+    /// lit has its cooldown cleared. A pass that put the boat out or thawed it
+    /// ends with the extinguish sound (`wasOnFire && !isOnFire() ||
+    /// wasFreezing && !isFreezing()`, no `Silent` check); the thaw's plays
+    /// even when the pass broke the boat, since the check comes after
+    /// `applyAndClear`. The boat the local player rides meets no lava here.
+    /// True when the lava or the fire broke it.
     pub(in crate::game::server_side) fn boat_fire_passes(
         &mut self,
         i: usize,
-        lava: [usize; 2],
+        moves: [sunrise_sim::entities::Movement; 2],
     ) -> bool {
         let b = &self.common.entities.boats[i];
-        let mut steps = vec![b.bounds_at(b.previous)];
-        if b.previous != b.core.position {
-            steps.push(b.bounds());
-        }
-        // `Entity.collidedWithFluid` sweeps the box along the whole move:
-        // water reaches it down to the lower of its two bottoms.
-        let low = b.previous.y.min(b.core.position.y);
         let (at, top) = (b.core.position, b.bounds().max_position().y);
+        let with_lava = Some(b.core.id) != self.common.riding;
         let rain = self.in_rain(at, top);
-        for lava in lava {
-            let (before, was_freezing) = {
-                let b = &self.common.entities.boats[i];
-                (b.fire_ticks, b.ticks_frozen > 0)
-            };
+        let griefing = self
+            .common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
+        for movement in moves {
+            let b = &self.common.entities.boats[i];
+            let (before, was_freezing) = (b.fire_ticks, b.ticks_frozen > 0);
+            let steps = self.vehicle_inside_steps(&[movement], |p| b.bounds_at(p), with_lava, true);
             // A boat the pass broke was thawed before the hurt that broke it.
             let broke = |game: &mut Self| {
                 if was_freezing {
@@ -463,25 +458,16 @@ impl crate::game::ServerGame<'_> {
                 }
                 true
             };
-            if lava > 0 && self.boat_lava_pass(i, lava) {
-                return broke(self);
-            }
-            // CLEAR_FREEZE from lava or fire in this pass.
-            let mut thawed = lava > 0;
-            let mut in_snow = false;
-            let mut seen = Vec::new();
-            for &bounds in &steps {
-                let cells = reached_cells(bounds, |p| !seen.contains(&p));
-                seen.extend_from_slice(&cells);
-                let fires: Vec<f32> = cells
-                    .iter()
-                    .filter_map(|&p| self.fire_damage_at(p))
-                    .collect();
-                if !fires.is_empty() {
-                    thawed = true;
-                    self.common.entities.boats.update(i, |b| {
-                        // CLEAR_FREEZE (`igniteForSeconds` clears it too).
+            for step in &steps {
+                self.common.entities.boats.update(i, |b| {
+                    if !step.snow.is_empty() {
+                        b.ticks_frozen = (b.ticks_frozen + 1)
+                            .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+                    }
+                    if step.thaws() {
                         b.ticks_frozen = 0;
+                    }
+                    if !step.fire.is_empty() {
                         if b.fire_ticks < 0 {
                             b.fire_ticks += 1;
                         }
@@ -489,32 +475,22 @@ impl crate::game::ServerGame<'_> {
                             // igniteForSeconds(8)
                             b.fire_ticks = b.fire_ticks.max(160);
                         }
-                    });
-                    for &damage in &fires {
-                        if self.burn_boat(i, damage, "minecraft:in_fire") {
-                            return broke(self);
-                        }
+                    }
+                });
+                for &damage in &step.fire {
+                    if self.burn_boat(i, damage, "minecraft:in_fire") {
+                        return broke(self);
                     }
                 }
-                let water = cells.iter().any(|&p| self.water_reaches(p, low));
-                let snow: Vec<[i32; 3]> = cells
-                    .iter()
-                    .copied()
-                    .filter(|&p| self.common.is_powder_snow(p))
-                    .collect();
-                in_snow |= !snow.is_empty();
-                if self.common.entities.boats[i].fire_ticks > 0
-                    && self
-                        .common
-                        .ui
-                        .rules
-                        .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
-                {
-                    for &cell in &snow {
-                        self.powder_snow_melt(BlockPos::new(cell[0], cell[1], cell[2]));
+                if step.lava > 0 && self.boat_lava_pass(i, step.lava) {
+                    return broke(self);
+                }
+                if griefing && self.common.entities.boats[i].fire_ticks > 0 {
+                    for &cell in &step.snow {
+                        self.powder_snow_melt(cell);
                     }
                 }
-                if water || !snow.is_empty() {
+                if step.extinguishes() {
                     // clearFire
                     self.common
                         .entities
@@ -523,15 +499,6 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             let (now, frozen) = self.common.entities.boats.update(i, |b| {
-                if in_snow {
-                    b.ticks_frozen = (b.ticks_frozen + 1)
-                        .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-                }
-                // FREEZE comes before CLEAR_FREEZE (`InsideBlockEffectType`
-                // order): lava or fire leaves no frost.
-                if thawed {
-                    b.ticks_frozen = 0;
-                }
                 if rain {
                     b.fire_ticks = b.fire_ticks.min(0);
                 }
@@ -546,13 +513,6 @@ impl crate::game::ServerGame<'_> {
             }
         }
         false
-    }
-    /// Whether the water at cell `p` reaches a box whose bottom is `low`
-    /// (`Entity.collidedWithFluid`).
-    pub(in crate::game::server_side) fn water_reaches(&self, p: [i32; 3], low: f64) -> bool {
-        self.common
-            .fluid_height_of(p[0], p[1], p[2], Some(Fluid::Water))
-            .is_some_and(|(height, _)| low + 1.0e-5 < f64::from(p[1]) + f64::from(height))
     }
     /// `VehicleEntity.hurtServer` for fire (`inFire`, `onFire`), which an
     /// `Invulnerable` boat ignores. True when the boat broke.
@@ -594,39 +554,30 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// How many lava blocks each of the two `applyEffectsFromBlocks` in
-    /// `AbstractBoat.tick` meets (`LavaFluid.entityInside` and
-    /// `LavaCauldronBlock.entityInside`, [`sunrise_sim::entities::lava_contacts`]).
-    /// The first sweeps the move the tick recorded, axis by axis, or with none
-    /// recorded from where the tick started (`oldPosition`) to where it ended;
-    /// that empties `movementThisTick`, so the second sweeps the straight
-    /// line between those two. The client that drives a `driven` boat moved
-    /// it with its packets, whose moves are not kept here: both passes look
-    /// at its box where it is.
-    pub(in crate::game::server_side) fn boat_lava_passes(
+    /// The moves the two `applyEffectsFromBlocks` in `AbstractBoat.tick`
+    /// walk. The first sweeps the move the tick recorded, axis by axis, or
+    /// with none recorded the line from where the tick started
+    /// (`oldPosition`) to where it ended; that empties `movementThisTick`, so
+    /// the second sweeps that straight line. The client that drives a
+    /// `driven` boat moved it with its packets, whose moves are not kept
+    /// here: both passes look at its box where it is.
+    pub(in crate::game::server_side) fn boat_pass_moves(
         &self,
         i: usize,
         driven: bool,
-    ) -> [usize; 2] {
+    ) -> [sunrise_sim::entities::Movement; 2] {
         let b = &self.common.entities.boats[i];
         let to = b.core.position;
         let from = if driven { to } else { b.previous };
-        let registry = self.common.pack.assets.registry;
-        let fluids = &self.common.res.motion().fluids;
-        let world = &self.common.world;
         let straight = sunrise_sim::entities::Movement {
             from,
             to,
             wanted: None,
         };
-        let recorded = b.recorded_move.filter(|_| !driven).unwrap_or(straight);
-        [recorded, straight].map(|movement| {
-            sunrise_sim::entities::lava_contacts_along(
-                &[movement],
-                |p| b.bounds_at(p),
-                |p| sunrise_sim::entities::LavaCell::at(world, registry, fluids, p),
-            )
-        })
+        [
+            b.recorded_move.filter(|_| !driven).unwrap_or(straight),
+            straight,
+        ]
     }
     /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
     /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
@@ -637,9 +588,8 @@ impl crate::game::ServerGame<'_> {
     /// `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the
     /// boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`,
     /// or a mod cancelling it) plays no sound, and a silent boat plays none
-    /// either. Lava's `CLEAR_FREEZE` thaws it before the hurts;
-    /// [`Self::boat_fire_passes`] clears the pass's FREEZE again after. True
-    /// when the boat broke.
+    /// either. Lava's `CLEAR_FREEZE` has already thawed it; `lavaIgnite`'s
+    /// `igniteForTicks` clears the frost too. True when the boat broke.
     pub(in crate::game::server_side) fn boat_lava_pass(&mut self, i: usize, count: usize) -> bool {
         self.common.entities.boats.update(i, |b| {
             b.ticks_frozen = 0;

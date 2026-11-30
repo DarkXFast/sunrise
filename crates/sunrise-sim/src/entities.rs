@@ -875,9 +875,10 @@ pub struct OrbLavaEffects<'a, W> {
     pub next_float: &'a mut dyn FnMut() -> f32,
     pub on_sound: &'a mut dyn FnMut([f64; 3], f32),
     pub invulnerable: &'a mut dyn FnMut(&mut W) -> bool,
-    /// `Entity.isSilent` (`Silent` in its save): `lavaHurt` plays no sound
-    /// and draws no pitch.
-    pub silent: bool,
+    /// `Entity.isSilent` (`Silent` in its save), asked only after a lava
+    /// hurt went through: a silent orb's `lavaHurt` plays no sound and draws
+    /// no pitch.
+    pub silent: &'a mut dyn FnMut() -> bool,
 }
 
 impl ExperienceOrb {
@@ -1104,7 +1105,7 @@ impl ExperienceOrb {
                 next_float,
                 on_sound,
                 invulnerable: &mut |_| false,
-                silent: false,
+                silent: &mut || false,
             },
         );
         (stays, tick.step)
@@ -1390,7 +1391,7 @@ impl ExperienceOrb {
             next_float,
             on_sound,
             &mut |_| false,
-            false,
+            &mut || false,
         )
     }
 
@@ -1405,7 +1406,7 @@ impl ExperienceOrb {
         next_float: &mut dyn FnMut() -> f32,
         on_sound: &mut dyn FnMut([f64; 3], f32),
         invulnerable: &mut dyn FnMut(&mut W) -> bool,
-        silent: bool,
+        silent: &mut dyn FnMut() -> bool,
     ) -> bool {
         let contacts = lava_contacts(
             self.previous,
@@ -1426,7 +1427,7 @@ impl ExperienceOrb {
                 continue;
             }
             let dead = self.hurt(4.0);
-            if !silent {
+            if !silent() {
                 let pitch = 2.0 + next_float() * 0.4;
                 on_sound(
                     [
@@ -5550,7 +5551,7 @@ mod orb_lava_tests {
                         calls += 1;
                         true
                     },
-                    silent: false,
+                    silent: &mut || false,
                 },
             ));
             // `Entity.lavaHurt` plays the burn sound only when `hurtServer`
@@ -5986,19 +5987,28 @@ pub fn lava_contacts_along(
     bounds_at: impl Fn(Vec3) -> Aabb,
     mut lava: impl FnMut(BlockPos) -> LavaCell,
 ) -> usize {
-    cells_along(moves, bounds_at, |p, touches| {
-        let cell = lava(p);
+    cells_along(moves, bounds_at, |p, touches| lava(p).contacts(p, touches))
+}
+
+impl LavaCell {
+    /// How many of this cell's lava blocks at `p` a walk step meets:
+    /// `touches` reaches the cauldron's filled shape, or the lava fluid's box
+    /// (`collidedWithFluid`), one for each.
+    pub fn contacts(self, p: BlockPos, touches: &dyn Fn(&Aabb) -> bool) -> usize {
         let offset = Vec3::from_block(p);
-        let cauldron = cell.cauldron
+        let cauldron = self.cauldron
             && crate::block_contact::lava_cauldron_filled_shape()
                 .boxes()
                 .iter()
                 .any(|b| touches(&b.move_by(offset)));
-        let fluid = cell
-            .fluid
-            .is_some_and(|height| touches(&fluid_box(p, height)));
-        usize::from(cauldron) + usize::from(fluid)
-    })
+        usize::from(cauldron) + usize::from(touches_fluid(p, self.fluid, touches))
+    }
+}
+
+/// `Entity.collidedWithFluid` in a walk step: whether `touches` reaches the
+/// box of the fluid `height` tall at `p` (None where there is none).
+pub fn touches_fluid(p: BlockPos, height: Option<f64>, touches: &dyn Fn(&Aabb) -> bool) -> bool {
+    height.is_some_and(|height| touches(&fluid_box(p, height)))
 }
 
 /// `FluidState.getAABB`: the fluid's box in the cell at `p`, `height` tall.
@@ -6030,8 +6040,30 @@ fn cells_along(
     bounds_at: impl Fn(Vec3) -> Aabb,
     mut touched: impl FnMut(BlockPos, &dyn Fn(&Aabb) -> bool) -> usize,
 ) -> usize {
-    let mut visited = std::collections::HashSet::new();
     let mut contacts = 0;
+    walk_inside_blocks(moves, bounds_at, |p, _, touches| {
+        let count = touched(p, touches);
+        contacts += count;
+        count > 0
+    });
+    contacts
+}
+
+/// `Entity.checkInsideBlocks(List<Movement>, ...)`: the walk [`cells_along`]
+/// counts with, handing each cell it reaches to `enter(p, step, touches)`.
+/// `step` is the walk's `iteration` for that cell, which
+/// `InsideBlockEffectApplier.StepBasedCollector.advanceStep` groups a pass's
+/// effects by. `touches(box)` sweeps the entity's box along the current
+/// segment against a world-space box (`collidedWithShapeMovingFrom`). A cell
+/// `enter` says it entered is visited and never handed over again in the
+/// walk; the others stay open to a later segment. Each move has its own
+/// budget of 16 iterations.
+pub fn walk_inside_blocks(
+    moves: &[Movement],
+    bounds_at: impl Fn(Vec3) -> Aabb,
+    mut enter: impl FnMut(BlockPos, i32, &dyn Fn(&Aabb) -> bool) -> bool,
+) {
+    let mut visited = std::collections::HashSet::new();
     let mut segment = |start: Vec3, end: Vec3, budget: i32| {
         let mut iterations = 0;
         let epsilon = f64::from(1.0e-5_f32);
@@ -6053,10 +6085,8 @@ fn cells_along(
                     bounds_at(start)
                         .collided_along_vector(end.subtract(start), std::slice::from_ref(shape))
                 };
-                let count = touched(p, &touches);
-                if count > 0 {
+                if enter(p, step, &touches) {
                     visited.insert(p);
-                    contacts += count;
                 }
                 true
             },
@@ -6091,7 +6121,6 @@ fn cells_along(
             segment(to, to, 1);
         }
     }
-    contacts
 }
 
 #[cfg(test)]

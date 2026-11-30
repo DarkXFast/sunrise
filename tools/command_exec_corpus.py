@@ -1413,9 +1413,12 @@ def lava_cauldron_entity_contacts():
     box where it is. Then minecarts saved burning (Fire:300s), which run no baseTick: one in dry air keeps its fire,
     water puts one out, and powder snow puts one out after the burning cart melts it (mob_griefing). Last, two
     frozen boats: one on the edge between two cauldrons, which meets both in one pass and breaks there, and an
-    Invulnerable one on a fire block, which the fire lights and thaws (BaseFireBlock's CLEAR_FREEZE). Read after
-    summoning, after one tick and after two: whether each is still there, its Fire, an orb's Health, a rising one's
-    height, a frozen one's TicksFrozen, and whether the powder snow is still there.
+    Invulnerable one on a fire block, which the fire lights and thaws (BaseFireBlock's CLEAR_FREEZE). Then an
+    Invulnerable NoGravity boat that starts in water and moves into lava fluid two blocks on: the pass applies its
+    steps in order (InsideBlockEffectApplier.StepBasedCollector), so the water puts it out before the lava lights it.
+    Last, an Invulnerable boat and minecart in lava fluid. Read after summoning, after one tick and after two:
+    whether each is still there, its Fire, an orb's Health, a moving one's position, a frozen one's TicksFrozen, and
+    whether the powder snow is still there.
     """
     x0, y0, z0 = 4224, 300, 4224
     chunk = [[x0 >> 4, z0 >> 4]]
@@ -1434,13 +1437,16 @@ def lava_cauldron_entity_contacts():
                 ('minecart', '0', burning, 'water'),
                 ('minecart', '0', burning, 'powder_snow'),
                 ('oak_boat', '25', ',TicksFrozen:100', 'lava_cauldron_pair'),
-                ('oak_boat', '0', ',Invulnerable:1b,TicksFrozen:100', 'fire')]
+                ('oak_boat', '0', ',Invulnerable:1b,TicksFrozen:100', 'fire'),
+                ('oak_boat', '0', ',Invulnerable:1b,NoGravity:1b,Motion:[1.5d,0.0d,0.0d]', 'water_then_lava'),
+                ('oak_boat', '0', ',Invulnerable:1b', 'lava'),
+                ('minecart', '0', ',Invulnerable:1b', 'lava')]
     ops = setup('/weather clear') + [
         cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
         cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
     where = {}
     for n, (kind, dy, body, block) in enumerate(subjects, 1):
-        x, z = x0 + 3 * ((n - 1) % 4 + 1), z0 + 2 + 4 * ((n - 1) // 4)
+        x, z = x0 + 3 * ((n - 1) % 4 + 1), z0 + 2 + 3 * ((n - 1) // 4)
         where[n] = (x, z)
         at = f'{x}.5'
         if block == 'lava_cauldron_pair':
@@ -1448,6 +1454,10 @@ def lava_cauldron_entity_contacts():
             for cx in (x, x + 1):
                 ops.append(cmd(f'/setblock {cx} {y0} {z} minecraft:lava_cauldron', expect_result=1))
             at = f'{x + 1}.0'
+        elif block == 'water_then_lava':
+            # Water where the boat starts, lava fluid two blocks on (+x), air between.
+            ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:water', expect_result=1))
+            ops.append(cmd(f'/setblock {x + 2} {y0} {z} minecraft:lava', expect_result=1))
         elif block:
             ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:{block}', expect_result=1))
         ops.append(cmd(f'/summon {kind} {at} {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1))
@@ -1456,7 +1466,8 @@ def lava_cauldron_entity_contacts():
         for n, (kind, _, body, block) in enumerate(subjects, 1):
             entity = f'000030e6-0000-0000-0000-{n:04x}00000001'
             ops.append(cmd(f'/execute if entity {entity}'))
-            keys = (['Fire'] + (['Health'] if kind == 'experience_orb' else []) + (['Pos[1]'] if 'Motion' in body else [])
+            keys = (['Fire'] + (['Health'] if kind == 'experience_orb' else [])
+                    + (['Pos[0]'] if 'Motion:[1.5d' in body else []) + (['Pos[1]'] if 'Motion' in body else [])
                     + (['TicksFrozen'] if 'TicksFrozen' in body else []))
             for key in keys:
                 ops.append(cmd(f'/execute as {entity} run data get entity @s {key}'))

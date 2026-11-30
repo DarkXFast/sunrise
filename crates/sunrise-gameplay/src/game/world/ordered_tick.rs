@@ -373,34 +373,38 @@ impl crate::game::ServerGame<'_> {
                     // burn happens: every 20th of a fire, not in lava fluid.
                     let orb = &self.common.entities.orbs[i];
                     let fire = orb.fire_ticks;
-                    let refuses_burn = server
+                    let burns = server
                         && fire > 0
                         && fire % 20 == 0
                         && !orb.in_lava_for_base_tick(
                             &self.common.world,
                             &self.common.res.motion().fluids,
                             &self.common.loop_context,
-                        )
-                        && {
-                            let vanilla =
-                                self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
-                            let source = sunrise_sim::health::HurtSource {
-                                damage_type: "minecraft:on_fire",
-                                causing: 0,
-                                direct: 0,
-                                position: None,
-                                direct_type: None,
-                            };
-                            self.native_nonliving_invulnerable(
-                                orb_id,
-                                "minecraft:experience_orb",
-                                source,
-                                vanilla,
-                            )
+                        );
+                    let refuses_burn = burns && {
+                        let vanilla = self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
+                        let source = sunrise_sim::health::HurtSource {
+                            damage_type: "minecraft:on_fire",
+                            causing: 0,
+                            direct: 0,
+                            position: None,
+                            direct_type: None,
                         };
+                        self.native_nonliving_invulnerable(
+                            orb_id,
+                            "minecraft:experience_orb",
+                            source,
+                            vanilla,
+                        )
+                    };
                     // The invulnerability hook may have removed orbs.
-                    let Some(i) = self.common.entities.orbs.locate(join) else {
-                        continue;
+                    let i = if burns {
+                        let Some(i) = self.common.entities.orbs.locate(join) else {
+                            continue;
+                        };
+                        i
+                    } else {
+                        i
                     };
                     let lava_random = &mut self.server.ordered.lava_random;
                     // ExperienceOrb's lava section uses the orb tick's own random, not level random.
@@ -513,12 +517,17 @@ impl crate::game::ServerGame<'_> {
                             }
                         }
                     }
-                    let silent = self.entity_silent(orb_id);
                     let registry = self.common.pack.assets.registry;
                     let tags = server_world_items!(self);
                     let block_registries = &self.common.pack.block_registries;
                     let hooks = &self.common.damage_hooks;
                     let side = server_game_side!(self);
+                    // `Entity.isSilent`: an orb is no mob, so only its saved `Silent`.
+                    let raw = &self.common.persist.raw;
+                    let mut silent = || {
+                        raw.get(&orb_id)
+                            .is_some_and(|tag| sunrise_sim::entity_nbt::flag(tag, "Silent"))
+                    };
                     let o = &mut self.common.entities.orbs[i];
                     o.core.velocity = velocity;
                     let pending_sounds = &mut self.server.pending_sounds;
@@ -579,7 +588,7 @@ impl crate::game::ServerGame<'_> {
                                     vanilla,
                                 )
                             },
-                            silent,
+                            silent: &mut silent,
                         },
                     );
                     // PowderSnowBlock.entityInside during the move, before an
