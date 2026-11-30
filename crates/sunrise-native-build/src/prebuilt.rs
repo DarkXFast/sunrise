@@ -1595,22 +1595,65 @@ pub fn runtime_files(
     if rust.target() == crate::rust::WINDOWS_X64_TARGET {
         // The SDK's GNU DLLs import libgcc, which in turn imports libwinpthread.
         // The compiler finds both through PATH during linking. The game loads them beside its executable.
-        let mingw = rust.mingw_bin();
         for name in ["libgcc_s_seh-1.dll", "libwinpthread-1.dll"] {
-            let library = mingw.join(name);
-            if !library.is_file() {
-                return Err(trf(
-                    "The toolchain runtime library {file} is missing.",
-                    &[("file", &library.display().to_string())],
-                ));
-            }
-            libraries.push(library);
+            libraries.push(mingw_runtime_library(rust, name)?);
         }
     }
     Ok(RuntimeFiles {
         libraries,
         packages,
     })
+}
+
+/// Where one of the MinGW runtime libraries is: the toolchain's own C programs folder, else the
+/// folder of the gcc on `PATH`, which is the one the linker uses. A rustup
+/// `x86_64-pc-windows-gnu` toolchain has no `mingw64/bin`: its MinGW comes from the machine, so
+/// `libgcc_s_seh-1.dll` sits beside that gcc, not inside the toolchain (daily 46289663950).
+/// `tools/prebuilt_game.py` takes the same folder from gcc for the prebuilt game.
+fn mingw_runtime_library(rust: &dyn Toolchain, name: &str) -> Result<PathBuf, String> {
+    // The gcc lookups are lazy: a toolchain that carries the file never spawns one.
+    let from_gcc = ["gcc", "x86_64-w64-mingw32-gcc"]
+        .into_iter()
+        .filter_map(|program| gcc_runtime_library(program, name));
+    resolve_runtime_library(name, rust.mingw_bin().join(name), from_gcc)
+}
+
+/// The library to ship for `name`: the toolchain's own file when it has one, else the first folder a
+/// gcc named, else an error naming the toolchain's expected file.
+fn resolve_runtime_library(
+    name: &str,
+    in_toolchain: PathBuf,
+    from_gcc: impl IntoIterator<Item = PathBuf>,
+) -> Result<PathBuf, String> {
+    if in_toolchain.is_file() {
+        return Ok(in_toolchain);
+    }
+    if let Some(library) = from_gcc.into_iter().find(|path| path.is_file()) {
+        return Ok(library);
+    }
+    Err(trf(
+        "The toolchain runtime library {file} is missing.",
+        &[("file", &in_toolchain.display().to_string())],
+    ))
+}
+
+/// The runtime library `program` reports for `name`, when that is one real absolute file. gcc prints
+/// the bare name (or nothing) when it does not have it, and a relative path when it was called with
+/// one: neither is a library this build can ship.
+fn gcc_runtime_library(program: &str, name: &str) -> Option<PathBuf> {
+    let output = Command::new(program)
+        .arg(format!("-print-file-name={name}"))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_gcc_print_file_name(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_gcc_print_file_name(stdout: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(stdout.trim());
+    (path.is_absolute() && path.is_file()).then_some(path)
 }
 
 /// The flat shared libraries from [`runtime_files`], for callers expecting flat library paths
@@ -2110,11 +2153,8 @@ mod tests {
                 let bin = rust.mingw_bin();
                 fs::create_dir_all(&bin).unwrap();
                 for name in ["libgcc_s_seh-1.dll", "libwinpthread-1.dll"] {
-                    assert!(
-                        runtime_libraries(&rust, &sdk, game)
-                            .unwrap_err()
-                            .contains(name)
-                    );
+                    // A missing file is `resolve_runtime_library`'s test, not this one: whether a
+                    // gcc on this machine has it is the machine's fact, not the toolchain's.
                     let library = bin.join(name);
                     fs::write(&library, b"").unwrap();
                     expected.push(library);
@@ -2609,5 +2649,95 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// gcc prints the bare name for a library it does not have, and a relative path when it was
+    /// called with one. Neither can be shipped, so neither may be read as a location.
+    #[test]
+    fn only_an_absolute_existing_file_is_a_gcc_reported_library() {
+        let scratch = tempfile::tempdir().unwrap();
+        let library = scratch.path().join("libgcc_s_seh-1.dll");
+        fs::write(&library, b"").unwrap();
+        assert_eq!(
+            super::parse_gcc_print_file_name(&format!("\n{}\r\n", library.display())),
+            Some(library.clone())
+        );
+        assert_eq!(super::parse_gcc_print_file_name("libgcc_s_seh-1.dll"), None);
+        assert_eq!(
+            super::parse_gcc_print_file_name("./mingw64/bin/libgcc_s_seh-1.dll"),
+            None
+        );
+        assert_eq!(
+            super::parse_gcc_print_file_name(
+                &scratch.path().join("absent.dll").display().to_string()
+            ),
+            None
+        );
+        assert_eq!(super::parse_gcc_print_file_name(""), None);
+    }
+
+    /// The fallback itself: a gcc that has the DLL names the folder, a gcc that does not prints its
+    /// name, and a gcc that fails is not a location either.
+    #[cfg(unix)]
+    #[test]
+    fn a_library_gcc_has_is_found_through_it_and_a_missing_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let library = scratch.path().join("libgcc_s_seh-1.dll");
+        fs::write(&library, b"").unwrap();
+        let program = |name: &str, body: &str| {
+            let path = scratch.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let found = program(
+            "gcc-with-it",
+            &format!(
+                r#"[ "$1" = "-print-file-name=libgcc_s_seh-1.dll" ] || exit 2
+echo "{}""#,
+                library.display()
+            ),
+        );
+        assert_eq!(
+            super::gcc_runtime_library(found.to_str().unwrap(), "libgcc_s_seh-1.dll"),
+            Some(library)
+        );
+        let without = program("gcc-without-it", "echo libgcc_s_seh-1.dll");
+        assert_eq!(
+            super::gcc_runtime_library(without.to_str().unwrap(), "libgcc_s_seh-1.dll"),
+            None
+        );
+        let failing = program("gcc-failing", "exit 1");
+        assert_eq!(
+            super::gcc_runtime_library(failing.to_str().unwrap(), "libgcc_s_seh-1.dll"),
+            None
+        );
+    }
+
+    /// The order the build ships by: the toolchain's own file, then a gcc's, then an error that names
+    /// the toolchain's expected path.
+    #[test]
+    fn the_toolchain_file_wins_over_gcc_and_the_absence_names_the_toolchain() {
+        let scratch = tempfile::tempdir().unwrap();
+        let name = "libgcc_s_seh-1.dll";
+        let in_toolchain = scratch.path().join("toolchain").join(name);
+        let through_gcc = scratch.path().join("mingw").join(name);
+        fs::create_dir_all(in_toolchain.parent().unwrap()).unwrap();
+        fs::create_dir_all(through_gcc.parent().unwrap()).unwrap();
+        fs::write(&through_gcc, b"").unwrap();
+        assert_eq!(
+            super::resolve_runtime_library(name, in_toolchain.clone(), [through_gcc.clone()])
+                .unwrap(),
+            through_gcc
+        );
+        fs::write(&in_toolchain, b"").unwrap();
+        assert_eq!(
+            super::resolve_runtime_library(name, in_toolchain.clone(), [through_gcc]).unwrap(),
+            in_toolchain
+        );
+        let error =
+            super::resolve_runtime_library(name, scratch.path().join(name), []).unwrap_err();
+        assert!(error.contains(name), "{error}");
     }
 }
