@@ -564,6 +564,113 @@ fn button_to_kind(button: Button) -> MountedWidgetKind {
     }
 }
 
+/// The geometry and hover state read from a mounted custom widget before it draws.
+///
+/// The widget's own accessors (`visible`, `bounds`, `tooltip`) run inside [`call_owner`] so a
+/// widget that panics is contained and disabled instead of unwinding through the frame.
+#[cfg(feature = "client")]
+struct CustomWidgetFrame {
+    bounds: [f32; 4],
+    hovered: bool,
+    tip: Option<(WidgetTooltip, [f32; 4], ui::WidgetTooltipPositioner)>,
+}
+
+#[cfg(feature = "client")]
+fn custom_widget_frame(
+    widget: &dyn ScreenWidget,
+    mouse: [f32; 2],
+    focused: bool,
+    keyboard_input: bool,
+) -> Option<CustomWidgetFrame> {
+    if !widget.visible() {
+        return None;
+    }
+    let bounds = widget.bounds();
+    if !valid_widget_rect(bounds) {
+        return None;
+    }
+    let hovered = point_in_rect(mouse, bounds);
+    let tip = ui::widget_tooltip_display(hovered, focused, keyboard_input)
+        .and_then(|positioner| widget.tooltip().map(|tip| (tip, bounds, positioner)));
+    Some(CustomWidgetFrame {
+        bounds,
+        hovered,
+        tip,
+    })
+}
+
+/// Read the frame of a mounted custom widget and draw it under its owner's panic policy.
+///
+/// Every widget accessor runs inside [`call_owner`], so a widget that panics in `bounds` or
+/// `render` is contained and disabled instead of unwinding through the frame. `render` receives
+/// the widget because [`ScreenWidget::render`] takes `&mut self` and narration is read after it.
+#[cfg(feature = "client")]
+#[allow(clippy::too_many_arguments)]
+fn draw_mounted_custom_widget(
+    owner: &CallbackOwner,
+    disabled: &mut bool,
+    widget_id: u64,
+    widget: &mut dyn ScreenWidget,
+    batch: &mut HudBatch,
+    mouse: [f32; 2],
+    focused: bool,
+    keyboard_input: bool,
+    scheduled_tooltip: &mut Option<(widgets::PendingWidgetTooltip, bool)>,
+    render: impl FnOnce(&mut dyn ScreenWidget, &mut HudBatch, bool),
+) {
+    if *disabled || !owner.is_enabled() {
+        *disabled = true;
+        return;
+    }
+    let paint = batch.paint_checkpoint();
+    let mut custom_tip = None;
+    let mut custom_narration = None;
+    let outcome = call_owner(owner, disabled, "screen_widget_render", || {
+        let Some(frame) = custom_widget_frame(widget, mouse, focused, keyboard_input) else {
+            return;
+        };
+        let CustomWidgetFrame {
+            bounds,
+            hovered,
+            tip,
+        } = frame;
+        if widget.active() {
+            widgets::target_as(
+                bounds,
+                Kind::Mounted {
+                    id: widget_id,
+                    field: widget.captures_input(),
+                },
+            );
+        }
+        custom_tip = tip;
+        render(widget, batch, hovered);
+        custom_narration = widget
+            .narration(mouse)
+            .map(|narration| (narration, bounds, hovered));
+    });
+    if outcome.is_none() {
+        paint.discard(batch);
+        return;
+    }
+    if let Some((narration, bounds, hovered)) = custom_narration {
+        widgets::narratable(|| custom_narratable(narration, bounds, hovered, focused));
+    }
+    if let Some((tip, rect, positioner)) = custom_tip
+        && (focused || scheduled_tooltip.as_ref().is_none_or(|t| !t.1))
+        && let Some(Some(converted)) = convert_widget_tooltip(Some(tip))
+    {
+        *scheduled_tooltip = Some((
+            widgets::PendingWidgetTooltip {
+                tooltip: converted,
+                rect,
+                positioner,
+            },
+            focused,
+        ));
+    }
+}
+
 /// A mounted custom widget's narration entry, mapped from the widget's own description
 /// (`AbstractWidget.defaultButtonNarrationText` and friends).
 fn custom_narratable(
@@ -2774,6 +2881,21 @@ impl crate::game::ClientGame<'_> {
         Some(result)
     }
 
+    /// Draw one mounted custom widget through a draw context bound to this game.
+    fn draw_mounted_widget_content(
+        &self,
+        widget: &mut dyn ScreenWidget,
+        batch: &mut HudBatch,
+        mouse: [f32; 2],
+        hovered: bool,
+        focused: bool,
+        partial_tick: f32,
+    ) {
+        let host: &crate::game::ClientGame<'_> = self;
+        let mut draw = GameDrawContext::new(host, batch);
+        widget.render(host, &mut draw, mouse, hovered, focused, partial_tick);
+    }
+
     /// Draw every visible mounted widget inside the receiving screen's
     /// Pre-guarded contents pass, before Foreground and tooltips
     /// (`Screen.extractRenderState`).
@@ -3002,74 +3124,27 @@ impl crate::game::ClientGame<'_> {
                         }
                     }
                     MountedWidgetKind::Custom(widget) => {
-                        let paint = batch.paint_checkpoint();
-                        let mut custom_tip = None;
-                        let mut custom_narration = None;
-                        let bounds = widget.bounds();
-                        let outcome = call_owner(
+                        draw_mounted_custom_widget(
                             &entry.owner,
                             &mut entry.disabled,
-                            "screen_widget_render",
-                            || {
-                                if !widget.visible() {
-                                    return;
-                                }
-                                let bounds = widget.bounds();
-                                if !valid_widget_rect(bounds) {
-                                    return;
-                                }
-                                if widget.active() {
-                                    widgets::target_as(
-                                        bounds,
-                                        Kind::Mounted {
-                                            id: entry.id.raw(),
-                                            field: widget.captures_input(),
-                                        },
-                                    );
-                                }
-                                let hovered = point_in_rect(mouse, bounds);
-                                if let Some(positioner) =
-                                    ui::widget_tooltip_display(hovered, focused, keyboard_input)
-                                {
-                                    custom_tip =
-                                        widget.tooltip().map(|tip| (tip, bounds, positioner));
-                                }
-                                let host: &crate::game::ClientGame<'_> = self;
-                                let mut draw = GameDrawContext::new(host, batch);
-                                widget.render(
-                                    host,
-                                    &mut draw,
+                            entry.id.raw(),
+                            widget.as_mut(),
+                            batch,
+                            mouse,
+                            focused,
+                            keyboard_input,
+                            &mut scheduled_tooltip,
+                            |widget, batch, hovered| {
+                                self.draw_mounted_widget_content(
+                                    widget,
+                                    batch,
                                     mouse,
                                     hovered,
                                     focused,
                                     partial_tick,
                                 );
-                                custom_narration = widget.narration(mouse);
                             },
                         );
-                        if outcome.is_none() {
-                            paint.discard(batch);
-                        } else {
-                            if let Some(narration) = custom_narration {
-                                let hovered = point_in_rect(mouse, bounds);
-                                widgets::narratable(|| {
-                                    custom_narratable(narration, bounds, hovered, focused)
-                                });
-                            }
-                            if let Some((tip, rect, positioner)) = custom_tip
-                                && (focused || scheduled_tooltip.as_ref().is_none_or(|t| !t.1))
-                                && let Some(Some(converted)) = convert_widget_tooltip(Some(tip))
-                            {
-                                scheduled_tooltip = Some((
-                                    widgets::PendingWidgetTooltip {
-                                        tooltip: converted,
-                                        rect,
-                                        positioner,
-                                    },
-                                    focused,
-                                ));
-                            }
-                        }
                     }
                 }
             }
@@ -4270,6 +4345,83 @@ impl crate::game::ClientGame<'_> {
                 .map(|slot| slot.id)
         };
         widget_id.is_some_and(|id| mod_api::ScreenWidgets::press(self, id))
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod custom_widget_frame_tests {
+    use super::{HudBatch, ScreenWidget, draw_mounted_custom_widget, widget_callback_owner};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PanickingBounds {
+        bounds_calls: AtomicUsize,
+    }
+
+    impl PanickingBounds {
+        fn new() -> Self {
+            Self {
+                bounds_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn bounds_calls(&self) -> usize {
+            self.bounds_calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl ScreenWidget for PanickingBounds {
+        fn bounds(&self) -> [f32; 4] {
+            self.bounds_calls.fetch_add(1, Ordering::SeqCst);
+            panic!("custom widget bounds escaped its owner call");
+        }
+    }
+
+    #[test]
+    fn panicking_bounds_is_contained_and_disables_the_widget() {
+        let owner = widget_callback_owner();
+        let mut widget = PanickingBounds::new();
+        let mut disabled = false;
+        let mut scheduled_tooltip = None;
+        let mut batch = HudBatch::scratch([320, 240]);
+
+        draw_mounted_custom_widget(
+            &owner,
+            &mut disabled,
+            1,
+            &mut widget,
+            &mut batch,
+            [0.0, 0.0],
+            false,
+            false,
+            &mut scheduled_tooltip,
+            |_, _, _| {},
+        );
+
+        assert_eq!(
+            widget.bounds_calls(),
+            1,
+            "bounds ran once, inside the owner"
+        );
+        assert!(disabled, "the panicking widget must be disabled");
+        assert!(owner.is_poisoned());
+        assert!(scheduled_tooltip.is_none());
+        assert!(batch.vertices.is_empty(), "refused paint must be discarded");
+        assert!(batch.pictures.is_empty());
+
+        // A disabled widget is not called again, so its panicking bounds stays unread.
+        draw_mounted_custom_widget(
+            &owner,
+            &mut disabled,
+            1,
+            &mut widget,
+            &mut batch,
+            [0.0, 0.0],
+            false,
+            false,
+            &mut scheduled_tooltip,
+            |_, _, _| {},
+        );
+        assert_eq!(widget.bounds_calls(), 1);
     }
 }
 
