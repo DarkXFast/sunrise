@@ -491,6 +491,9 @@ impl crate::game::ServerGame<'_> {
         };
         let before = c.fire_ticks;
         if lava > 0 {
+            // CLEAR_FREEZE, then LAVA_IGNITE (`igniteForTicks` clears it too),
+            // after the FREEZE above.
+            c.ticks_frozen = 0;
             c.fire_ticks = c.fire_ticks.max(300);
             self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
         }

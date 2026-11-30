@@ -369,23 +369,38 @@ impl crate::game::ServerGame<'_> {
                     let vanilla = self.saved_refuses_damage(orb_id, "minecraft:lava", false);
                     let server = self.common.is_logical_server();
                     // `Entity.baseTick`'s burn goes through `ExperienceOrb.hurtServer`,
-                    // which refuses an invulnerable orb; asked only on a burning tick.
-                    let fire = self.common.entities.orbs[i].fire_ticks;
-                    let refuses_burn = server && fire > 0 && fire % 20 == 0 && {
-                        let vanilla = self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
-                        let source = sunrise_sim::health::HurtSource {
-                            damage_type: "minecraft:on_fire",
-                            causing: 0,
-                            direct: 0,
-                            position: None,
-                            direct_type: None,
-                        };
-                        self.native_nonliving_invulnerable(
-                            orb_id,
-                            "minecraft:experience_orb",
-                            source,
-                            vanilla,
+                    // which refuses an invulnerable orb. Asked only on a tick the
+                    // burn happens: every 20th of a fire, not in lava fluid.
+                    let orb = &self.common.entities.orbs[i];
+                    let fire = orb.fire_ticks;
+                    let refuses_burn = server
+                        && fire > 0
+                        && fire % 20 == 0
+                        && !orb.in_lava_for_base_tick(
+                            &self.common.world,
+                            &self.common.res.motion().fluids,
+                            &self.common.loop_context,
                         )
+                        && {
+                            let vanilla =
+                                self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
+                            let source = sunrise_sim::health::HurtSource {
+                                damage_type: "minecraft:on_fire",
+                                causing: 0,
+                                direct: 0,
+                                position: None,
+                                direct_type: None,
+                            };
+                            self.native_nonliving_invulnerable(
+                                orb_id,
+                                "minecraft:experience_orb",
+                                source,
+                                vanilla,
+                            )
+                        };
+                    // The invulnerability hook may have removed orbs.
+                    let Some(i) = self.common.entities.orbs.locate(join) else {
+                        continue;
                     };
                     let lava_random = &mut self.server.ordered.lava_random;
                     // ExperienceOrb's lava section uses the orb tick's own random, not level random.

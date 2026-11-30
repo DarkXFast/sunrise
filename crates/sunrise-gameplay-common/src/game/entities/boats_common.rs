@@ -788,7 +788,8 @@ pub struct Boat {
     /// positive, a fire block's cooldown while negative.
     pub fire_ticks: i32,
     /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`); only a living entity melts it.
+    /// it up (`InsideBlockEffectType.FREEZE`) and lava clears it
+    /// (`CLEAR_FREEZE`); only a living entity thaws on its own.
     pub ticks_frozen: i32,
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,

@@ -1040,38 +1040,37 @@ impl crate::game::ServerGame<'_> {
             _ => None,
         };
         let sound = lava && !self.entity_silent(id);
-        match target {
-            Target::Boat(_) => {
-                if let Some(i) = self
-                    .common
-                    .entities
-                    .boats
-                    .iter()
-                    .position(|b| b.core.id == id)
-                {
-                    self.hurt_boat_result(i, amount, false);
-                }
-            }
-            Target::Cart(_) => {
-                if let Some(i) = self
-                    .common
-                    .entities
-                    .carts
-                    .iter()
-                    .position(|c| c.core.id == id)
-                {
+        // Whether `hurtServer` returned true: a hit a mod cancels
+        // (`native_vehicle_damage`) is refused.
+        let accepted = match target {
+            Target::Boat(_) => self
+                .common
+                .entities
+                .boats
+                .iter()
+                .position(|b| b.core.id == id)
+                .is_some_and(|i| self.hurt_boat_result(i, amount, false).is_some()),
+            Target::Cart(_) => self
+                .common
+                .entities
+                .carts
+                .iter()
+                .position(|c| c.core.id == id)
+                .is_some_and(|i| {
                     self.hurt_cart_result(
                         i,
                         amount,
                         false,
                         ignites,
                         super::minecarts_server::CartHit::default(),
-                    );
-                }
-            }
-            _ => {}
-        }
-        if sound && let Some(p) = at {
+                    )
+                }),
+            _ => false,
+        };
+        if sound
+            && accepted
+            && let Some(p) = at
+        {
             self.lava_hurt_sound([p.x, p.y, p.z]);
         }
         !present(self)

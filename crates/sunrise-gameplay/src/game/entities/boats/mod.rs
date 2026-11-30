@@ -507,6 +507,12 @@ impl crate::game::ServerGame<'_> {
                     b.ticks_frozen = (b.ticks_frozen + 1)
                         .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
                 }
+                // Lava's CLEAR_FREEZE (and `lavaIgnite`'s `igniteForTicks`,
+                // which clears it too), applied after FREEZE
+                // (`InsideBlockEffectType` order).
+                if lava > 0 {
+                    b.ticks_frozen = 0;
+                }
                 if rain {
                     b.fire_ticks = b.fire_ticks.min(0);
                 }
@@ -605,13 +611,15 @@ impl crate::game::ServerGame<'_> {
     }
     /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
     /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
-    /// `applyEffectsFromBlocks` meets: `LAVA_IGNITE` lights it (`Entity.lavaIgnite`: `igniteForSeconds(15)`,
-    /// which keeps a longer fire), then each block's `Entity.lavaHurt` runs
-    /// until one breaks it (`InsideBlockEffectApplier.StepBasedCollector`
-    /// stops at a dead entity). `VehicleEntity.hurtServer` adds ten times the
-    /// 4 damage and breaks the boat past 40, so two hurts break it. A hurt
-    /// it refuses (`Invulnerable`) plays no sound, and a silent boat plays
-    /// none either. True when the boat broke.
+    /// `applyEffectsFromBlocks` meets: `LAVA_IGNITE` lights it
+    /// (`Entity.lavaIgnite`: `igniteForSeconds(15)`, which keeps a longer
+    /// fire), then each block's `Entity.lavaHurt` runs until one breaks it
+    /// (`InsideBlockEffectApplier.StepBasedCollector` stops at a dead entity).
+    /// `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the
+    /// boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`,
+    /// or a mod cancelling it) plays no sound, and a silent boat plays none
+    /// either. The pass's `CLEAR_FREEZE` is [`Self::boat_fire_passes`]'s, after
+    /// its FREEZE. True when the boat broke.
     pub(in crate::game::server_side) fn boat_lava_pass(&mut self, i: usize, count: usize) -> bool {
         self.common
             .entities
@@ -625,7 +633,10 @@ impl crate::game::ServerGame<'_> {
             if self.refuses_lava_hurt(id, &kind, vanilla) {
                 continue;
             }
-            let broke = self.hurt_boat(i, 4.0, false);
+            // A hit a mod cancels (`native_vehicle_damage`) is refused too.
+            let Some(broke) = self.hurt_boat_result(i, 4.0, false) else {
+                continue;
+            };
             if !self.entity_silent(id) {
                 self.lava_hurt_sound([p.x, p.y, p.z]);
             }

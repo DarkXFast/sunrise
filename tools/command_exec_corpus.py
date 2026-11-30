@@ -1406,14 +1406,14 @@ def lava_cauldron_entity_contacts():
 
     Each stands in its own filled lava cauldron on a stone floor: an experience orb on the cauldron's floor, a
     NoGravity falling block hanging in it, a boat and a minecart. Then an Invulnerable orb, boat and minecart, whose
-    hurts are refused but whose fire is lit (no burn sound either), and a NoGravity boat that starts in the cauldron's
+    hurts are refused but whose fire is lit (no burn sound either) and whose TicksFrozen lava clears, and a NoGravity boat that starts in the cauldron's
     cell and rises out of it in one tick: the boat's two applyEffectsFromBlocks sweep its move, so the cauldron still
     burns it although its box ends clear of the cauldron (an Invulnerable one shows where it ends, lit). A NoGravity
     minecart rising the same way is left alone: OldMinecartBehavior's applyEffectsFromBlocks only looks at the cart's
     box where it is. Last, minecarts saved burning (Fire:300s), which run no baseTick: one in dry air keeps its fire,
     water puts one out, and powder snow puts one out after the burning cart melts it (mob_griefing). Read after
     summoning, after one tick and after two: whether each is still there, its Fire, an orb's Health, a rising one's
-    height, and whether the powder snow is still there.
+    height, a frozen one's TicksFrozen, and whether the powder snow is still there.
     """
     x0, y0, z0 = 4224, 300, 4224
     chunk = [[x0 >> 4, z0 >> 4]]
@@ -1423,8 +1423,8 @@ def lava_cauldron_entity_contacts():
                 ('oak_boat', '25', '', cauldron),
                 ('minecart', '25', '', cauldron),
                 ('experience_orb', '25', ',Value:1,Invulnerable:1b', cauldron),
-                ('oak_boat', '25', ',Invulnerable:1b', cauldron),
-                ('minecart', '25', ',Invulnerable:1b', cauldron),
+                ('oak_boat', '25', ',Invulnerable:1b,TicksFrozen:100', cauldron),
+                ('minecart', '25', ',Invulnerable:1b,TicksFrozen:100', cauldron),
                 ('oak_boat', '5', rise, cauldron),
                 ('minecart', '5', rise, cauldron),
                 ('oak_boat', '5', ',Invulnerable:1b' + rise, cauldron),
@@ -1446,7 +1446,8 @@ def lava_cauldron_entity_contacts():
         for n, (kind, _, body, block) in enumerate(subjects, 1):
             entity = f'000030e6-0000-0000-0000-{n:04x}00000001'
             ops.append(cmd(f'/execute if entity {entity}'))
-            keys = ['Fire'] + (['Health'] if kind == 'experience_orb' else []) + (['Pos[1]'] if 'Motion' in body else [])
+            keys = (['Fire'] + (['Health'] if kind == 'experience_orb' else []) + (['Pos[1]'] if 'Motion' in body else [])
+                    + (['TicksFrozen'] if 'TicksFrozen' in body else []))
             for key in keys:
                 ops.append(cmd(f'/execute as {entity} run data get entity @s {key}'))
             if block == 'powder_snow':

@@ -85,6 +85,20 @@ fn with_new_minecarts(game: &mut ServerGame<'_>) {
         sunrise_game_data::gamerules::GameRules::with_features(&game.level.enabled_features);
 }
 
+/// A mod that cancels every vehicle's damage (`native_vehicle_damage`).
+struct CancelVehicleDamage;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for CancelVehicleDamage {
+    fn vehicle_damage(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        _: &mut mod_api::VehicleDamageEvent<'_>,
+    ) -> mod_api::Flow {
+        mod_api::Flow::Cancel
+    }
+}
+
 /// The level tick's ordered passes, where orbs and falling blocks tick: the
 /// early one, then the late one for those not yet announced to players.
 fn ordered_tick(game: &mut ServerGame<'_>) {
@@ -118,195 +132,240 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "burning_minecart",
             "burning_minecart_in_water",
             "burning_minecart_in_powder_snow",
+            "cancelled_boat",
+            "cancelled_minecart",
         ],
     ) {
         return;
     }
-    with_cauldron(|game| match std::env::var(CASE).as_deref() {
-        // An orb resting on the cauldron's floor (4 pixels up) is in its lava:
-        // lit for 300 ticks and hurt for 4 of its 5 health, with the burn
-        // sound. A cauldron is no lava fluid, so the next tick's
-        // `Entity.baseTick` burn (300 % 20 == 0, not `isInLava`) takes the
-        // last point and discards it.
-        Ok("orb") => {
-            summon(game, "minecraft:experience_orb", 64.25, "{Value:1}");
-            assert_eq!(burns(game, ordered_tick), 1);
-            let orb = &game.entities.orbs[0];
-            assert_eq!((orb.health, orb.fire_ticks), (1, 300));
-            assert_eq!(burns(game, ordered_tick), 0);
-            assert!(game.entities.orbs.is_empty(), "the burn discards the orb");
-        }
-        // A falling block hanging in the cauldron's cell (`NoGravity`, so it
-        // does not land and break there) is lit for 300 ticks;
-        // `FallingBlockEntity.hurtServer` takes no damage and plays nothing
-        // but marks it hurt (its motion is sent again), and it has no
-        // `baseTick` to burn the fire down.
-        Ok("falling_block") => {
-            let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
-            summon(game, "minecraft:falling_block", 64.5, nbt);
-            assert!(!game.entities.falling[0].sync_velocity);
-            assert_eq!(burns(game, ordered_tick), 0);
-            assert_eq!(game.entities.falling.len(), 1);
-            let block = &game.entities.falling[0];
-            assert_eq!((block.fire_ticks, block.sync_velocity), (300, true));
-        }
-        // `AbstractBoat.tick`'s two `applyEffectsFromBlocks` each hurt it for
-        // 40: the second breaks it, both with the burn sound.
-        Ok("boat") => {
-            summon(game, "minecraft:oak_boat", 64.25, "{}");
-            assert_eq!(burns(game, |game| game.tick_boats()), 2);
-            assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
-        }
-        // A cart's behaviour runs `applyEffectsFromBlocks` twice a tick (after
-        // `move`, then in `OldMinecartBehavior.tick`): the second hurt breaks it.
-        Ok("minecart") => {
-            summon(game, "minecraft:minecart", 64.25, "{}");
-            assert_eq!(burns(game, |game| game.tick_carts()), 2);
-            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
-        }
-        // `Invulnerable`: `ExperienceOrb.hurtServer` refuses each hurt, so
-        // `lavaHurt` plays nothing, but `LAVA_IGNITE` lights it. The next
-        // tick's `baseTick` burns the fire down to 299 (its burn refused too)
-        // and the cauldron lights it to 300 again.
-        Ok("invulnerable_orb") => {
-            summon(
-                game,
-                "minecraft:experience_orb",
-                64.25,
-                "{Value:1,Invulnerable:1b}",
-            );
-            for _ in 0..2 {
+    let case = std::env::var(CASE).unwrap_or_default();
+    let run = || {
+        with_cauldron(|game| match case.as_str() {
+            // An orb resting on the cauldron's floor (4 pixels up) is in its lava:
+            // lit for 300 ticks and hurt for 4 of its 5 health, with the burn
+            // sound. A cauldron is no lava fluid, so the next tick's
+            // `Entity.baseTick` burn (300 % 20 == 0, not `isInLava`) takes the
+            // last point and discards it.
+            "orb" => {
+                summon(game, "minecraft:experience_orb", 64.25, "{Value:1}");
+                assert_eq!(burns(game, ordered_tick), 1);
+                let orb = &game.entities.orbs[0];
+                assert_eq!((orb.health, orb.fire_ticks), (1, 300));
+                assert_eq!(burns(game, ordered_tick), 0);
+                assert!(game.entities.orbs.is_empty(), "the burn discards the orb");
+            }
+            // A falling block hanging in the cauldron's cell (`NoGravity`, so it
+            // does not land and break there) is lit for 300 ticks;
+            // `FallingBlockEntity.hurtServer` takes no damage and plays nothing
+            // but marks it hurt (its motion is sent again), and it has no
+            // `baseTick` to burn the fire down.
+            "falling_block" => {
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                assert!(!game.entities.falling[0].sync_velocity);
+                assert_eq!(burns(game, ordered_tick), 0);
+                assert_eq!(game.entities.falling.len(), 1);
+                let block = &game.entities.falling[0];
+                assert_eq!((block.fire_ticks, block.sync_velocity), (300, true));
+            }
+            // `AbstractBoat.tick`'s two `applyEffectsFromBlocks` each hurt it for
+            // 40: the second breaks it, both with the burn sound.
+            "boat" => {
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                assert_eq!(burns(game, |game| game.tick_boats()), 2);
+                assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
+            }
+            // A cart's behaviour runs `applyEffectsFromBlocks` twice a tick (after
+            // `move`, then in `OldMinecartBehavior.tick`): the second hurt breaks it.
+            "minecart" => {
+                summon(game, "minecraft:minecart", 64.25, "{}");
+                assert_eq!(burns(game, |game| game.tick_carts()), 2);
+                assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+            }
+            // `Invulnerable`: `ExperienceOrb.hurtServer` refuses each hurt, so
+            // `lavaHurt` plays nothing, but `LAVA_IGNITE` lights it. The next
+            // tick's `baseTick` burns the fire down to 299 (its burn refused too)
+            // and the cauldron lights it to 300 again.
+            "invulnerable_orb" => {
+                summon(
+                    game,
+                    "minecraft:experience_orb",
+                    64.25,
+                    "{Value:1,Invulnerable:1b}",
+                );
+                for _ in 0..2 {
+                    assert_eq!(burns(game, ordered_tick), 0);
+                    let orb = &game.entities.orbs[0];
+                    assert_eq!((orb.health, orb.fire_ticks), (5, 300));
+                }
+            }
+            // `VehicleEntity.hurtServer` refuses both hurts: no sound, no damage,
+            // and the boat burns at 300 after each tick.
+            "invulnerable_boat" => {
+                summon(
+                    game,
+                    "minecraft:oak_boat",
+                    64.25,
+                    "{Invulnerable:1b,TicksFrozen:100}",
+                );
+                assert_eq!(game.entities.boats[0].ticks_frozen, 100);
+                for _ in 0..2 {
+                    assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                    let boat = &game.entities.boats[0];
+                    assert_eq!((boat.damage, boat.fire_ticks), (0.0, 300));
+                    // CLEAR_FREEZE (`lavaIgnite` clears it too).
+                    assert_eq!(boat.ticks_frozen, 0);
+                }
+            }
+            // A cart has no `baseTick`: its fire stays at 300.
+            "invulnerable_minecart" => {
+                summon(
+                    game,
+                    "minecraft:minecart",
+                    64.25,
+                    "{Invulnerable:1b,TicksFrozen:100}",
+                );
+                assert_eq!(game.entities.carts[0].ticks_frozen, 100);
+                for _ in 0..2 {
+                    assert_eq!(burns(game, |game| game.tick_carts()), 0);
+                    let cart = &game.entities.carts[0];
+                    assert_eq!((cart.damage, cart.fire_ticks), (0.0, 300));
+                    assert_eq!(cart.ticks_frozen, 0);
+                }
+            }
+            // A boat that starts in the cauldron's cell and rises out of it in one
+            // tick: its box ends above the cauldron, but the first
+            // `applyEffectsFromBlocks` sweeps the move it recorded and the second
+            // the line from where the tick started, and both start in the
+            // cauldron. Two hurts break it.
+            "rising_boat" => {
+                let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
+                summon(game, "minecraft:oak_boat", 64.5, nbt);
+                assert_eq!(burns(game, |game| game.tick_boats()), 2);
+                assert!(
+                    game.entities.boats.is_empty(),
+                    "the swept lava breaks the boat"
+                );
+            }
+            // The same move with the hurts refused: the box ends clear of the
+            // cauldron (its top is at 65), and the swept contact still lit it.
+            "rising_invulnerable_boat" => {
+                let nbt = "{NoGravity:1b,Invulnerable:1b,Motion:[0.0d,0.6d,0.0d]}";
+                summon(game, "minecraft:oak_boat", 64.5, nbt);
+                assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                let boat = &game.entities.boats[0];
+                assert!(
+                    boat.bounds().min_position().y > 65.0,
+                    "{:?}",
+                    boat.core.position
+                );
+                assert_eq!(boat.fire_ticks, 300);
+            }
+            // `OldMinecartBehavior`'s `applyEffectsFromBlocks`
+            // (`AbstractMinecart.applyEffectsFromBlocks`) only looks at the cart's
+            // box where it is, after its move and again in its tick: a cart that
+            // rises out of the cauldron in one tick never meets it.
+            "rising_minecart" => {
+                let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
+                summon(game, "minecraft:minecart", 64.5, nbt);
+                assert_eq!(burns(game, |game| game.tick_carts()), 0);
+                let cart = &game.entities.carts[0];
+                assert!(
+                    cart.bounds().min_position().y > 65.0,
+                    "{:?}",
+                    cart.core.position
+                );
+                assert_eq!((cart.damage, cart.fire_ticks), (0.0, 0));
+            }
+            // `NewMinecartBehavior` goes to `Entity.applyEffectsFromBlocks`, twice
+            // for the track step `comeOffTrack` makes: the first sweeps the move,
+            // the second the line from `oldPosition`, and both start in the
+            // cauldron. Two hurts break it.
+            "rising_new_minecart" => {
+                with_new_minecarts(game);
+                let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
+                summon(game, "minecraft:minecart", 64.5, nbt);
+                assert_eq!(burns(game, |game| game.tick_carts()), 2);
+                assert!(
+                    game.entities.carts.is_empty(),
+                    "the swept lava breaks the cart"
+                );
+            }
+            // `Silent`: `lavaHurt` plays nothing, but the hurts land.
+            "silent_orb" => {
+                summon(
+                    game,
+                    "minecraft:experience_orb",
+                    64.25,
+                    "{Value:1,Silent:1b}",
+                );
                 assert_eq!(burns(game, ordered_tick), 0);
                 let orb = &game.entities.orbs[0];
-                assert_eq!((orb.health, orb.fire_ticks), (5, 300));
+                assert_eq!((orb.health, orb.fire_ticks), (1, 300));
             }
-        }
-        // `VehicleEntity.hurtServer` refuses both hurts: no sound, no damage,
-        // and the boat burns at 300 after each tick.
-        Ok("invulnerable_boat") => {
-            summon(game, "minecraft:oak_boat", 64.25, "{Invulnerable:1b}");
-            for _ in 0..2 {
+            "silent_boat" => {
+                summon(game, "minecraft:oak_boat", 64.25, "{Silent:1b}");
+                assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
+            }
+            "silent_minecart" => {
+                summon(game, "minecraft:minecart", 64.25, "{Silent:1b}");
+                assert_eq!(burns(game, |game| game.tick_carts()), 0);
+                assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+            }
+            // A cart runs no `Entity.baseTick`: nothing burns its fire down.
+            "burning_minecart" => {
+                for _ in 0..2 {
+                    let (fire, extinguished) = if game.entities.carts.is_empty() {
+                        burning_cart_in(game, "minecraft:air")
+                    } else {
+                        let extinguished =
+                            heard(game, "minecraft:entity.generic.extinguish_fire", |game| {
+                                game.tick_carts()
+                            });
+                        (game.entities.carts[0].fire_ticks, extinguished)
+                    };
+                    assert_eq!((fire, extinguished), (300, 0));
+                }
+            }
+            // `WaterFluid.entityInside`'s `EXTINGUISH` puts it out, with the sound.
+            "burning_minecart_in_water" => {
+                assert_eq!(burning_cart_in(game, "minecraft:water"), (0, 1));
+            }
+            // `PowderSnowBlock.entityInside`: the burning cart melts the powder
+            // snow (`mob_griefing`), then `EXTINGUISH` puts it out.
+            "burning_minecart_in_powder_snow" => {
+                assert_eq!(burning_cart_in(game, "minecraft:powder_snow"), (0, 1));
+                let [x, y, z] = CAULDRON;
+                let state = game.world.block(x, y, z);
+                assert_eq!(&*game.res.facts().get(state).name, "minecraft:air");
+            }
+            // A mod cancels each hurt (`native_vehicle_damage`): `hurtServer`
+            // returns false, so `lavaHurt` plays nothing, while LAVA_IGNITE still
+            // lights the vehicle.
+            "cancelled_boat" => {
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
                 assert_eq!(burns(game, |game| game.tick_boats()), 0);
                 let boat = &game.entities.boats[0];
                 assert_eq!((boat.damage, boat.fire_ticks), (0.0, 300));
             }
-        }
-        // A cart has no `baseTick`: its fire stays at 300.
-        Ok("invulnerable_minecart") => {
-            summon(game, "minecraft:minecart", 64.25, "{Invulnerable:1b}");
-            for _ in 0..2 {
+            "cancelled_minecart" => {
+                summon(game, "minecraft:minecart", 64.25, "{}");
                 assert_eq!(burns(game, |game| game.tick_carts()), 0);
                 let cart = &game.entities.carts[0];
                 assert_eq!((cart.damage, cart.fire_ticks), (0.0, 300));
             }
-        }
-        // A boat that starts in the cauldron's cell and rises out of it in one
-        // tick: its box ends above the cauldron, but the first
-        // `applyEffectsFromBlocks` sweeps the move it recorded and the second
-        // the line from where the tick started, and both start in the
-        // cauldron. Two hurts break it.
-        Ok("rising_boat") => {
-            let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
-            summon(game, "minecraft:oak_boat", 64.5, nbt);
-            assert_eq!(burns(game, |game| game.tick_boats()), 2);
-            assert!(
-                game.entities.boats.is_empty(),
-                "the swept lava breaks the boat"
-            );
-        }
-        // The same move with the hurts refused: the box ends clear of the
-        // cauldron (its top is at 65), and the swept contact still lit it.
-        Ok("rising_invulnerable_boat") => {
-            let nbt = "{NoGravity:1b,Invulnerable:1b,Motion:[0.0d,0.6d,0.0d]}";
-            summon(game, "minecraft:oak_boat", 64.5, nbt);
-            assert_eq!(burns(game, |game| game.tick_boats()), 0);
-            let boat = &game.entities.boats[0];
-            assert!(
-                boat.bounds().min_position().y > 65.0,
-                "{:?}",
-                boat.core.position
-            );
-            assert_eq!(boat.fire_ticks, 300);
-        }
-        // `OldMinecartBehavior`'s `applyEffectsFromBlocks`
-        // (`AbstractMinecart.applyEffectsFromBlocks`) only looks at the cart's
-        // box where it is, after its move and again in its tick: a cart that
-        // rises out of the cauldron in one tick never meets it.
-        Ok("rising_minecart") => {
-            let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
-            summon(game, "minecraft:minecart", 64.5, nbt);
-            assert_eq!(burns(game, |game| game.tick_carts()), 0);
-            let cart = &game.entities.carts[0];
-            assert!(
-                cart.bounds().min_position().y > 65.0,
-                "{:?}",
-                cart.core.position
-            );
-            assert_eq!((cart.damage, cart.fire_ticks), (0.0, 0));
-        }
-        // `NewMinecartBehavior` goes to `Entity.applyEffectsFromBlocks`, twice
-        // for the track step `comeOffTrack` makes: the first sweeps the move,
-        // the second the line from `oldPosition`, and both start in the
-        // cauldron. Two hurts break it.
-        Ok("rising_new_minecart") => {
-            with_new_minecarts(game);
-            let nbt = "{NoGravity:1b,Motion:[0.0d,0.6d,0.0d]}";
-            summon(game, "minecraft:minecart", 64.5, nbt);
-            assert_eq!(burns(game, |game| game.tick_carts()), 2);
-            assert!(
-                game.entities.carts.is_empty(),
-                "the swept lava breaks the cart"
-            );
-        }
-        // `Silent`: `lavaHurt` plays nothing, but the hurts land.
-        Ok("silent_orb") => {
-            summon(
-                game,
-                "minecraft:experience_orb",
-                64.25,
-                "{Value:1,Silent:1b}",
-            );
-            assert_eq!(burns(game, ordered_tick), 0);
-            let orb = &game.entities.orbs[0];
-            assert_eq!((orb.health, orb.fire_ticks), (1, 300));
-        }
-        Ok("silent_boat") => {
-            summon(game, "minecraft:oak_boat", 64.25, "{Silent:1b}");
-            assert_eq!(burns(game, |game| game.tick_boats()), 0);
-            assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
-        }
-        Ok("silent_minecart") => {
-            summon(game, "minecraft:minecart", 64.25, "{Silent:1b}");
-            assert_eq!(burns(game, |game| game.tick_carts()), 0);
-            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
-        }
-        // A cart runs no `Entity.baseTick`: nothing burns its fire down.
-        Ok("burning_minecart") => {
-            for _ in 0..2 {
-                let (fire, extinguished) = if game.entities.carts.is_empty() {
-                    burning_cart_in(game, "minecraft:air")
-                } else {
-                    let extinguished =
-                        heard(game, "minecraft:entity.generic.extinguish_fire", |game| {
-                            game.tick_carts()
-                        });
-                    (game.entities.carts[0].fire_ticks, extinguished)
-                };
-                assert_eq!((fire, extinguished), (300, 0));
-            }
-        }
-        // `WaterFluid.entityInside`'s `EXTINGUISH` puts it out, with the sound.
-        Ok("burning_minecart_in_water") => {
-            assert_eq!(burning_cart_in(game, "minecraft:water"), (0, 1));
-        }
-        // `PowderSnowBlock.entityInside`: the burning cart melts the powder
-        // snow (`mob_griefing`), then `EXTINGUISH` puts it out.
-        Ok("burning_minecart_in_powder_snow") => {
-            assert_eq!(burning_cart_in(game, "minecraft:powder_snow"), (0, 1));
-            let [x, y, z] = CAULDRON;
-            let state = game.world.block(x, y, z);
-            assert_eq!(&*game.res.facts().get(state).name, "minecraft:air");
-        }
-        case => panic!("unknown case {case:?}"),
-    });
+            case => panic!("unknown case {case:?}"),
+        })
+    };
+    if case.starts_with("cancelled_") {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "cancel_vehicle_damage",
+            Box::new(CancelVehicleDamage),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, run);
+    } else {
+        run();
+    }
 }

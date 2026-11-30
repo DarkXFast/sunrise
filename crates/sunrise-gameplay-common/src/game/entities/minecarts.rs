@@ -125,7 +125,8 @@ pub struct Minecart {
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
     /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`), a cart never melts it.
+    /// it up (`InsideBlockEffectType.FREEZE`) and lava clears it
+    /// (`CLEAR_FREEZE`); a cart never thaws on its own.
     pub ticks_frozen: i32,
     /// `Entity.remainingFireTicks` (`Fire` in its save). Lava lights a cart
     /// (`Entity.lavaIgnite`); water, powder snow and rain put it out. A cart
