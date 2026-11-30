@@ -187,6 +187,30 @@ fn step_dropped_item_contacts<S>(
     }
 }
 
+/// Process snapshotted standing entities against the live sculk index at the
+/// point of each contact so index updates caused by an earlier entity's shriek
+/// or listener (for example placing or removing a sensor under a later mob)
+/// take effect in the same tick.
+fn step_standing_sculk_contacts<S>(
+    state: &mut S,
+    standing: &[(Who, [f64; 3])],
+    is_indexed: impl Fn(&S, &(i32, i32, i32)) -> bool,
+    mut handle: impl FnMut(&mut S, Who, [f64; 3], (i32, i32, i32)),
+) {
+    for &(who, at) in standing {
+        // getOnPosLegacy: 0.2 below the feet.
+        let key = (
+            at[0].floor() as i32,
+            (at[1] - 0.2).floor() as i32,
+            at[2].floor() as i32,
+        );
+        if !is_indexed(state, &key) {
+            continue;
+        }
+        handle(state, who, at, key);
+    }
+}
+
 /// Collect active sculk block entities that are due to tick this step, sorted
 /// by their `Index` insertion rank so tick order matches `index.iter()` exactly.
 fn collect_due_sculk(
@@ -1916,17 +1940,10 @@ impl crate::game::ServerGame<'_> {
         standing.clear();
         for m in &self.common.entities.mobs {
             if m.alive() && m.ground.on_ground {
-                let key = (
-                    m.core.position.x.floor() as i32,
-                    (m.core.position.y - 0.2).floor() as i32,
-                    m.core.position.z.floor() as i32,
-                );
-                if self.server.sculk.level.index.contains(&key) {
-                    standing.push((
-                        Who::Mob(m.core.id),
-                        [m.core.position.x, m.core.position.y, m.core.position.z],
-                    ));
-                }
+                standing.push((
+                    Who::Mob(m.core.id),
+                    [m.core.position.x, m.core.position.y, m.core.position.z],
+                ));
             }
         }
         self.sculk_stand_on(&standing);
@@ -1954,66 +1971,57 @@ impl crate::game::ServerGame<'_> {
         }
     }
     pub(in crate::game::server_side) fn sculk_stand_on(&mut self, standing: &[(Who, [f64; 3])]) {
-        for &(who, at) in standing {
-            // getOnPosLegacy: 0.2 below the feet.
-            let key = (
-                at[0].floor() as i32,
-                (at[1] - 0.2).floor() as i32,
-                at[2].floor() as i32,
-            );
-            if !self.server.sculk.level.index.contains(&key) {
-                continue;
-            }
-            let state = self.common.world.block(key.0, key.1, key.2);
-            let is_warden = matches!(who, Who::Mob(id)
-                if self.entities.mobs.iter().any(|m| m.core.id == id && m.species() == Species::Warden));
-            match self.kind_of_state(state.0) {
-                KIND_SENSOR | KIND_CALIBRATED => {
-                    if is_warden
-                        || !self
-                            .common
-                            .res
-                            .behaviours()
-                            .sculk_sensor_can_activate(state)
-                    {
-                        continue;
-                    }
-                    let calibrated = self.kind_of_state(state.0) == KIND_CALIBRATED;
-                    if calibrated {
-                        let back = self.calibrated_signal(key);
-                        if back != 0 && back != 1 {
-                            continue;
+        step_standing_sculk_contacts(
+            self,
+            standing,
+            |g, key| g.server.sculk.level.index.contains(key),
+            |g, who, at, key| {
+                let state = g.common.world.block(key.0, key.1, key.2);
+                let is_warden = matches!(who, Who::Mob(id)
+                    if g.entities.mobs.iter().any(|m| m.core.id == id && m.species() == Species::Warden));
+                match g.kind_of_state(state.0) {
+                    KIND_SENSOR | KIND_CALIBRATED => {
+                        if is_warden || !g.common.res.behaviours().sculk_sensor_can_activate(state)
+                        {
+                            return;
+                        }
+                        let calibrated = g.kind_of_state(state.0) == KIND_CALIBRATED;
+                        if calibrated {
+                            let back = g.calibrated_signal(key);
+                            if back != 0 && back != 1 {
+                                return;
+                            }
+                        }
+                        let dest = center(key);
+                        let d = [at[0] - dest[0], at[1] - dest[1], at[2] - dest[2]];
+                        let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
+                        let time = g.common.world.game_time;
+                        let source_uuid = g.vibration_uuid(Some(who));
+                        if let Some(e) = g.sculk_entity(key) {
+                            e.vibration.schedule(
+                                Info {
+                                    event: "minecraft:step",
+                                    distance,
+                                    pos: at,
+                                    source: Some(who.into()),
+                                    owner: None,
+                                    source_uuid,
+                                    owner_uuid: None,
+                                },
+                                time,
+                            );
                         }
                     }
-                    let dest = center(key);
-                    let d = [at[0] - dest[0], at[1] - dest[1], at[2] - dest[2]];
-                    let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
-                    let time = self.common.world.game_time;
-                    let source_uuid = self.vibration_uuid(Some(who));
-                    if let Some(e) = self.sculk_entity(key) {
-                        e.vibration.schedule(
-                            Info {
-                                event: "minecraft:step",
-                                distance,
-                                pos: at,
-                                source: Some(who.into()),
-                                owner: None,
-                                source_uuid,
-                                owner_uuid: None,
-                            },
-                            time,
-                        );
+                    KIND_SHRIEKER => {
+                        let by_player = who == Who::Player || g.rides_player(Some(who));
+                        if by_player {
+                            let _ = g.try_shriek(key, true);
+                        }
                     }
+                    _ => {}
                 }
-                KIND_SHRIEKER => {
-                    let by_player = who == Who::Player || self.rides_player(Some(who));
-                    if by_player {
-                        let _ = self.try_shriek(key, true);
-                    }
-                }
-                _ => {}
-            }
-        }
+            },
+        );
     }
 
     // ---- shriekers ----
@@ -3133,6 +3141,43 @@ mod swap_level_tests {
         assert_eq!(attacked, vec![[1, 64, 1], [3, 64, 1]]);
         assert!(scratch.is_empty());
         assert_eq!(scratch.capacity(), cap_before);
+    }
+
+    #[test]
+    fn standing_sculk_contacts_read_live_index_between_mobs_and_reuse_buffer() {
+        let mut index = Index::default();
+        index.insert((1, 64, 1));
+        index.insert((2, 64, 1));
+        // (3, 64, 1) is NOT indexed when standing mobs are snapshotted.
+
+        let mut standing = Vec::with_capacity(8);
+        standing.extend([
+            (Who::Mob(10), [1.5, 65.0, 1.5]), // indexed shrieker: mutates index mid-pass
+            (Who::Mob(11), [2.5, 65.0, 1.5]), // indexed at snapshot, removed before its turn
+            (Who::Mob(12), [3.5, 65.0, 1.5]), // unindexed at snapshot, indexed before its turn
+        ]);
+        let cap_before = standing.capacity();
+        let mut handled = Vec::new();
+        step_standing_sculk_contacts(
+            &mut index,
+            &standing,
+            |idx, key| idx.contains(key),
+            |idx, who, _at, key| {
+                handled.push((who, key));
+                if who == Who::Mob(10) {
+                    // Simulate a shrieker game-event listener removing mob 11's sensor
+                    // and placing/indexing a new sensor under mob 12 in the same tick.
+                    idx.remove(&(2, 64, 1));
+                    idx.insert((3, 64, 1));
+                }
+            },
+        );
+        standing.clear();
+        assert_eq!(
+            handled,
+            vec![(Who::Mob(10), (1, 64, 1)), (Who::Mob(12), (3, 64, 1))]
+        );
+        assert_eq!(standing.capacity(), cap_before);
     }
 
     #[test]
