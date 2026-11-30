@@ -894,6 +894,8 @@ pub(in crate::game) struct ContactHurt {
     pub(in crate::game) target: Target,
     pub(in crate::game) damage_type: &'static str,
     pub(in crate::game) amount: f32,
+    /// `Entity.lavaHurt`: the burn sound follows a hurt that went through.
+    pub(in crate::game) lava: bool,
 }
 
 impl crate::game::ServerGame<'_> {
@@ -910,7 +912,26 @@ impl crate::game::ServerGame<'_> {
                 target,
                 damage_type,
                 amount,
+                lava: false,
             }));
+    }
+
+    /// `count` `Entity.lavaHurt`s an `applyEffectsFromBlocks` of a vehicle tick
+    /// queued for the stored row (4 lava damage each, the burn sound after one
+    /// that went through), run by [`Self::apply_vehicle_contact_hurts`] in
+    /// order with the other contact hurts.
+    pub(in crate::game) fn queue_vehicle_lava_hurts(&mut self, target: Target, count: usize) {
+        self.server
+            .vehicle_contact_hurts
+            .extend(std::iter::repeat_n(
+                ContactHurt {
+                    target,
+                    damage_type: "minecraft:lava",
+                    amount: 4.0,
+                    lava: true,
+                },
+                count,
+            ));
     }
 
     /// Run the contact hurts a vehicle tick queued for `target`, after
@@ -924,7 +945,7 @@ impl crate::game::ServerGame<'_> {
                 self.server.vehicle_contact_hurts.push(hurt);
                 continue;
             }
-            if !gone && self.vehicle_contact_hurt(target, hurt.damage_type, hurt.amount) {
+            if !gone && self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, hurt.lava) {
                 gone = true;
             }
         }
@@ -937,6 +958,18 @@ impl crate::game::ServerGame<'_> {
     /// A refused hit changes no health and plays no sound. Returns true when
     /// the vehicle is no longer in the level.
     pub fn vehicle_contact_hurt(&mut self, target: Target, damage_type: &str, amount: f32) -> bool {
+        self.vehicle_block_hurt(target, damage_type, amount, false)
+    }
+
+    /// [`Self::vehicle_contact_hurt`], and for `lava` (`Entity.lavaHurt`) the
+    /// burn sound once the hit went through, unless the vehicle is silent.
+    fn vehicle_block_hurt(
+        &mut self,
+        target: Target,
+        damage_type: &str,
+        amount: f32,
+        lava: bool,
+    ) -> bool {
         let present = |game: &crate::game::ServerGame<'_>| match target {
             Target::Boat(id) => game.common.entities.boats.iter().any(|b| b.core.id == id),
             Target::Cart(id) => game.common.entities.carts.iter().any(|c| c.core.id == id),
@@ -988,6 +1021,25 @@ impl crate::game::ServerGame<'_> {
         {
             return !present(self);
         }
+        // `lavaHurt` plays the sound where the vehicle was hurt, broken or not.
+        let at = match target {
+            Target::Boat(_) => self
+                .common
+                .entities
+                .boats
+                .iter()
+                .find(|b| b.core.id == id)
+                .map(|b| b.core.position),
+            Target::Cart(_) => self
+                .common
+                .entities
+                .carts
+                .iter()
+                .find(|c| c.core.id == id)
+                .map(|c| c.core.position),
+            _ => None,
+        };
+        let sound = lava && !self.entity_silent(id);
         match target {
             Target::Boat(_) => {
                 if let Some(i) = self
@@ -1018,6 +1070,9 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             _ => {}
+        }
+        if sound && let Some(p) = at {
+            self.lava_hurt_sound([p.x, p.y, p.z]);
         }
         !present(self)
     }

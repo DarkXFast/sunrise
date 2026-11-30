@@ -350,9 +350,10 @@ impl crate::game::ServerGame<'_> {
         self.hurt_cart(i, damage, creative, false, hit);
     }
     /// `applyEffectsFromBlocks` for a cart: a bubble column lifts or drags it
-    /// and resets the fall distance.
-    pub(in crate::game::server_side) fn cart_block_effects(&mut self, c: &mut Minecart) {
-        let fire_before = c.fire_ticks;
+    /// and resets the fall distance, then the pass's lava and fire
+    /// ([`Self::cart_fire_pass`]). `old` is the cart's `oldPosition`, which
+    /// only a `NewMinecartBehavior` pass sweeps from.
+    pub(in crate::game::server_side) fn cart_block_effects(&mut self, c: &mut Minecart, old: Vec3) {
         let writes = self.body_step_on(
             (c.core.id, c.kind.id()),
             (c.core.position, c.bounds()),
@@ -382,11 +383,7 @@ impl crate::game::ServerGame<'_> {
         let b = c.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         let (lo, hi) = (b.min_position(), b.max_position());
         let facts = self.common.res.facts();
-        let low = c.core.position.y;
-        let mut in_fire = false;
-        let mut in_lava = false;
-        let mut in_water = false;
-        let mut froze = false;
+        let mut snow = Vec::new();
         for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
             for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
@@ -406,7 +403,7 @@ impl crate::game::ServerGame<'_> {
                         in_water = true;
                     }
                     if name == "minecraft:powder_snow" {
-                        froze = true;
+                        snow.push(BlockPos::new(x, y, z));
                     }
                     if name == "minecraft:cobweb" {
                         c.fall_distance = 0.0;
@@ -415,27 +412,112 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         }
-        if in_fire {
-            if c.fire_ticks < 0 {
-                c.fire_ticks += 1;
-            }
-            if c.fire_ticks >= 0 {
-                c.fire_ticks = c.fire_ticks.max(160);
-            }
-        }
-        if in_lava {
-            c.fire_ticks = c.fire_ticks.max(300);
-            c.ticks_frozen = 0;
-        }
-        if froze && !in_lava {
+        if !snow.is_empty() {
             // InsideBlockEffectType.FREEZE: once per applyEffectsFromBlocks.
             c.ticks_frozen = (c.ticks_frozen + 1)
                 .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
         }
-        if in_water || froze || self.in_rain(c.core.position, c.bounds().max_position().y) {
-            c.fire_ticks = c.fire_ticks.min(0);
+        self.cart_fire_pass(c, old, &snow);
+    }
+    /// The lava and fire of one `applyEffectsFromBlocks` of a cart. A
+    /// `NewMinecartBehavior` pass goes to `Entity.applyEffectsFromBlocks`,
+    /// which sweeps the moves `Entity.move` recorded since the last pass (and
+    /// on to where the cart is), or with none from `old` (`oldPosition`) to
+    /// where it is. An `OldMinecartBehavior` pass
+    /// (`AbstractMinecart.applyEffectsFromBlocks`) looks at the box where the
+    /// cart is and drops the recorded moves. Each lava block the pass meets
+    /// (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`) lights the
+    /// cart (`LAVA_IGNITE`, `igniteForSeconds(15)`) and queues its
+    /// `Entity.lavaHurt` for the stored row ([`Self::queue_vehicle_lava_hurts`]).
+    /// A burning cart melts the powder snow it is in (`snow`; with
+    /// `mob_griefing`, `PowderSnowBlock.entityInside`'s `runBefore`), then
+    /// water, powder snow (`EXTINGUISH`) and rain put it out, with the
+    /// extinguish sound, and a cart that is not burning ends at 0
+    /// (`-getFireImmuneTicks()`).
+    pub(in crate::game::server_side) fn cart_fire_pass(
+        &mut self,
+        c: &mut Minecart,
+        old: Vec3,
+        snow: &[BlockPos],
+    ) {
+        use sunrise_sim::entities::Movement;
+        let at = c.core.position;
+        // The log's buffer goes back to the cart, emptied, for the next pass.
+        let mut swept = std::mem::take(&mut c.recorded_moves);
+        let still = [Movement {
+            from: at,
+            to: at,
+            wanted: None,
+        }];
+        let moves: &[Movement] = if self.minecart_improvements() {
+            match swept.last() {
+                None => swept.push(Movement {
+                    from: old,
+                    to: at,
+                    wanted: None,
+                }),
+                Some(last) if last.to.distance_squared(at) > f64::from(9.999_999_4e-11_f32) => {
+                    let from = last.to;
+                    swept.push(Movement {
+                        from,
+                        to: at,
+                        wanted: None,
+                    });
+                }
+                Some(_) => {}
+            }
+            &swept
+        } else {
+            &still
+        };
+        let registry = self.common.pack.assets.registry;
+        let fluids = &self.common.res.motion().fluids;
+        let world = &self.common.world;
+        let lava = sunrise_sim::entities::lava_contacts_along(
+            moves,
+            |p| c.bounds_at(p),
+            |p| sunrise_sim::entities::LavaCell::at(world, registry, fluids, p),
+        );
+        let water = |game: &Self, c: &Minecart| {
+            let fluids = &game.common.res.motion().fluids;
+            sunrise_sim::entities::fluid_contacts_along(
+                moves,
+                |p| c.bounds_at(p),
+                |p| {
+                    let water = sunrise_world::fluid::FluidKind::Water;
+                    sunrise_sim::entities::fluid_height(&game.common.world, fluids, p, water)
+                },
+            ) > 0
+        };
+        let before = c.fire_ticks;
+        if lava > 0 {
+            c.fire_ticks = c.fire_ticks.max(300);
+            self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
         }
-        c.settle_fire(fire_before);
+        if c.fire_ticks > 0
+            && self
+                .common
+                .ui
+                .rules
+                .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
+        {
+            for &cell in snow {
+                self.powder_snow_melt(cell);
+            }
+        }
+        // EXTINGUISH and rain (`clearFire`); a cart not burning has nothing to put out.
+        if c.fire_ticks > 0
+            && (water(self, c) || !snow.is_empty() || self.in_rain(at, c.bounds().max_position().y))
+        {
+            c.fire_ticks = 0;
+        }
+        if before > 0 && c.fire_ticks <= 0 && !self.entity_silent(c.core.id) {
+            self.extinguish_sound([at.x, at.y, at.z]);
+        }
+        // Not burning and not lit: `setRemainingFireTicks(-getFireImmuneTicks())`.
+        c.fire_ticks = c.fire_ticks.max(0);
+        swept.clear();
+        c.recorded_moves = swept;
     }
     /// `Entity.checkInsideBlocks` for a recorded move of the cart from `from`
     /// to `to`: the entity-sensing blocks (plates, buttons, tripwires, detector
@@ -487,35 +569,6 @@ impl crate::game::ServerGame<'_> {
             .carts
             .update(i, |stored| std::mem::swap(stored, c));
         let _ = self.server_process_level_events();
-    }
-    /// `lavaHurt` twice a tick in lava or a filled lava cauldron: the
-    /// behaviour runs `applyEffectsFromBlocks` twice (`OldMinecartBehavior`
-    /// after its `move` and again in its `tick`, `NewMinecartBehavior` twice a
-    /// track step), each meeting `LavaFluid.entityInside` or
-    /// `LavaCauldronBlock.entityInside`. The second breaks the cart, or primes
-    /// a TNT minecart (`MinecartTNT.destroy` for a fire source), before
-    /// `AbstractMinecart.tick`'s own `isInLava`, which a cauldron never gives.
-    /// A cart has no `baseTick`, so the fire `lavaIgnite` lights never burns it.
-    pub(in crate::game::server_side) fn cart_lava_tick(&mut self, id: u32, slot: usize) {
-        for _ in 0..2 {
-            let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
-                return;
-            };
-            if !self.meets_lava(self.common.entities.carts[i].bounds()) {
-                return;
-            }
-            let p = self.common.entities.carts[i].core.position;
-            let kind = self.common.entities.carts[i].kind.id();
-            self.common.entities.carts.update(i, |c| {
-                c.fire_ticks = c.fire_ticks.max(300);
-                c.ticks_frozen = 0;
-            });
-            let vanilla = self.saved_refuses_damage(id, "minecraft:lava", false);
-            if !self.refuses_lava_hurt(id, kind, vanilla) {
-                self.hurt_cart(i, 4.0, false, true, CartHit::default());
-            }
-            self.lava_hurt_sound([p.x, p.y, p.z]);
-        }
     }
     /// `AbstractMinecart.getMaxSpeed`: the behavior's, which a furnace
     /// minecart cuts (`MinecartFurnace.getMaxSpeed`).
@@ -869,8 +922,8 @@ impl crate::game::ServerGame<'_> {
                 }
                 self.finish_cart_step(c, step_start, initial);
                 if first || c.core.position.distance(step_start) > f64::from(1.0e-5_f32) {
-                    self.cart_block_effects(c);
-                    self.cart_block_effects(c);
+                    self.cart_block_effects(c, step_start);
+                    self.cart_block_effects(c, step_start);
                 }
                 return true;
             };
@@ -971,8 +1024,8 @@ impl crate::game::ServerGame<'_> {
             // NewMinecartBehavior.moveAlongTrack applies block effects twice,
             // after recording the step, including a stationary first step.
             if first || c.core.position.distance(step_start) > f64::from(1.0e-5_f32) {
-                self.cart_block_effects(c);
-                self.cart_block_effects(c);
+                self.cart_block_effects(c, step_start);
+                self.cart_block_effects(c, step_start);
             }
             first = false;
         }
@@ -1653,8 +1706,8 @@ impl crate::game::ServerGame<'_> {
             c.pitch %= 360.0;
         }
         if !self.minecart_improvements() {
-            self.cart_block_effects(c);
             let here = c.core.position;
+            self.cart_block_effects(c, here);
             self.cart_inside_blocks(c, slot, here, here);
         }
         self.push_from_ticked_cart(c, slot, index);
@@ -1861,20 +1914,6 @@ impl crate::game::ServerGame<'_> {
             self.native_tick_post_one(&round, id, kind);
         }
         sunrise_threads::work::clear_work();
-        // On the server for every cart, the ridden ones too.
-        let mut hint = 0;
-        for id in ids {
-            if round.canceled(id) {
-                continue;
-            }
-            if let Some(i) = cart_at(&self.common.entities.carts, id, hint) {
-                hint = i + 1;
-                let p = self.common.entities.carts[i].core.position;
-                if ticking(p.x.floor() as i32, p.z.floor() as i32) {
-                    self.cart_lava_tick(id, i);
-                }
-            }
-        }
     }
     pub(in crate::game::server_side) fn unpack_cart_loot(&mut self, i: usize) {
         self.unpack_loot(

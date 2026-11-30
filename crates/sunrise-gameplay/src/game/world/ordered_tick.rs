@@ -368,6 +368,25 @@ impl crate::game::ServerGame<'_> {
                     let orb_id = self.common.entities.orbs[i].core.id;
                     let vanilla = self.saved_refuses_damage(orb_id, "minecraft:lava", false);
                     let server = self.common.is_logical_server();
+                    // `Entity.baseTick`'s burn goes through `ExperienceOrb.hurtServer`,
+                    // which refuses an invulnerable orb; asked only on a burning tick.
+                    let fire = self.common.entities.orbs[i].fire_ticks;
+                    let refuses_burn = server && fire > 0 && fire % 20 == 0 && {
+                        let vanilla = self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
+                        let source = sunrise_sim::health::HurtSource {
+                            damage_type: "minecraft:on_fire",
+                            causing: 0,
+                            direct: 0,
+                            position: None,
+                            direct_type: None,
+                        };
+                        self.native_nonliving_invulnerable(
+                            orb_id,
+                            "minecraft:experience_orb",
+                            source,
+                            vanilla,
+                        )
+                    };
                     let lava_random = &mut self.server.ordered.lava_random;
                     // ExperienceOrb's lava section uses the orb tick's own random, not level random.
                     let mut next_float = || {
@@ -388,6 +407,7 @@ impl crate::game::ServerGame<'_> {
                         motion,
                         target,
                         server,
+                        refuses_burn,
                         &mut next_float,
                         Some(self.common.border.geometry()),
                         &self.common.res.motion().fluids,
@@ -478,6 +498,7 @@ impl crate::game::ServerGame<'_> {
                             }
                         }
                     }
+                    let silent = self.entity_silent(orb_id);
                     let registry = self.common.pack.assets.registry;
                     let tags = server_world_items!(self);
                     let block_registries = &self.common.pack.block_registries;
@@ -543,6 +564,7 @@ impl crate::game::ServerGame<'_> {
                                     vanilla,
                                 )
                             },
+                            silent,
                         },
                     );
                     // PowderSnowBlock.entityInside during the move, before an

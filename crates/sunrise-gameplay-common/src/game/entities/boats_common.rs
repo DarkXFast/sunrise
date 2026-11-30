@@ -365,6 +365,7 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 
     fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
         b.previous = b.core.position;
+        b.recorded_move = None;
         b.previous_yaw = b.yaw;
         // Entity.commonTick: the client's interpolation, before the boat ticks.
         if controlled {
@@ -538,11 +539,22 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             b.ground.on_ground,
         ) {
             b.fall_distance = self.vehicle_fall_reset(b.fall_distance, b.core.position, moved);
+            let from = b.core.position;
             b.core.position = Vec3::new(
                 b.core.position.x + moved.x,
                 b.core.position.y + moved.y,
                 b.core.position.z + moved.z,
             );
+            // `Entity.move` records the move unless it was blocked outright.
+            if moved.length_squared() > 1.0e-7
+                || movement.length_squared() - moved.length_squared() < 1.0e-7
+            {
+                b.recorded_move = Some(sunrise_sim::entities::Movement {
+                    from,
+                    to: b.core.position,
+                    wanted: Some(movement),
+                });
+            }
             let side = game_side!(self, self.side_game_side_fields());
             let motion = sunrise_sim::motion::BodyMotion {
                 world: &self.world,
@@ -736,6 +748,10 @@ pub struct Boat {
     pub wood: Arc<str>,
     pub(in crate::game) type_names: [Arc<str>; 2],
     pub previous: Vec3,
+    /// The move this tick's `Entity.move` recorded (`Entity.movementThisTick`)
+    /// for the first `applyEffectsFromBlocks` to sweep; None when the tick
+    /// recorded none (a move blocked outright, or none made).
+    pub recorded_move: Option<sunrise_sim::entities::Movement>,
     pub yaw: f32,
     pub previous_yaw: f32,
     pub delta_rotation: f32,
@@ -929,6 +945,7 @@ impl Boat {
             wood,
             type_names,
             previous: position,
+            recorded_move: None,
             yaw,
             previous_yaw: yaw,
             delta_rotation: 0.0,

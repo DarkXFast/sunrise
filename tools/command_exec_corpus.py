@@ -1405,28 +1405,53 @@ def lava_cauldron_entity_contacts():
     """LavaCauldronBlock.entityInside (LAVA_IGNITE, then Entity.lavaHurt) on the kinds that check lava themselves.
 
     Each stands in its own filled lava cauldron on a stone floor: an experience orb on the cauldron's floor, a
-    NoGravity falling block hanging in it, a boat and a minecart. Read after summoning, after one tick and after two:
-    whether each is still there, its Fire, and the orb's Health.
+    NoGravity falling block hanging in it, a boat and a minecart. Then an Invulnerable orb, boat and minecart, whose
+    hurts are refused but whose fire is lit (no burn sound either), and a NoGravity boat that starts in the cauldron's
+    cell and rises out of it in one tick: the boat's two applyEffectsFromBlocks sweep its move, so the cauldron still
+    burns it although its box ends clear of the cauldron (an Invulnerable one shows where it ends, lit). A NoGravity
+    minecart rising the same way is left alone: OldMinecartBehavior's applyEffectsFromBlocks only looks at the cart's
+    box where it is. Last, minecarts saved burning (Fire:300s), which run no baseTick: one in dry air keeps its fire,
+    water puts one out, and powder snow puts one out after the burning cart melts it (mob_griefing). Read after
+    summoning, after one tick and after two: whether each is still there, its Fire, an orb's Health, a rising one's
+    height, and whether the powder snow is still there.
     """
     x0, y0, z0 = 4224, 300, 4224
     chunk = [[x0 >> 4, z0 >> 4]]
-    subjects = [('experience_orb', '25', ',Value:1'),
-                ('falling_block', '5', ',BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b'),
-                ('oak_boat', '25', ''),
-                ('minecart', '25', '')]
-    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
-           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
-    for n, (kind, dy, body) in enumerate(subjects, 1):
-        x, z = x0 + 3 * n, z0 + 4
-        ops += [cmd(f'/setblock {x} {y0} {z} minecraft:lava_cauldron', expect_result=1),
-                cmd(f'/summon {kind} {x}.5 {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1)]
+    cauldron, rise, burning = 'lava_cauldron', ',NoGravity:1b,Motion:[0.0d,0.6d,0.0d]', ',Fire:300s'
+    subjects = [('experience_orb', '25', ',Value:1', cauldron),
+                ('falling_block', '5', ',BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b', cauldron),
+                ('oak_boat', '25', '', cauldron),
+                ('minecart', '25', '', cauldron),
+                ('experience_orb', '25', ',Value:1,Invulnerable:1b', cauldron),
+                ('oak_boat', '25', ',Invulnerable:1b', cauldron),
+                ('minecart', '25', ',Invulnerable:1b', cauldron),
+                ('oak_boat', '5', rise, cauldron),
+                ('minecart', '5', rise, cauldron),
+                ('oak_boat', '5', ',Invulnerable:1b' + rise, cauldron),
+                ('minecart', '0', burning, None),
+                ('minecart', '0', burning, 'water'),
+                ('minecart', '0', burning, 'powder_snow')]
+    ops = setup('/weather clear') + [
+        cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
+        cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    where = {}
+    for n, (kind, dy, body, block) in enumerate(subjects, 1):
+        x, z = x0 + 3 * ((n - 1) % 4 + 1), z0 + 2 + 4 * ((n - 1) // 4)
+        where[n] = (x, z)
+        if block:
+            ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:{block}', expect_result=1))
+        ops.append(cmd(f'/summon {kind} {x}.5 {y0}.{dy} {z}.5 {{UUID:[I;12518,0,{n},1]{body}}}', expect_result=1))
 
     def reads():
-        for n, (kind, _, _) in enumerate(subjects, 1):
+        for n, (kind, _, body, block) in enumerate(subjects, 1):
             entity = f'000030e6-0000-0000-0000-{n:04x}00000001'
             ops.append(cmd(f'/execute if entity {entity}'))
-            for key in ['Fire'] + (['Health'] if kind == 'experience_orb' else []):
+            keys = ['Fire'] + (['Health'] if kind == 'experience_orb' else []) + (['Pos[1]'] if 'Motion' in body else [])
+            for key in keys:
                 ops.append(cmd(f'/execute as {entity} run data get entity @s {key}'))
+            if block == 'powder_snow':
+                x, z = where[n]
+                ops.append(cmd(f'/execute if block {x} {y0} {z} minecraft:powder_snow'))
 
     reads()
     for _ in range(2):

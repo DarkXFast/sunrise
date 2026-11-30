@@ -209,10 +209,12 @@ impl crate::game::ServerGame<'_> {
         if !ticking(p.x.floor() as i32, p.z.floor() as i32) || round.canceled(id) {
             return;
         }
-        if Some(id) != self.common.riding && self.boat_lava_tick(i) {
-            return;
-        }
-        if self.boat_fire_passes(i) {
+        let lava = if Some(id) == self.common.riding {
+            [0; 2]
+        } else {
+            self.boat_lava_passes(i, driven.contains(&id))
+        };
+        if self.boat_fire_passes(i, lava) {
             return;
         }
         self.boat_powder_snow_snowflakes(i);
@@ -338,7 +340,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// `AbstractBoat.tick`: the end of it on the server for boat `i`, the two
     /// `applyEffectsFromBlocks` that reach bubble columns (the lava is
-    /// `boat_lava_tick`'s), then `tickBubbleColumn`; and the wobble when this
+    /// `boat_fire_passes`'s), then `tickBubbleColumn`; and the wobble when this
     /// window is its own client.
     pub(in crate::game::server_side) fn boat_bubble_tick(&mut self, i: usize) -> bool {
         let id = self.common.entities.boats[i].core.id;
@@ -421,14 +423,19 @@ impl crate::game::ServerGame<'_> {
         burn && self.burn_boat(i, 1.0, "minecraft:on_fire")
     }
     /// The fire of the two `applyEffectsFromBlocks` in `AbstractBoat.tick`.
-    /// `Entity.checkInsideBlocks` meets the blocks of the box the boat started
-    /// its move in first, then the ones it reached, each block once; in each
+    /// Each pass first meets its `lava` blocks ([`Self::boat_lava_pass`]).
+    /// Then `Entity.checkInsideBlocks` meets the blocks of the box the boat
+    /// started its move in, then the ones it reached, each block once; in each
     /// step fire blocks light it (`BaseFireBlock.fireIgnite`, a cooldown tick
     /// at a time) and each burns it, then a burning boat melts the powder snow
     /// (with `mob_griefing`) and water and powder snow put it out. Rain puts
     /// it out too, and a boat neither burning nor lit has its cooldown
-    /// cleared. True when the fire broke it.
-    pub(in crate::game::server_side) fn boat_fire_passes(&mut self, i: usize) -> bool {
+    /// cleared. True when the lava or the fire broke it.
+    pub(in crate::game::server_side) fn boat_fire_passes(
+        &mut self,
+        i: usize,
+        lava: [usize; 2],
+    ) -> bool {
         let b = &self.common.entities.boats[i];
         let mut steps = vec![b.bounds_at(b.previous)];
         if b.previous != b.core.position {
@@ -439,8 +446,11 @@ impl crate::game::ServerGame<'_> {
         let low = b.previous.y.min(b.core.position.y);
         let (at, top) = (b.core.position, b.bounds().max_position().y);
         let rain = self.in_rain(at, top);
-        for _ in 0..2 {
+        for lava in lava {
             let before = self.common.entities.boats[i].fire_ticks;
+            if lava > 0 && self.boat_lava_pass(i, lava) {
+                return true;
+            }
             let mut in_snow = false;
             let mut seen = Vec::new();
             for &bounds in &steps {
@@ -559,23 +569,66 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// `LavaFluid.entityInside` (`lavaHurt`) from the two
-    /// `applyEffectsFromBlocks` calls in `AbstractBoat.tick`, or the same from
-    /// a filled lava cauldron (`LavaCauldronBlock.entityInside`): twice 40
-    /// damage, so either breaks a boat on its first tick inside, and the fire
-    /// `lavaIgnite` lights never gets to burn it. True when the boat broke.
-    pub(in crate::game::server_side) fn boat_lava_tick(&mut self, i: usize) -> bool {
-        if !self.meets_lava(self.common.entities.boats[i].bounds()) {
-            return false;
-        }
-        for _ in 0..2 {
+    /// How many lava blocks each of the two `applyEffectsFromBlocks` in
+    /// `AbstractBoat.tick` meets (`LavaFluid.entityInside` and
+    /// `LavaCauldronBlock.entityInside`, [`sunrise_sim::entities::lava_contacts`]).
+    /// The first sweeps the move the tick recorded, axis by axis, or with none
+    /// recorded from where the tick started (`oldPosition`) to where it ended;
+    /// that empties `movementThisTick`, so the second sweeps the straight
+    /// line between those two. The client that drives a `driven` boat moved
+    /// it with its packets, whose moves are not kept here: both passes look
+    /// at its box where it is.
+    pub(in crate::game::server_side) fn boat_lava_passes(
+        &self,
+        i: usize,
+        driven: bool,
+    ) -> [usize; 2] {
+        let b = &self.common.entities.boats[i];
+        let to = b.core.position;
+        let from = if driven { to } else { b.previous };
+        let registry = self.common.pack.assets.registry;
+        let fluids = &self.common.res.motion().fluids;
+        let world = &self.common.world;
+        let straight = sunrise_sim::entities::Movement {
+            from,
+            to,
+            wanted: None,
+        };
+        let recorded = b.recorded_move.filter(|_| !driven).unwrap_or(straight);
+        [recorded, straight].map(|movement| {
+            sunrise_sim::entities::lava_contacts_along(
+                &[movement],
+                |p| b.bounds_at(p),
+                |p| sunrise_sim::entities::LavaCell::at(world, registry, fluids, p),
+            )
+        })
+    }
+    /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
+    /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
+    /// `applyEffectsFromBlocks` meets: `LAVA_IGNITE` lights it (`Entity.lavaIgnite`: `igniteForSeconds(15)`,
+    /// which keeps a longer fire), then each block's `Entity.lavaHurt` runs
+    /// until one breaks it (`InsideBlockEffectApplier.StepBasedCollector`
+    /// stops at a dead entity). `VehicleEntity.hurtServer` adds ten times the
+    /// 4 damage and breaks the boat past 40, so two hurts break it. A hurt
+    /// it refuses (`Invulnerable`) plays no sound, and a silent boat plays
+    /// none either. True when the boat broke.
+    pub(in crate::game::server_side) fn boat_lava_pass(&mut self, i: usize, count: usize) -> bool {
+        self.common
+            .entities
+            .boats
+            .update(i, |b| b.fire_ticks = b.fire_ticks.max(300));
+        for _ in 0..count {
             let p = self.common.entities.boats[i].core.position;
             let id = self.common.entities.boats[i].core.id;
             let kind = self.common.entities.boats[i].entity_type();
             let vanilla = self.saved_refuses_damage(id, "minecraft:lava", false);
-            let broke =
-                !self.refuses_lava_hurt(id, &kind, vanilla) && self.hurt_boat(i, 4.0, false);
-            self.lava_hurt_sound([p.x, p.y, p.z]);
+            if self.refuses_lava_hurt(id, &kind, vanilla) {
+                continue;
+            }
+            let broke = self.hurt_boat(i, 4.0, false);
+            if !self.entity_silent(id) {
+                self.lava_hurt_sound([p.x, p.y, p.z]);
+            }
             if broke {
                 return true;
             }
@@ -600,18 +653,6 @@ impl crate::game::ServerGame<'_> {
             }
         }
         false
-    }
-    /// Whether a vehicle's box meets lava in its `applyEffectsFromBlocks`:
-    /// lava fluid ([`Self::in_lava`]) or a filled lava cauldron's inside shape
-    /// (`LavaCauldronBlock.entityInside`). A cauldron holds no fluid, so it
-    /// never counts for `isInLava`.
-    pub(in crate::game) fn meets_lava(&self, bb: Aabb) -> bool {
-        self.in_lava(bb)
-            || sunrise_sim::entities::lava_cauldron_contacts(
-                &self.common.world,
-                self.common.pack.assets.registry,
-                bb,
-            ) > 0
     }
     /// `AbstractBoat.modifyPassengerFluidInteractionBox`: the ridden boat's box
     /// and whether it is underwater, for `Entity.getFluidInteractionBox`. A boat

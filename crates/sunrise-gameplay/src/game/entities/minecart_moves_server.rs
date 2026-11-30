@@ -60,6 +60,19 @@ impl ServerGame<'_> {
                 c.core.position.y + moved.y,
                 c.core.position.z + moved.z,
             );
+            // `Entity.move` records the move for the next
+            // `applyEffectsFromBlocks` unless it was blocked outright; only
+            // `NewMinecartBehavior`'s passes sweep it.
+            if self.minecart_improvements()
+                && (moved.length_squared() > 1.0e-7
+                    || delta.length_squared() - moved.length_squared() < 1.0e-7)
+            {
+                c.recorded_moves.push(sunrise_sim::entities::Movement {
+                    from,
+                    to: c.core.position,
+                    wanted: Some(delta),
+                });
+            }
             let side = game_side!(self);
             let motion = sunrise_sim::motion::BodyMotion {
                 world: &self.common.world,
@@ -128,7 +141,8 @@ impl ServerGame<'_> {
         // OldMinecartBehavior applies block effects here and at tick end.
         // NewMinecartBehavior applies them after recording each track step.
         if !self.minecart_improvements() {
-            self.cart_block_effects(c);
+            let here = c.core.position;
+            self.cart_block_effects(c, here);
         }
         true
     }
