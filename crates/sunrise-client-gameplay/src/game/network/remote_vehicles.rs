@@ -419,9 +419,12 @@ impl crate::game::ClientGame<'_> {
                 .map(|b| b.yaw)
         {
             // handleSetEntityPassengersPacket's boat branch: yaw only, as the
-            // boat reports it (no pitch, no wrap), into yRotO and yHeadRot.
+            // boat reports it (no pitch, no wrap), into yRotO, yRot and yHeadRot.
             self.yaw = boat_yaw;
             self.client.rope_rot_old.0 = boat_yaw;
+            if let Some(player) = self.common.player.as_mut() {
+                player.head_yaw = boat_yaw;
+            }
         }
     }
 
