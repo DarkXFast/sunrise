@@ -600,8 +600,15 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
 
     fn biome_name_at(&self, p: sunrise_core::geometry::Vec3) -> Option<String> {
         let (x, y, z) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
-        let c = self.world.chunks.get(&(x >> 4, z >> 4))?;
-        Some(world_biomes!(self).name(c.biome(x, y, z)).to_owned())
+        self.world
+            .biome_name_at(
+                self.side_state().streaming_state().biome_zoom,
+                world_biomes!(self),
+                x,
+                y,
+                z,
+            )
+            .map(str::to_owned)
     }
 
     fn enchantments_compatible(&self, a: &str, b: &str) -> bool {

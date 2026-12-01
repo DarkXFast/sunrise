@@ -17,6 +17,7 @@ pub fn rain_at(
     world: &World,
     facts: &sunrise_items::blocks::BlockFacts,
     biomes: &sunrise_level::biome::Biomes,
+    biome_zoom: sunrise_core::biome::BiomeZoom,
     behaviours: &sunrise_world::level::Behaviours,
     dim: Dim,
     pos: BlockPos,
@@ -25,6 +26,7 @@ pub fn rain_at(
         world,
         facts,
         biomes,
+        biome_zoom,
         dimension: dim.level(),
         raining: weather_flags(weather_for_world(world, dim == Dim::End)).0,
         random: LegacyRandom::new(0),
@@ -38,6 +40,8 @@ struct RainView<'a> {
     world: &'a World,
     facts: &'a sunrise_items::blocks::BlockFacts,
     biomes: &'a sunrise_level::biome::Biomes,
+    /// `BiomeManager`'s zoom of this level, for `LevelReader.getBiome`.
+    biome_zoom: sunrise_core::biome::BiomeZoom,
     dimension: LevelDimension,
     raining: bool,
     /// `LevelAccess::random` asks for a generator; the read draws none.
@@ -75,8 +79,8 @@ impl LevelAccess for RainView<'_> {
         self.world.world_surface(x, z, |s| self.facts.is_air(s))
     }
     fn biome_name(&self, pos: BlockPos) -> Option<&str> {
-        let chunk = self.world.chunks.get(&(pos.x >> 4, pos.z >> 4))?;
-        Some(&self.biomes.get(chunk.biome(pos.x, pos.y, pos.z)).name)
+        self.world
+            .biome_name_at(self.biome_zoom, self.biomes, pos.x, pos.y, pos.z)
     }
     fn is_raining(&self) -> bool {
         self.raining
@@ -197,3 +201,61 @@ use crate::game::weather::WeatherGameExt as _;
 use crate::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 use crate::game::native_level_refs_common::NativeLevelRefsCommonGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use sunrise_core::biome::{BiomeZoom, obfuscate_seed};
+    use sunrise_items::blocks::BlockFacts;
+    use sunrise_level::biome::Biomes;
+    use sunrise_level::chunk::Chunk;
+
+    #[test]
+    fn rain_view_biome_name_follows_the_biome_zoom() {
+        let mut world = World::new(BlockStateId(0), 12345);
+        for (cx, biome) in [(0, 0), (1, 1)] {
+            let mut chunk = Chunk::empty(cx, 0);
+            for qy in 0..chunk.sections.len() as i32 * 4 {
+                for qz in 0..4 {
+                    for qx in 0..4 {
+                        chunk.set_biome_cell(qx, qy, qz, biome);
+                    }
+                }
+            }
+            world.chunks.insert((cx, 0), Arc::new(chunk));
+        }
+        let biomes = Biomes::from_jsons(&[
+            ("minecraft:plains", json!({})),
+            ("minecraft:desert", json!({})),
+        ]);
+        let facts = BlockFacts {
+            states: Vec::new(),
+            air: BlockStateId(0),
+            woods: HashMap::new(),
+            sign_texts: HashMap::new(),
+        };
+        let view = RainView {
+            world: &world,
+            facts: &facts,
+            biomes: &biomes,
+            biome_zoom: BiomeZoom::new(obfuscate_seed(12345)),
+            dimension: LevelDimension::Overworld,
+            raining: true,
+            random: LegacyRandom::new(0),
+        };
+        // Block (16, 64, 8) lies in chunk (1, 0) (desert), but zoom picks chunk (0, 0) (plains).
+        assert_eq!(world.noise_biome(16, 64, 8), Some(1));
+        assert_eq!(
+            view.biome_name(BlockPos::new(16, 64, 8)),
+            Some("minecraft:plains")
+        );
+        assert_eq!(
+            view.biome_name(BlockPos::new(17, 64, 8)),
+            Some("minecraft:desert")
+        );
+        assert_eq!(view.biome_name(BlockPos::new(40, 64, 8)), None);
+    }
+}

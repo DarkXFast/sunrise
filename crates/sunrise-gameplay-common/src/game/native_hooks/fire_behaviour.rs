@@ -87,13 +87,8 @@ impl GameLevel<'_> {
     /// The `INCREASED_FIRE_BURNOUT` environment attribute of the biome at `pos`.
     pub(in crate::game) fn biome_burns_out_fire(&self, pos: BlockPos) -> bool {
         self.world
-            .chunks
-            .get(&(pos.x >> 4, pos.z >> 4))
-            .is_some_and(|chunk| {
-                self.biomes
-                    .get(chunk.biome(pos.x, pos.y, pos.z))
-                    .increased_fire_burnout
-            })
+            .biome_at(self.biome_zoom, pos.x, pos.y, pos.z)
+            .is_some_and(|biome| self.biomes.get(biome).increased_fire_burnout)
     }
 }
 
