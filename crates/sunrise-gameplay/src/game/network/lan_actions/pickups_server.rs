@@ -193,7 +193,8 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        // A callback may have committed a discard: the row stays until removals flush.
+        // A callback may have discarded the orb (row kept until the sweep, hidden by its mark)
+        // or killed it (row gone at once, no mark): both read as gone here.
         let live = |game: &Self| {
             !game.server.held_out.contains(&orb_id)
                 && game.resident_source_target_visible(

@@ -1010,6 +1010,77 @@ mod tests {
             game.options.execution_role = role;
         });
     }
+
+    /// #7509: a mod's `kill` of a non-living entity takes its row out at the call and leaves no
+    /// removal mark, so `resident_source_target_visible` (`Entity.isRemoved`) must read it gone
+    /// from the callback on. An aborted kill leaves the row and its visibility as they were.
+    #[test]
+    #[ignore = "daily"]
+    fn a_killed_non_living_entity_is_not_visible_until_an_abort_restores_it() {
+        use super::super::native_entity_refs::tests::with_resident_game;
+        use sunrise_core::geometry::Vec3;
+        use sunrise_gameplay_common::game::GameGameExt3 as _;
+        use sunrise_gameplay_common::game::commands_common::Target;
+        use sunrise_items::items::ItemStack;
+        use sunrise_sim::entities::ExperienceOrb;
+
+        with_resident_game(|game| {
+            let overworld = mod_api::DimensionKey::OVERWORLD;
+            let orb_id = game.take_entity_id();
+            game.entities.orbs.push(ExperienceOrb::new(
+                orb_id,
+                Vec3::new(1.0, 70.0, 1.0),
+                Vec3::ZERO,
+                5,
+            ));
+            let orb = Target::Orb(orb_id);
+            assert!(game.resident_source_target_visible(overworld, orb));
+            assert!(
+                !game.resident_source_target_visible(mod_api::DimensionKey::NETHER, orb),
+                "an entity residing in the overworld is not visible in another dimension"
+            );
+
+            // A committed kill: the row leaves with no mark, and visibility follows it.
+            assert_eq!(game.entity(orb_id).unwrap().kill(game), Ok(true));
+            assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
+            assert!(!game.resident_source_target_visible(overworld, orb));
+            assert!(game.entity(orb_id).is_none());
+
+            // The dropped-item take path reads the same oracle.
+            game.spawn_item(
+                ItemStack::new("minecraft:diamond", 1),
+                [1.5, 70.0, 1.5],
+                [0.0; 3],
+                0,
+            );
+            let item_id = game.entities.dropped[0].core.id;
+            let item = Target::Item(item_id);
+            assert!(game.resident_source_target_visible(overworld, item));
+            assert_eq!(game.entity(item_id).unwrap().kill(game), Ok(true));
+            assert!(!game.resident_source_target_visible(overworld, item));
+
+            // A kill inside a transaction is hidden until it commits; an abort puts the row
+            // and its visibility back.
+            let kept_id = game.take_entity_id();
+            game.entities.orbs.push(ExperienceOrb::new(
+                kept_id,
+                Vec3::new(2.0, 70.0, 2.0),
+                Vec3::ZERO,
+                5,
+            ));
+            let kept = Target::Orb(kept_id);
+            game.storage_scope(|game, _| {
+                assert_eq!(game.entity(kept_id).unwrap().kill(game), Ok(true));
+                assert!(!game.resident_source_target_visible(overworld, kept));
+                ((), false)
+            });
+            assert!(
+                game.resident_source_target_visible(overworld, kept),
+                "an abort leaves the orb as it was"
+            );
+            assert!(game.entity(kept_id).is_some());
+        });
+    }
 }
 
 #[cfg(test)]

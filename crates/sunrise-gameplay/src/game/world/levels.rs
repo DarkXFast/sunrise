@@ -438,16 +438,29 @@ impl crate::game::ServerGame<'_> {
         uuid: [i32; 4],
     ) -> Option<Target> {
         let dimension = dim.key();
-        let mut table = self.common.resident_entities.table.borrow_mut();
         let mut after = None;
         loop {
-            let id = table.level_uuid_candidate(dimension, uuid, after)?;
+            let id = self
+                .common
+                .resident_entities
+                .table
+                .borrow_mut()
+                .level_uuid_candidate(dimension, uuid, after)?;
+            // Release the table borrow before the visibility check: it resolves the same
+            // table to answer `Entity.isRemoved`.
+            let found = self
+                .common
+                .resident_entities
+                .table
+                .borrow_mut()
+                .entity_lookup(&dimension, id.get(), |at| {
+                    self.locate_server_resident_owner(at)
+                });
             if let EntityLookup::Found {
                 value: (target, true),
                 ..
-            } = table.entity_lookup(&dimension, id.get(), |at| {
-                self.locate_server_resident_owner(at)
-            }) && self.resident_source_target_visible(dimension, target)
+            } = found
+                && self.resident_source_target_visible(dimension, target)
             {
                 return Some(target);
             }

@@ -4041,6 +4041,28 @@ pub trait GameGameExt3<'__sg>: crate::game::SideGame<'__sg> {
         {
             return false;
         }
+        // `Entity.isRemoved` from the level that holds the body: a mod's `kill`
+        // takes the row out at once and leaves no removal mark, so the marks below
+        // alone would still read it as live long after the callback. A row no level
+        // holds is gone whatever its marks say. Players and hooks are their own
+        // residents and are never removed this way.
+        if self.is_logical_server()
+            && !matches!(
+                target,
+                commands_common::Target::Player
+                    | commands_common::Target::Guest(_)
+                    | commands_common::Target::Hook(_)
+            )
+            && let Some(id) =
+                <Self::State as side_ops::world::SideOps>::side_resident_target_id(self, target)
+            && !matches!(
+                <Self::State as side_ops::world::SideOps>::side_server_resident_entity(self, id),
+                sunrise_sim::join_seq::residency::table::EntityLookup::Found { location, value }
+                    if location.owner.dimension == dimension && value == target
+            )
+        {
+            return false;
+        }
         if dimension == self.dim.key() {
             return !self.target_removed(&target);
         }
