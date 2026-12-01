@@ -6,7 +6,8 @@
 use super::native_block_entity_draw::BlockEntityDraw;
 use crate::game::ClientGame;
 use glam::{Mat4, Vec3};
-use mod_api::{BlockEntityDataView, SceneView};
+use mod_api::{BlockEntityDataView, SceneBox, SceneLine, SceneView};
+use sunrise_client::hud_layout::abgr;
 use sunrise_client::{block_entity_render::diffuse_lights, hud::HudBatch};
 use sunrise_world::level::data::state_flags;
 /// Prepared scene data. Entity fields remain borrowed for the duration of the draw.
@@ -106,6 +107,181 @@ pub(in crate::game::client_side) fn valid_scale(scale: f32) -> bool {
     scale.is_finite() && scale > 0.0
 }
 
+/// Whether `rect` and `view` are drawable: a finite box and centre, a finite turn,
+/// and a finite positive `scale`. Checked before a scene's lines and boxes, so a
+/// bad view is `BadView` before anything else, as `SceneError` promises.
+pub(in crate::game::client_side) fn valid_view(rect: [f32; 4], view: SceneView) -> bool {
+    rect.iter().chain(&view.center).all(|v| v.is_finite())
+        && view.yaw.is_finite()
+        && view.pitch.is_finite()
+        && valid_scale(view.scale)
+}
+
+/// The twelve edges of the box `[min, max]`, in the scene's coordinates: four along
+/// each axis. `min` lies at or below `max` on every axis (the caller validates it).
+pub(in crate::game) fn box_edges(min: [f32; 3], max: [f32; 3]) -> [[[f32; 3]; 2]; 12] {
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    let c = |x, y, z| [x, y, z];
+    [
+        // Four along x.
+        [c(x0, y0, z0), c(x1, y0, z0)],
+        [c(x0, y1, z0), c(x1, y1, z0)],
+        [c(x0, y0, z1), c(x1, y0, z1)],
+        [c(x0, y1, z1), c(x1, y1, z1)],
+        // Four along y.
+        [c(x0, y0, z0), c(x0, y1, z0)],
+        [c(x1, y0, z0), c(x1, y1, z0)],
+        [c(x0, y0, z1), c(x0, y1, z1)],
+        [c(x1, y0, z1), c(x1, y1, z1)],
+        // Four along z.
+        [c(x0, y0, z0), c(x0, y0, z1)],
+        [c(x1, y0, z0), c(x1, y0, z1)],
+        [c(x0, y1, z0), c(x0, y1, z1)],
+        [c(x1, y1, z0), c(x1, y1, z1)],
+    ]
+}
+
+/// The six faces of the box `[min, max]` as scene quads with `uv` (a solid colour):
+/// outward normals but drawn both sides (`cull: false`) and flat, unshaded, in `argb`,
+/// so a translucent box tints evenly and both visible faces show. `min` lies at or
+/// below `max` on every axis (the caller validates it).
+pub(in crate::game) fn box_faces(
+    min: [f32; 3],
+    max: [f32; 3],
+    argb: u32,
+    uv: [[f32; 2]; 4],
+) -> [SceneQuad; 6] {
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    let color = abgr(argb);
+    let face = |corners: [[f32; 3]; 4], normal: Vec3| SceneQuad {
+        corners: corners.map(Vec3::from_array),
+        uv,
+        color,
+        normal,
+        cull: false,
+    };
+    [
+        face(
+            [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+            Vec3::NEG_X,
+        ),
+        face(
+            [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+            Vec3::X,
+        ),
+        face(
+            [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+            Vec3::NEG_Y,
+        ),
+        face(
+            [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+            Vec3::Y,
+        ),
+        face(
+            [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+            Vec3::NEG_Z,
+        ),
+        face(
+            [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+            Vec3::Z,
+        ),
+    ]
+}
+
+/// The screen-space quad of the line `p0`→`p1` (already in GUI space), `width` pixels
+/// across, in ABGR `color` textured by `uv`: perpendicular to the line in screen XY,
+/// each corner keeping its end's depth. `Ok(None)` when the ends coincide in screen XY
+/// (a zero-length line, or one along the view axis): it has no width to draw. `Err(())`
+/// when the projected length, extruded corners, or mean depth do not stay finite.
+pub(in crate::game) fn line_quad(
+    p0: Vec3,
+    p1: Vec3,
+    color: u32,
+    width: f32,
+    uv: [[f32; 2]; 4],
+) -> Result<Option<ProjectedQuad>, ()> {
+    let d = p1 - p0;
+    // `hypot` keeps a long line's length finite where `d.x * d.x` would overflow.
+    let len = d.x.hypot(d.y);
+    if !len.is_finite() {
+        return Err(());
+    }
+    if len <= f32::EPSILON {
+        return Ok(None);
+    }
+    let half = width * 0.5 / len;
+    let (nx, ny) = (-d.y * half, d.x * half);
+    let corners = [
+        Vec3::new(p0.x - nx, p0.y - ny, p0.z),
+        Vec3::new(p1.x - nx, p1.y - ny, p1.z),
+        Vec3::new(p1.x + nx, p1.y + ny, p1.z),
+        Vec3::new(p0.x + nx, p0.y + ny, p0.z),
+    ];
+    let depth = p0.z * 0.5 + p1.z * 0.5;
+    if !depth.is_finite() || !corners.iter().all(|v| v.is_finite()) {
+        return Err(());
+    }
+    Ok(Some(ProjectedQuad {
+        depth,
+        corners: corners.map(|v| v.to_array()),
+        uv,
+        color,
+    }))
+}
+
+/// Project one line of `from`→`to` through `m` into `out`, or `None` when its ends
+/// or extruded quad don't stay finite (the caller refuses the whole scene).
+fn project_one_line(
+    out: &mut Vec<ProjectedQuad>,
+    m: Mat4,
+    from: [f32; 3],
+    to: [f32; 3],
+    argb: u32,
+    width: f32,
+    uv: [[f32; 2]; 4],
+) -> Option<()> {
+    let p0 = m.transform_point3(Vec3::from_array(from));
+    let p1 = m.transform_point3(Vec3::from_array(to));
+    if !(p0.is_finite() && p1.is_finite()) {
+        return None;
+    }
+    let d = p1 - p0;
+    if !(d.x.is_finite() && d.y.is_finite()) {
+        // Finite ends whose screen difference overflows: refuse, as a block quad does.
+        return None;
+    }
+    match line_quad(p0, p1, abgr(argb), width, uv) {
+        Ok(Some(q)) => out.push(q),
+        Ok(None) => {}
+        Err(()) => return None,
+    }
+    Some(())
+}
+
+/// Every line of `lines` and outline `boxes` whose `always_on_top` is `top`, seen
+/// through `m` as screen-space quads. None when a line does not stay finite; a line
+/// that projects to a point contributes nothing.
+pub(in crate::game) fn project_scene_lines(
+    lines: &[SceneLine],
+    boxes: &[SceneBox],
+    top: bool,
+    m: Mat4,
+    uv: [[f32; 2]; 4],
+) -> Option<Vec<ProjectedQuad>> {
+    let mut out = Vec::new();
+    for line in lines.iter().filter(|l| l.always_on_top == top) {
+        project_one_line(&mut out, m, line.from, line.to, line.argb, line.width, uv)?;
+    }
+    for b in boxes.iter().filter(|b| b.always_on_top == top && b.outline) {
+        for [from, to] in box_edges(b.min, b.max) {
+            project_one_line(&mut out, m, from, to, b.argb, b.width, uv)?;
+        }
+    }
+    Some(out)
+}
+
 impl ClientGame<'_> {
     /// Draws `blocks`, a scene of block states at positions of its own (not
     /// the world's), into the box `rect` (x0, y0, x1, y1, GUI pixels) of a
@@ -116,16 +292,22 @@ impl ClientGame<'_> {
     /// world too, its `spin` parts turning with the game time. What lies
     /// outside the box is cut off, and the scene has a depth of its own, so
     /// it never covers the screen's other drawing or is covered by it but in
-    /// the order drawn. `extra` adds quads in the scene's coordinates before
-    /// the scene is seen and sorted (a living scene's entities and particles,
-    /// `native_scene_live`); a scene of blocks alone passes none. Nothing is
-    /// drawn when `view.scale` isn't finite and positive or a quad seen
-    /// through the view isn't finite. API 422.
+    /// the order drawn. `lines` and `boxes` are drawn in the scene's own
+    /// coordinates and share that depth, so an annotation behind a block is
+    /// occluded by it; the ones with `always_on_top` are drawn over the scene
+    /// instead, clipped to the box. `extra` adds quads in the scene's
+    /// coordinates before the scene is seen and sorted (a living scene's
+    /// entities and particles, `native_scene_live`); a scene of blocks, lines
+    /// and boxes alone passes none. Nothing is drawn when `rect` or `view`
+    /// isn't drawable or a quad or line seen through the view isn't finite.
+    /// API 422.
     pub(in crate::game::client_side) fn draw_scene_quads(
         &self,
         batch: &mut HudBatch,
         rect: [f32; 4],
         blocks: &[SceneBlock<'_>],
+        lines: &[SceneLine],
+        boxes: &[SceneBox],
         view: SceneView,
         clock: Option<(i64, f32, f64)>,
         extra: impl FnOnce(&mut Vec<SceneQuad>, &mod_api::WorldRenderView<'_>),
@@ -133,7 +315,7 @@ impl ClientGame<'_> {
         if !self.common.native_window() {
             return Err(mod_api::SceneError::Unavailable);
         }
-        if !valid_scale(view.scale) {
+        if !valid_view(rect, view) {
             return Err(mod_api::SceneError::BadView);
         }
         let (game_time, partial, animation_time) = clock.unwrap_or_else(|| {
@@ -261,14 +443,51 @@ impl ClientGame<'_> {
                 }
             }
         }
+        // A filled box draws flat faces with the blocks' depth.
+        let white = [self.client.gui.atlas.white_uv(); 4];
+        for b in boxes.iter().filter(|b| !b.always_on_top && !b.outline) {
+            quads.extend(box_faces(b.min, b.max, b.argb, white));
+        }
         extra(&mut quads, &render_view);
-        let seen =
-            project_quads(quads, scene_matrix(rect, view)).ok_or(mod_api::SceneError::BadView)?;
+        let m = scene_matrix(rect, view);
+        let mut seen = project_quads(quads, m).ok_or(mod_api::SceneError::BadView)?;
+        seen.extend(
+            project_scene_lines(lines, boxes, false, m, white)
+                .ok_or(mod_api::SceneError::BadView)?,
+        );
+        // Project the X-ray primitives before writing anything to `batch`, so an
+        // overflowing `always_on_top` annotation still refuses the whole scene cleanly.
+        let mut top: Vec<ProjectedQuad> = Vec::new();
+        let mut top_faces = Vec::new();
+        for b in boxes.iter().filter(|b| b.always_on_top && !b.outline) {
+            top_faces.extend(box_faces(b.min, b.max, b.argb, white));
+        }
+        if !top_faces.is_empty() {
+            top.extend(project_quads(top_faces, m).ok_or(mod_api::SceneError::BadView)?);
+        }
+        top.extend(
+            project_scene_lines(lines, boxes, true, m, white)
+                .ok_or(mod_api::SceneError::BadView)?,
+        );
+        seen.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         let start = batch.vertices.len();
-        for face in seen {
+        for face in &seen {
             batch.quad_3d(face.corners, face.uv, face.color);
         }
         batch.depth_since(start, rect);
+        if !top.is_empty() {
+            top.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+            let top_start = batch.vertices.len();
+            for face in &top {
+                // No depth to test: drawn over the scene, in submission order.
+                batch.quad_3d(
+                    face.corners.map(|[x, y, _]| [x, y, 0.0]),
+                    face.uv,
+                    face.color,
+                );
+            }
+            batch.clip_since(top_start, rect[0], rect[1], rect[2], rect[3]);
+        }
         Ok(())
     }
 }
@@ -424,5 +643,198 @@ mod tests {
         for bad in [0.0, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(!valid_scale(bad), "expected invalid scale: {bad}");
         }
+    }
+
+    /// A solid annotation samples the atlas's white pixel; any fixed UV shows here.
+    fn white() -> [[f32; 2]; 4] {
+        [[0.5, 0.5]; 4]
+    }
+
+    /// A line projects to a screen-space quad `width` pixels across, perpendicular to
+    /// it in screen XY, each corner keeping its end's depth; its depth is the ends' mean.
+    #[test]
+    fn a_line_extrudes_a_width_pixel_quad_perpendicular_to_its_projection() {
+        let q = line_quad(
+            Vec3::new(10.0, 20.0, 3.0),
+            Vec3::new(14.0, 20.0, 7.0),
+            abgr(0x8011_2233),
+            4.0,
+            white(),
+        )
+        .unwrap()
+        .expect("a horizontal line has a width");
+        // Horizontal, so the width is vertical: two pixels either side.
+        assert_eq!(
+            q.corners,
+            [
+                [10.0, 18.0, 3.0],
+                [14.0, 18.0, 7.0],
+                [14.0, 22.0, 7.0],
+                [10.0, 22.0, 3.0]
+            ]
+        );
+        assert_eq!(q.depth, 5.0, "the ends' mean depth");
+        assert_eq!(q.color, abgr(0x8011_2233));
+        // A vertical line extrudes horizontally.
+        let v = line_quad(
+            Vec3::new(20.0, 10.0, 0.0),
+            Vec3::new(20.0, 14.0, 0.0),
+            0xFF_FFFF,
+            4.0,
+            white(),
+        )
+        .unwrap()
+        .expect("a vertical line has a width");
+        assert_eq!(v.corners[0], [22.0, 10.0, 0.0]);
+        assert_eq!(v.corners[1], [22.0, 14.0, 0.0]);
+        assert_eq!(v.corners[2], [18.0, 14.0, 0.0]);
+        assert_eq!(v.corners[3], [18.0, 10.0, 0.0]);
+    }
+
+    /// A line whose ends project to the same screen point (zero length, or along the
+    /// view axis) has no width to draw: nothing, and no NaN.
+    #[test]
+    fn a_line_that_projects_to_a_point_draws_nothing() {
+        let uv = white();
+        for (p0, p1) in [
+            (Vec3::ZERO, Vec3::ZERO),
+            // Along the view axis: the same screen point at two depths.
+            (Vec3::new(3.0, 4.0, 0.0), Vec3::new(3.0, 4.0, 9.0)),
+        ] {
+            let q = line_quad(p0, p1, 0xFF_FFFF, 8.0, uv);
+            assert!(matches!(q, Ok(None)), "{p0} -> {p1} draws nothing, not NaN");
+        }
+    }
+
+    /// A line keeps its ends' depth, so one behind a scene face has smaller z and one
+    /// in front larger: the depth pass draws them far to near.
+    #[test]
+    fn a_line_keeps_the_depth_of_its_ends() {
+        let uv = white();
+        let front_face = 5.0;
+        let behind = line_quad(
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(4.0, 0.0, 2.0),
+            0xFF,
+            2.0,
+            uv,
+        )
+        .unwrap()
+        .unwrap();
+        let in_front = line_quad(
+            Vec3::new(0.0, 0.0, 9.0),
+            Vec3::new(4.0, 0.0, 10.0),
+            0xFF,
+            2.0,
+            uv,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(behind.depth < front_face);
+        assert!(in_front.depth > front_face);
+        let extreme = line_quad(
+            Vec3::new(0.0, 0.0, f32::MAX),
+            Vec3::new(4.0, 0.0, f32::MAX),
+            0xFF,
+            2.0,
+            uv,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(extreme.depth, f32::MAX);
+    }
+
+    /// A filled box makes its six axis-aligned faces, in `argb` as ABGR, drawing both
+    /// sides, and uses exactly the box's eight corners.
+    #[test]
+    fn a_filled_box_makes_its_six_faces() {
+        let faces = box_faces([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], 0x8011_2233, white());
+        assert_eq!(faces.len(), 6);
+        let color = abgr(0x8011_2233);
+        assert!(faces.iter().all(|f| f.color == color && !f.cull));
+        let mut corners: Vec<[f32; 3]> = faces
+            .iter()
+            .flat_map(|f| f.corners.map(|c| c.to_array()))
+            .collect();
+        corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        corners.dedup();
+        let mut expected: Vec<[f32; 3]> = [1.0, 4.0]
+            .iter()
+            .flat_map(|&x| {
+                [2.0, 5.0]
+                    .iter()
+                    .flat_map(move |&y| [3.0, 6.0].iter().map(move |&z| [x, y, z]))
+            })
+            .collect();
+        expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(corners, expected);
+    }
+
+    /// An outline box makes its twelve edges: four along each axis, every edge between
+    /// two of the box's corners.
+    #[test]
+    fn an_outline_box_makes_twelve_edges() {
+        let min = [1.0, 2.0, 3.0];
+        let max = [4.0, 5.0, 6.0];
+        let edges = box_edges(min, max);
+        assert_eq!(edges.len(), 12);
+        let mut axis = [0usize; 3];
+        for [from, to] in edges {
+            let differ = (0..3).filter(|&i| from[i] != to[i]).collect::<Vec<_>>();
+            assert_eq!(
+                differ.len(),
+                1,
+                "an edge runs along one axis: {from:?} {to:?}"
+            );
+            let i = differ[0];
+            axis[i] += 1;
+            // Both ends sit on the box's corners.
+            for end in [from, to] {
+                assert!((0..3).all(|j| end[j] == min[j] || end[j] == max[j]));
+            }
+            assert_eq!(from[i].min(to[i]), min[i]);
+            assert_eq!(from[i].max(to[i]), max[i]);
+        }
+        assert_eq!(axis, [4, 4, 4], "four edges along each axis");
+    }
+
+    /// `project_scene_lines` splits the depth-tested primitives from the always-on-top
+    /// ones: a depth-tested line and the edges of a depth-tested outline box are one
+    /// set, the `always_on_top` line and box another. A turned view keeps every edge's
+    /// screen extent (an untilted axis view would make the view-axis edges points).
+    #[test]
+    fn project_scene_lines_separates_always_on_top_from_depth_tested() {
+        let m = Mat4::from_rotation_y(0.3) * Mat4::from_rotation_x(0.4);
+        let lines = [
+            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFF, 2.0),
+            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFF, 2.0).always_on_top(true),
+        ];
+        let boxes = [
+            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF, 1.0),
+            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF, 1.0).always_on_top(true),
+        ];
+        let depth = project_scene_lines(&lines, &boxes, false, m, white()).unwrap();
+        assert_eq!(depth.len(), 1 + 12, "one line and one box's edges");
+        let top = project_scene_lines(&lines, &boxes, true, m, white()).unwrap();
+        assert_eq!(top.len(), 1 + 12, "the always-on-top line and box");
+    }
+
+    /// A line whose ends don't stay finite refuses the whole set, as a block quad does,
+    /// so nothing partial is drawn; a degenerate line is merely skipped.
+    #[test]
+    fn project_scene_lines_refuses_a_line_that_does_not_stay_finite() {
+        let mut turned = Mat4::IDENTITY;
+        turned.x_axis.x = f32::MAX;
+        let overflowing = SceneLine::new([0.0, 0.0, 0.0], [f32::MAX, 0.0, 0.0], 0xFF, 2.0);
+        assert!(project_scene_lines(&[overflowing], &[], false, turned, white()).is_none());
+        // Finite ends whose width extrusion overflows must refuse, not drop silently.
+        let wide = SceneLine::new([0.0, f32::MAX, 0.0], [1.0, f32::MAX, 0.0], 0xFF, f32::MAX);
+        assert!(project_scene_lines(&[wide], &[], false, Mat4::IDENTITY, white()).is_none());
+        // A degenerate line alongside a finite one does not refuse the set.
+        let point = SceneLine::new([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0xFF, 2.0);
+        let finite = SceneLine::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0xFF, 2.0);
+        let seen =
+            project_scene_lines(&[point, finite], &[], false, Mat4::IDENTITY, white()).unwrap();
+        assert_eq!(seen.len(), 1);
     }
 }
