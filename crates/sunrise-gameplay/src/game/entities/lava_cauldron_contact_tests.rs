@@ -141,6 +141,15 @@ fn set_block(game: &mut ServerGame<'_>, [x, y, z]: [i32; 3], block: &str) {
     assert!(game.as_console(|g| g.run_command(&command)));
 }
 
+/// A half-block cube standing at `at`, for walks over hand-placed cells.
+fn half_block(at: sunrise_core::geometry::Vec3) -> sunrise_core::geometry::Aabb {
+    use sunrise_core::geometry::Vec3;
+    sunrise_core::geometry::Aabb::new(
+        at.subtract(Vec3::new(0.25, 0.0, 0.25)),
+        at.add_vector(Vec3::new(0.25, 0.5, 0.25)),
+    )
+}
+
 /// The level tick's ordered passes, where orbs and falling blocks tick: the
 /// early one, then the late one for those not yet announced to players.
 fn ordered_tick(game: &mut ServerGame<'_>) {
@@ -181,6 +190,11 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "told_minecart",
             "boat_from_water_into_lava",
             "new_minecart_from_water_into_lava",
+            "minecart_relit_by_its_own_lava_check",
+            "minecart_broken_in_lava_still_burns",
+            "tnt_minecart_draws_from_its_own_random",
+            "walk_steps_across_axes",
+            "walk_keeps_a_visited_cell",
         ],
     ) {
         return;
@@ -512,6 +526,118 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     cart.core.position
                 );
                 assert_eq!(cart.fire_ticks, 300);
+            }
+            // `AbstractMinecart.tick`'s own `isInLava` check after the passes:
+            // a cart between powder snow and lava fluid (placed after a tick
+            // on stone; `mob_griefing` off, so the snow stays) is lit and put
+            // out by each pass, then relit.
+            "minecart_relit_by_its_own_lava_check" => {
+                let [x, y, z] = CAULDRON;
+                replace_cauldron(game, "minecraft:air");
+                set_block(game, [x, y - 1, z], "minecraft:stone");
+                set_block(game, [x + 1, y - 1, z], "minecraft:stone");
+                let at = [f64::from(x + 1), f64::from(y), f64::from(z) + 0.5];
+                game.summon_with_nbt("minecraft:minecart", at, "{Invulnerable:1b}")
+                    .unwrap()
+                    .unwrap();
+                game.tick_carts();
+                assert_eq!(game.entities.carts[0].fire_ticks, 0);
+                assert!(game.as_console(|g| g.run_command("gamerule mob_griefing false")));
+                set_block(game, [x, y, z], "minecraft:powder_snow");
+                set_block(game, [x + 1, y, z], "minecraft:lava");
+                game.tick_carts();
+                let cart = &game.entities.carts[0];
+                assert_eq!((cart.fire_ticks, cart.ticks_frozen), (300, 0));
+            }
+            // A cart that lava fluid reaches after a tick on stone: the first
+            // pass's `lavaHurt` (40 damage), the second's, which breaks it,
+            // then the tick's own, which `VehicleEntity.hurtServer` takes for
+            // the removed cart: three burn sounds.
+            "minecart_broken_in_lava_still_burns" => {
+                let [x, y, z] = CAULDRON;
+                replace_cauldron(game, "minecraft:air");
+                set_block(game, [x, y - 1, z], "minecraft:stone");
+                summon(game, "minecraft:minecart", f64::from(y), "{}");
+                game.tick_carts();
+                set_block(game, [x, y, z], "minecraft:lava");
+                assert_eq!(burns(game, |game| game.tick_carts()), 3);
+                assert!(game.entities.carts.is_empty());
+            }
+            // A TNT minecart in the cauldron: fire destroys it at the first
+            // `lavaHurt` (`MinecartTNT.shouldSourceDestroy`), whose
+            // `destroy` primes the fuse (two `nextInt(20)`) before the burn
+            // sound; the second hurt finds it primed and plays its sound. All
+            // from the cart's own random. The fuse read is the primed value:
+            // vanilla has already counted it down once by the end of this
+            // tick, Sunrise does that a tick late (#7643).
+            "tnt_minecart_draws_from_its_own_random" => {
+                use sunrise_core::random::RandomSource as _;
+                summon(
+                    game,
+                    "minecraft:tnt_minecart",
+                    f64::from(CAULDRON[1]) + 0.25,
+                    "{}",
+                );
+                let mut random = game.entities.carts[0].random.clone();
+                assert_eq!(burns(game, |game| game.tick_carts()), 2);
+                let fuse = random.next_int_bound(20).unwrap() + random.next_int_bound(20).unwrap();
+                let _ = random.next_float();
+                let _ = random.next_float();
+                let cart = &game.entities.carts[0];
+                assert_eq!(cart.fuse, fuse);
+                assert_eq!(cart.random.clone().next_int(), random.next_int());
+            }
+            // The shared walk's steps for a move split by axis (up two
+            // blocks, then one east): powder snow on the way up (step 1),
+            // stone above it (step 2), then lava fluid on the way east (step
+            // 1 of that segment). The stone advances the step, so the snow's
+            // EXTINGUISH and the lava's LAVA_IGNITE stay in separate steps,
+            // in that order.
+            "walk_steps_across_axes" => {
+                let [x, y, z] = CAULDRON;
+                replace_cauldron(game, "minecraft:air");
+                set_block(game, [x, y + 1, z], "minecraft:powder_snow");
+                set_block(game, [x, y + 2, z], "minecraft:stone");
+                set_block(game, [x + 1, y + 2, z], "minecraft:lava");
+                let from = sunrise_core::geometry::Vec3::new(
+                    f64::from(x) + 0.5,
+                    f64::from(y) + 0.25,
+                    f64::from(z) + 0.5,
+                );
+                let delta = sunrise_core::geometry::Vec3::new(1.0, 2.0, 0.0);
+                let movement = sunrise_sim::entities::Movement {
+                    from,
+                    to: from.add_vector(delta),
+                    wanted: Some(delta),
+                };
+                let steps = game.vehicle_inside_steps(&[movement], half_block, 0.0, true, true);
+                let met: Vec<_> = steps.iter().map(|s| (s.snow.len(), s.lava)).collect();
+                assert_eq!(met, [(1, 0), (0, 1)]);
+            }
+            // A cell a move enters is visited, effect or not: water entered
+            // above its surface by one move is not met by the next one, which
+            // goes down into it.
+            "walk_keeps_a_visited_cell" => {
+                let [x, y, z] = CAULDRON;
+                replace_cauldron(game, "minecraft:water");
+                let at = |up: f64| {
+                    sunrise_core::geometry::Vec3::new(
+                        f64::from(x) + 0.5,
+                        f64::from(y) + up,
+                        f64::from(z) + 0.5,
+                    )
+                };
+                let moves =
+                    [(1.2, 0.95), (0.95, 0.5)].map(|(from, to)| sunrise_sim::entities::Movement {
+                        from: at(from),
+                        to: at(to),
+                        wanted: None,
+                    });
+                let steps = game.vehicle_inside_steps(&moves, half_block, 0.0, true, true);
+                assert!(steps.iter().all(|s| !s.water), "{steps:?}");
+                // The second move alone does meet it.
+                let steps = game.vehicle_inside_steps(&moves[1..], half_block, 0.0, true, true);
+                assert!(steps.iter().any(|s| s.water), "{steps:?}");
             }
             case => panic!("unknown case {case:?}"),
         })

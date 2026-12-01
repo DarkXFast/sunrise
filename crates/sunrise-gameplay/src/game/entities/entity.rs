@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_core::nbt::Tag;
 use sunrise_core::position::BlockPos;
-use sunrise_core::random::RandomSource as _;
+use sunrise_core::random::{LegacyRandom, RandomSource as _};
 use sunrise_gameplay_common::game::entity::{
     Entity, EntityHandle, armor_stand_size, entity_lists, entity_lists_of, for_each_entity,
 };
@@ -928,58 +928,221 @@ pub(in crate::game) struct ContactHurt {
     pub(in crate::game) amount: f32,
     /// `Entity.lavaHurt`: the burn sound follows a hurt that went through.
     pub(in crate::game) lava: bool,
+    /// `AbstractMinecart.tick`'s own `lavaHurt`, outside the collector: it
+    /// runs after an earlier hurt broke the cart too, where
+    /// `VehicleEntity.hurtServer` returns true for the removed vehicle and the
+    /// burn sound plays.
+    pub(in crate::game) after_pass: bool,
+}
+
+/// The [`InsideStep`]s of one vehicle walk, in order: a new one wherever
+/// `advanceStep` changes the step and an effect follows (a step that meets
+/// nothing the vehicle acts on is left out, as its flush adds nothing).
+#[derive(Debug, Default)]
+pub(in crate::game) struct VehicleSteps {
+    steps: Vec<InsideStep>,
+    last: Option<i32>,
+    open: bool,
+}
+
+impl VehicleSteps {
+    /// The step the walk is in.
+    fn current(&mut self) -> &mut InsideStep {
+        if !self.open || self.steps.is_empty() {
+            self.steps.push(InsideStep::default());
+            self.open = true;
+        }
+        let last = self.steps.len() - 1;
+        &mut self.steps[last]
+    }
+}
+
+impl sunrise_sim::block_contact::StepCollector for VehicleSteps {
+    /// `StepBasedCollector.advanceStep`: a step other than the last one
+    /// flushes it.
+    fn advance_step(&mut self, step: i32) {
+        if self.last != Some(step) {
+            self.last = Some(step);
+            self.open = false;
+        }
+    }
+}
+
+/// A boat's or minecart's view of the shared inside walk
+/// (`Entity.checkInsideBlocks`, [`sunrise_sim::block_contact::sweep_movements`]):
+/// the walk decides which cells the vehicle is inside and where its steps
+/// fall, as for every kind (a cell whose inside or fluid shape the move
+/// touches is visited and advances the step, whether or not the vehicle acts
+/// on it); this view collects the effects vehicles act on so far: lava when
+/// `with_lava`, fire blocks when `with_fire`, water and powder snow.
+struct VehicleInside<'a, 'g, B> {
+    game: &'a crate::game::ServerGame<'g>,
+    bounds_at: B,
+    with_lava: bool,
+    with_fire: bool,
+    /// `fallDistance`, which picks powder snow's inside shape.
+    fall_distance: f64,
+}
+
+impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for VehicleInside<'_, '_, B> {
+    type Effects = VehicleSteps;
+    type Error = std::convert::Infallible;
+    /// `makeBoundingBox(to).deflate(1.0E-5F)`.
+    const DEFLATE: f64 = 1.0e-5_f32 as f64;
+    fn bounds_at(&self, at: Vec3) -> Aabb {
+        (self.bounds_at)(at)
+    }
+    /// A vehicle's hurts wait for `applyAndClear`, so it lives through the walk.
+    fn is_alive(&self) -> bool {
+        true
+    }
+    fn block(&self, at: BlockPos) -> sunrise_world::registry::BlockStateId {
+        self.game.common.world.block(at.x, at.y, at.z)
+    }
+    fn is_air(&self, state: sunrise_world::registry::BlockStateId) -> bool {
+        self.game
+            .common
+            .pack
+            .assets
+            .registry
+            .state(state)
+            .is_none_or(|d| {
+                matches!(
+                    d.name.as_str(),
+                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+                )
+            })
+    }
+    /// `getEntityInsideCollisionShape` for a vehicle: the whole block but for
+    /// the filled cauldrons, powder snow while the vehicle falls faster than
+    /// 2.5 (`PowderSnowBlock.FALLING_COLLISION_SHAPE`; otherwise its
+    /// collision shape is empty for a vehicle, so the whole block), and the
+    /// end portal's and tripwire's outline (`getShape`).
+    fn inside_shape(
+        &mut self,
+        state: sunrise_world::registry::BlockStateId,
+        at: BlockPos,
+    ) -> sunrise_sim::block_contact::InsideShape {
+        use sunrise_sim::block_contact::InsideShape;
+        let Some(def) = self.game.common.pack.assets.registry.state(state) else {
+            return InsideShape::Full;
+        };
+        let column = |low: f64, high: f64| {
+            let min = Vec3::from_block(at);
+            InsideShape::Boxes(vec![Aabb::new(
+                min.add_vector(Vec3::new(0.0, low, 0.0)),
+                min.add_vector(Vec3::new(1.0, high, 1.0)),
+            )])
+        };
+        match def.name.as_str() {
+            "minecraft:powder_snow" if self.fall_distance > 2.5 => column(0.0, f64::from(0.9_f32)),
+            "minecraft:end_portal" => column(6.0 / 16.0, 12.0 / 16.0),
+            "minecraft:tripwire" => {
+                if def.properties.get("attached").is_some_and(|v| v == "true") {
+                    column(1.0 / 16.0, 2.5 / 16.0)
+                } else {
+                    column(0.0, 8.0 / 16.0)
+                }
+            }
+            _ => sunrise_sim::block_contact::cauldron_inside_shape(
+                self.game.common.collision,
+                state,
+                def,
+                at,
+            ),
+        }
+    }
+    fn collided_with_fluid(&self, at: BlockPos, from: Vec3, to: Vec3) -> bool {
+        sunrise_sim::entities::swept_fluid_contact(
+            &self.game.common.world,
+            &self.game.common.res.motion().fluids,
+            at,
+            (self.bounds_at)(from),
+            to.subtract(from),
+        )
+    }
+    /// `LavaCauldronBlock`, `PowderSnowBlock` and `BaseFireBlock.entityInside`.
+    fn entity_inside(
+        &mut self,
+        at: BlockPos,
+        state: sunrise_world::registry::BlockStateId,
+        _step: i32,
+        _precise: bool,
+        effects: &mut VehicleSteps,
+    ) -> Result<(), Self::Error> {
+        let Some(def) = self.game.common.pack.assets.registry.state(state) else {
+            return Ok(());
+        };
+        match def.name.as_str() {
+            "minecraft:lava_cauldron" if self.with_lava => effects.current().lava += 1,
+            "minecraft:powder_snow" => effects.current().snow.push(at),
+            _ => {
+                if self.with_fire
+                    && let Some(damage) = self.game.fire_damage_at([at.x, at.y, at.z])
+                {
+                    effects.current().fire.push(damage);
+                }
+            }
+        }
+        Ok(())
+    }
+    /// `LavaFluid` and `WaterFluid.entityInside`.
+    fn fluid_inside(
+        &mut self,
+        at: BlockPos,
+        _step: i32,
+        effects: &mut VehicleSteps,
+    ) -> Result<(), Self::Error> {
+        use sunrise_world::fluid::FluidKind;
+        let state = self.game.common.world.block(at.x, at.y, at.z);
+        match self.game.common.res.motion().fluids.fluid(state).kind() {
+            FluidKind::Water | FluidKind::FlowingWater => effects.current().water = true,
+            FluidKind::Lava | FluidKind::FlowingLava if self.with_lava => {
+                effects.current().lava += 1;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 impl crate::game::ServerGame<'_> {
     /// The steps of one `applyEffectsFromBlocks` of a vehicle over `moves`
-    /// (`Entity.checkInsideBlocks`, [`sunrise_sim::entities::walk_inside_blocks`]):
-    /// lava when `with_lava`, fire blocks when `with_fire`, water and powder
-    /// snow. A cell none of them touch stays open to a later segment.
+    /// (`Entity.checkInsideBlocks` through the shared walk,
+    /// [`VehicleInside`]): lava when `with_lava`, fire blocks when
+    /// `with_fire`, water and powder snow. `fall_distance` is the vehicle's.
     pub(in crate::game) fn vehicle_inside_steps(
         &self,
         moves: &[sunrise_sim::entities::Movement],
         bounds_at: impl Fn(Vec3) -> Aabb,
+        fall_distance: f64,
         with_lava: bool,
         with_fire: bool,
     ) -> Vec<InsideStep> {
-        use sunrise_sim::entities::{LavaCell, fluid_height, touches_fluid};
-        let registry = self.common.pack.assets.registry;
-        let fluids = &self.common.res.motion().fluids;
-        let world = &self.common.world;
-        let facts = self.common.res.facts();
-        let mut steps: Vec<(i32, InsideStep)> = Vec::new();
-        sunrise_sim::entities::walk_inside_blocks(moves, bounds_at, |p, step, touches| {
-            let lava = if with_lava {
-                LavaCell::at(world, registry, fluids, p).contacts(p, touches)
-            } else {
-                0
-            };
-            let fire = if with_fire {
-                self.fire_damage_at([p.x, p.y, p.z])
-            } else {
-                None
-            };
-            let snow = &*facts.get(world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow";
-            let water = sunrise_world::fluid::FluidKind::Water;
-            let water = touches_fluid(p, fluid_height(world, fluids, p, water), touches);
-            if lava == 0 && fire.is_none() && !snow && !water {
-                return false;
-            }
-            // `advanceStep`: a new step when the iteration changes.
-            if steps.last().is_none_or(|(at, _)| *at != step) {
-                steps.push((step, InsideStep::default()));
-            }
-            if let Some((_, met)) = steps.last_mut() {
-                met.lava += lava;
-                met.fire.extend(fire);
-                if snow {
-                    met.snow.push(p);
-                }
-                met.water |= water;
-            }
-            true
-        });
-        steps.into_iter().map(|(_, met)| met).collect()
+        let movements: Vec<_> = moves
+            .iter()
+            .map(|m| sunrise_world::entity_move::MovementRecord {
+                from: m.from,
+                to: m.to,
+                original: m.wanted,
+            })
+            .collect();
+        let mut walk = VehicleInside {
+            game: self,
+            bounds_at,
+            with_lava,
+            with_fire,
+            fall_distance,
+        };
+        let mut steps = VehicleSteps::default();
+        let mut visited = sunrise_level::fast_hash::FxHashSet::default();
+        let _ = sunrise_sim::block_contact::sweep_movements(
+            &mut walk,
+            &movements,
+            &mut visited,
+            &mut steps,
+        );
+        steps.steps
     }
 
     /// A contact hurt queued by a vehicle tick: [`Self::apply_vehicle_contact_hurts`]
@@ -996,7 +1159,20 @@ impl crate::game::ServerGame<'_> {
                 damage_type,
                 amount,
                 lava: false,
+                after_pass: false,
             }));
+    }
+
+    /// [`Self::cart_in_lava`]'s `Entity.lavaHurt`, queued after the passes'
+    /// hurts for the stored row.
+    pub(in crate::game) fn queue_vehicle_tick_lava_hurt(&mut self, target: Target) {
+        self.server.vehicle_contact_hurts.push(ContactHurt {
+            target,
+            damage_type: "minecraft:lava",
+            amount: 4.0,
+            lava: true,
+            after_pass: true,
+        });
     }
 
     /// `count` `Entity.lavaHurt`s an `applyEffectsFromBlocks` of a vehicle tick
@@ -1012,6 +1188,7 @@ impl crate::game::ServerGame<'_> {
                     damage_type: "minecraft:lava",
                     amount: 4.0,
                     lava: true,
+                    after_pass: false,
                 },
                 count,
             ));
@@ -1019,27 +1196,69 @@ impl crate::game::ServerGame<'_> {
 
     /// Run the contact hurts a vehicle tick queued for `target`, after
     /// `store_*_back`. Returns true when a hit took the vehicle out of the
-    /// level, so its tick must stop.
+    /// level, so its tick must stop. Once one has, only an
+    /// [`ContactHurt::after_pass`] hurt still runs, for its sound.
     pub(in crate::game) fn apply_vehicle_contact_hurts(&mut self, target: Target) -> bool {
         let mut queued = std::mem::take(&mut self.server.vehicle_contact_hurts);
+        let id = match target {
+            Target::Boat(id) | Target::Cart(id) => id,
+            _ => 0,
+        };
+        // Read while the vehicle is still in the level.
+        let silent =
+            queued.iter().any(|h| h.target == target && h.after_pass) && self.entity_silent(id);
         let mut gone = false;
+        // Where the vehicle was and its random, as the last hurt left them.
+        let mut last: Option<(Vec3, LegacyRandom)> = None;
         for hurt in queued.drain(..) {
             if hurt.target != target {
                 self.server.vehicle_contact_hurts.push(hurt);
                 continue;
             }
             if gone {
+                // `VehicleEntity.hurtServer` returns true for the removed
+                // vehicle, so `lavaHurt` plays its sound.
+                if hurt.after_pass
+                    && !silent
+                    && let Some((p, random)) = last.as_mut()
+                {
+                    let pitch = super::boats::lava_hurt_pitch(random);
+                    self.burn_sound([p.x, p.y, p.z], pitch);
+                }
                 continue;
             }
+            last = self.vehicle_sound_state(target);
             // A block contact's own hurt keeps going through the replacement
             // point it always had; only `lavaHurt` adds its sound.
             gone = if hurt.lava {
-                self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, true)
+                self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, Some(&mut last))
             } else {
                 self.vehicle_contact_hurt(target, hurt.damage_type, hurt.amount)
             };
         }
         gone
+    }
+
+    /// The vehicle's position and its own random (`Entity.random`), which
+    /// its sounds draw their pitch from.
+    fn vehicle_sound_state(&self, target: Target) -> Option<(Vec3, LegacyRandom)> {
+        match target {
+            Target::Boat(id) => self
+                .common
+                .entities
+                .boats
+                .iter()
+                .find(|b| b.core.id == id)
+                .map(|b| (b.core.position, b.random.clone())),
+            Target::Cart(id) => self
+                .common
+                .entities
+                .carts
+                .iter()
+                .find(|c| c.core.id == id)
+                .map(|c| (c.core.position, c.random.clone())),
+            _ => None,
+        }
     }
 
     /// `VehicleEntity.hurtServer` from a block contact's
@@ -1048,17 +1267,20 @@ impl crate::game::ServerGame<'_> {
     /// A refused hit changes no health and plays no sound. Returns true when
     /// the vehicle is no longer in the level.
     pub fn vehicle_contact_hurt(&mut self, target: Target, damage_type: &str, amount: f32) -> bool {
-        self.vehicle_block_hurt(target, damage_type, amount, false)
+        self.vehicle_block_hurt(target, damage_type, amount, None)
     }
 
-    /// [`Self::vehicle_contact_hurt`], and for `lava` (`Entity.lavaHurt`) the
-    /// burn sound once the hit went through, unless the vehicle is silent.
+    /// [`Self::vehicle_contact_hurt`], and for a `lava` hurt
+    /// (`Entity.lavaHurt`, Some) the burn sound once the hit went through,
+    /// unless the vehicle is silent. Its pitch comes from the vehicle's own
+    /// random, or from `lava`'s copy of it (where the vehicle was and its
+    /// random before the hit) once the hit took it out of the level.
     fn vehicle_block_hurt(
         &mut self,
         target: Target,
         damage_type: &str,
         amount: f32,
-        lava: bool,
+        lava: Option<&mut Option<(Vec3, LegacyRandom)>>,
     ) -> bool {
         let present = |game: &crate::game::ServerGame<'_>| match target {
             Target::Boat(id) => game.common.entities.boats.iter().any(|b| b.core.id == id),
@@ -1111,25 +1333,7 @@ impl crate::game::ServerGame<'_> {
         {
             return !present(self);
         }
-        // `lavaHurt` plays the sound where the vehicle was hurt, broken or not.
-        let at = match target {
-            Target::Boat(_) => self
-                .common
-                .entities
-                .boats
-                .iter()
-                .find(|b| b.core.id == id)
-                .map(|b| b.core.position),
-            Target::Cart(_) => self
-                .common
-                .entities
-                .carts
-                .iter()
-                .find(|c| c.core.id == id)
-                .map(|c| c.core.position),
-            _ => None,
-        };
-        let sound = lava && !self.entity_silent(id);
+        let sound = lava.is_some() && !self.entity_silent(id);
         // Whether `hurtServer` returned true: a hit a mod cancels
         // (`native_vehicle_damage`) is refused.
         let accepted = match target {
@@ -1157,11 +1361,40 @@ impl crate::game::ServerGame<'_> {
                 }),
             _ => false,
         };
+        // `lavaHurt` plays the sound where the vehicle was hurt, broken or not.
         if sound
             && accepted
-            && let Some(p) = at
+            && let Some(Some((p, random))) = lava
         {
-            self.lava_hurt_sound([p.x, p.y, p.z]);
+            let index = match target {
+                Target::Boat(_) => self
+                    .common
+                    .entities
+                    .boats
+                    .iter()
+                    .position(|b| b.core.id == id),
+                Target::Cart(_) => self
+                    .common
+                    .entities
+                    .carts
+                    .iter()
+                    .position(|c| c.core.id == id),
+                _ => None,
+            };
+            let pitch = match (target, index) {
+                (Target::Boat(_), Some(i)) => self
+                    .common
+                    .entities
+                    .boats
+                    .update(i, |b| super::boats::lava_hurt_pitch(&mut b.random)),
+                (Target::Cart(_), Some(i)) => self
+                    .common
+                    .entities
+                    .carts
+                    .update(i, |c| super::boats::lava_hurt_pitch(&mut c.random)),
+                _ => super::boats::lava_hurt_pitch(random),
+            };
+            self.burn_sound([p.x, p.y, p.z], pitch);
         }
         !present(self)
     }

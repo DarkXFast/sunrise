@@ -27,6 +27,7 @@ use sunrise_gameplay_common::game::minecarts::player_cart_seat;
 use sunrise_gameplay_common::game::minecarts::push_along;
 use sunrise_gameplay_common::game::minecarts::takes_push_from_cart;
 use sunrise_gameplay_common::game::minecarts::tnt_ignites_by_collision;
+use sunrise_gameplay_common::game::powder_snow::extinguish_pitch;
 use sunrise_gameplay_common::game::{
     api_values::TryIntoApi, cart_rails::dispatch_cart_rail_direction,
     native_level_signals::ReadLevel,
@@ -394,6 +395,21 @@ impl crate::game::ServerGame<'_> {
         }
         self.cart_fire_pass(c, old);
     }
+    /// `AbstractMinecart.tick`'s own lava check, after the behaviour and
+    /// `updateFluidInteraction`, for a cart in lava fluid (`isInLava`; a lava
+    /// cauldron holds none): `Entity.lavaIgnite` (`igniteForSeconds(15)`,
+    /// whose `igniteForTicks` clears the frost), `Entity.lavaHurt`, and the
+    /// fall halved. It comes on top of the lava its passes met and outside
+    /// `applyEffectsFromBlocks`, so no extinguish sound follows. The hurt is
+    /// queued after the passes' for the stored row
+    /// ([`Self::queue_vehicle_tick_lava_hurt`]), and still plays its sound
+    /// when one of those broke the cart.
+    pub(in crate::game::server_side) fn cart_in_lava(&mut self, c: &mut Minecart) {
+        c.fire_ticks = c.fire_ticks.max(300);
+        c.ticks_frozen = 0;
+        self.queue_vehicle_tick_lava_hurt(super::commands::Target::Cart(c.core.id));
+        c.fall_distance *= 0.5;
+    }
     /// The lava, water and powder snow of one `applyEffectsFromBlocks` of a
     /// cart. A `NewMinecartBehavior` pass goes to
     /// `Entity.applyEffectsFromBlocks`, which sweeps the moves `Entity.move`
@@ -411,8 +427,10 @@ impl crate::game::ServerGame<'_> {
     /// ([`Self::queue_vehicle_lava_hurts`]), after the cart's tick. Then rain
     /// puts it out. A pass that put the cart out or thawed it ends with the
     /// extinguish sound (`wasOnFire && !isOnFire() || wasFreezing &&
-    /// !isFreezing()`, no `Silent` check), and a cart that is not burning
-    /// ends at 0 (`-getFireImmuneTicks()`).
+    /// !isFreezing()`, no `Silent` check, its pitch from the cart's own
+    /// random), and a cart that is not burning ends at 0
+    /// (`-getFireImmuneTicks()`). The cart's own lava check at the end of its
+    /// tick is [`Self::cart_in_lava`].
     pub(in crate::game::server_side) fn cart_fire_pass(&mut self, c: &mut Minecart, old: Vec3) {
         use sunrise_sim::entities::Movement;
         let at = c.core.position;
@@ -444,7 +462,8 @@ impl crate::game::ServerGame<'_> {
         } else {
             &still
         };
-        let steps = self.vehicle_inside_steps(moves, |p| c.bounds_at(p), true, false);
+        let steps =
+            self.vehicle_inside_steps(moves, |p| c.bounds_at(p), c.fall_distance, true, false);
         let griefing = self
             .common
             .ui
@@ -483,7 +502,8 @@ impl crate::game::ServerGame<'_> {
             c.fire_ticks = 0;
         }
         if (before > 0 && c.fire_ticks <= 0) || (was_freezing && c.ticks_frozen <= 0) {
-            self.extinguish_sound([at.x, at.y, at.z]);
+            let pitch = extinguish_pitch(&mut c.random);
+            self.extinguish_sound_at([at.x, at.y, at.z], pitch);
         }
         // Not burning and not lit: `setRemainingFireTicks(-getFireImmuneTicks())`.
         c.fire_ticks = c.fire_ticks.max(0);
@@ -1655,7 +1675,8 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        c.first_tick = false;
+        // `isInLava` below still reads the first tick's `firstTick`.
+        let first_tick = std::mem::replace(&mut c.first_tick, false);
         if !self.minecart_improvements() {
             c.pitch = 0.0;
             let (xd, zd) = (
@@ -1682,15 +1703,18 @@ impl crate::game::ServerGame<'_> {
             self.cart_inside_blocks(c, slot, here, here);
         }
         self.push_from_ticked_cart(c, slot, index);
-        c.in_water =
-            c.push_by_fluid(
-                &self.common.world,
-                &self.common.res.motion().fluids,
-                &self.common.loop_context,
-            )
-            .0 > 0.0;
+        let (water, lava) = c.push_by_fluid(
+            &self.common.world,
+            &self.common.res.motion().fluids,
+            &self.common.loop_context,
+        );
+        c.in_water = water > 0.0;
         if c.in_water {
             c.fall_distance = 0.0;
+        }
+        // `isInLava` is false on the first tick.
+        if lava > 0.0 && !first_tick {
+            self.cart_in_lava(c);
         }
         self.entity_powder_snow_particles(
             c.previous,

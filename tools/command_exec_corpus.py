@@ -1416,12 +1416,17 @@ def lava_cauldron_entity_contacts():
     Invulnerable one on a fire block, which the fire lights and thaws (BaseFireBlock's CLEAR_FREEZE). Then an
     Invulnerable NoGravity boat that starts in water and moves into lava fluid two blocks on: the pass applies its
     steps in order (InsideBlockEffectApplier.StepBasedCollector), so the water puts it out before the lava lights it.
-    Last, an Invulnerable boat and minecart in lava fluid. Read after summoning, after one tick and after two:
-    whether each is still there, its Fire, an orb's Health, a moving one's position, a frozen one's TicksFrozen, and
-    whether the powder snow is still there.
+    Last, an Invulnerable boat and minecart in lava fluid. Then AbstractMinecart.tick's own isInLava check, after
+    its block passes (lavaIgnite, lavaHurt, the fall halved; isInLava is false on a cart's first tick, but a summoned
+    cart loads firstTick from HasTicked, false): an Invulnerable minecart between powder snow and lava fluid placed
+    after one tick, with mob_griefing off, whose passes light it and put it out and which the check relights, an
+    Invulnerable NoGravity minecart hanging in lava fluid whose fall_distance halves each tick, and a minecart in
+    lava fluid that can be hurt. Read after summoning, after one tick and
+    after two: whether each is still there, its Fire, an orb's Health, a moving one's position, a frozen one's
+    TicksFrozen, a minecart's fall_distance, and whether the powder snow is still there.
     """
     x0, y0, z0 = 4224, 300, 4224
-    chunk = [[x0 >> 4, z0 >> 4]]
+    chunk = [[x0 >> 4, z0 >> 4], [x0 >> 4, (z0 >> 4) + 1]]
     cauldron, rise, burning = 'lava_cauldron', ',NoGravity:1b,Motion:[0.0d,0.6d,0.0d]', ',Fire:300s'
     subjects = [('experience_orb', '25', ',Value:1', cauldron),
                 ('falling_block', '5', ',BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b', cauldron),
@@ -1440,16 +1445,22 @@ def lava_cauldron_entity_contacts():
                 ('oak_boat', '0', ',Invulnerable:1b,TicksFrozen:100', 'fire'),
                 ('oak_boat', '0', ',Invulnerable:1b,NoGravity:1b,Motion:[1.5d,0.0d,0.0d]', 'water_then_lava'),
                 ('oak_boat', '0', ',Invulnerable:1b', 'lava'),
-                ('minecart', '0', ',Invulnerable:1b', 'lava')]
+                ('minecart', '0', ',Invulnerable:1b', 'lava'),
+                ('minecart', '0', ',Invulnerable:1b', 'powder_snow_lava_later'),
+                ('minecart', '25', ',Invulnerable:1b,NoGravity:1b,fall_distance:4.0d', 'lava'),
+                ('minecart', '0', '', 'lava')]
     ops = setup('/weather clear') + [
-        cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
-        cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+        cmd(f'/forceload add {x0} {z0} {x0 + 15} {z0 + 31}', False), {'op': 'wait_chunks', 'chunks': chunk},
+        cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 31} stone', expect_result=512)]
     where = {}
     for n, (kind, dy, body, block) in enumerate(subjects, 1):
         x, z = x0 + 3 * ((n - 1) % 4 + 1), z0 + 2 + 3 * ((n - 1) // 4)
         where[n] = (x, z)
         at = f'{x}.5'
-        if block == 'lava_cauldron_pair':
+        if block == 'powder_snow_lava_later':
+            # Powder snow at x and lava fluid at x + 1 come after the first tick; the cart's middle on the edge.
+            at = f'{x + 1}.0'
+        elif block == 'lava_cauldron_pair':
             # Cauldrons at x and x + 1; the boat's middle on the edge between them.
             for cx in (x, x + 1):
                 ops.append(cmd(f'/setblock {cx} {y0} {z} minecraft:lava_cauldron', expect_result=1))
@@ -1468,21 +1479,31 @@ def lava_cauldron_entity_contacts():
             ops.append(cmd(f'/execute if entity {entity}'))
             keys = (['Fire'] + (['Health'] if kind == 'experience_orb' else [])
                     + (['Pos[0]'] if 'Motion:[1.5d' in body else []) + (['Pos[1]'] if 'Motion' in body else [])
-                    + (['TicksFrozen'] if 'TicksFrozen' in body else []))
+                    + (['TicksFrozen'] if 'TicksFrozen' in body else [])
+                    + (['fall_distance'] if 'fall_distance' in body else []))
             for key in keys:
                 ops.append(cmd(f'/execute as {entity} run data get entity @s {key}'))
-            if block == 'powder_snow':
+            if block in ('powder_snow', 'powder_snow_lava_later'):
                 x, z = where[n]
                 ops.append(cmd(f'/execute if block {x} {y0} {z} minecraft:powder_snow'))
 
     reads()
-    for _ in range(2):
+    for tick in range(2):
+        if tick == 1:
+            # After one tick: the later blocks, with mob_griefing off so the burning cart leaves the powder snow.
+            ops.extend(setup('/gamerule mob_griefing false'))
+            for n, (_, _, _, block) in enumerate(subjects, 1):
+                if block == 'powder_snow_lava_later':
+                    x, z = where[n]
+                    ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:powder_snow', expect_result=1))
+                    ops.append(cmd(f'/setblock {x + 1} {y0} {z} minecraft:lava', expect_result=1))
         ops.append({'op': 'tick', 'n': 1})
         reads()
-    return ops + setup(f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
-                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air',
-                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
-                       f'/forceload remove {x0} {z0}')
+    return ops + setup('/gamerule mob_griefing true',
+                       f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=32]',
+                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 31} air',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 31} air',
+                       f'/forceload remove {x0} {z0} {x0 + 15} {z0 + 31}')
 
 
 def ravager_saved_movement_speed():
