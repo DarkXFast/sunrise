@@ -351,6 +351,7 @@ sunrise-client cut_layout::game::server_side::core_tests_server::eager_saves_wai
 sunrise-client cut_layout::game::server_side::core_tests_server::fence_ties_without_a_lead_only_on_main_hand lib daily resources
 sunrise-client cut_layout::game::core_tests::knot_command_view_tests::commands_see_the_knot_a_restored_fence_leash_ties lib daily resources
 sunrise-client cut_layout::game::core_tests::pet_order_tests::the_collars_own_dye_leaves_a_wolf_as_it_was lib daily resources
+sunrise-client cut_layout::game::core_tests::pet_order_tests::the_collars_read_the_stacks_dye_component_through_the_tag lib daily resources
 sunrise-client cut_layout::game::server_side::core_tests_server::reload_resolves_parts_against_reloaded_tags lib daily resources
 sunrise-client cut_layout::game::server_side::core_tests_server::right_click_block_controls_cauldron_use lib daily resources
 sunrise-client cut_layout::game::core_tests::wind_charge_burst_tests::a_nether_charge_bursts_above_the_nethers_top lib daily resources
