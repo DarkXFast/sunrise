@@ -8,7 +8,8 @@ boarding (the local player takes the boat's yaw raw, not when already an indirec
 yaw is outside -360..360, a nested ride (a horse on a boat carrying the player), a -0.0 previous angle and an
 out-of-range view pitch. Sunrise runs its remote passenger handler in a headless process with the same
 entities and packets. After every packet and every turn, the rotations of all four must match bit for bit:
-yRot, yRotO, xRot, xRotO and yHeadRot for the player, zombie and horse, yRot and yRotO for the boat.
+yRot, yRotO, xRot, xRotO and yHeadRot for the player, zombie and horse, yHeadRotO for the zombie and
+horse, and yRot and yRotO for the boat. The player's model pitch is also checked against xRot and xRotO.
 The level, the Minecraft instance (same-thread check, HUD, narrator, key name) and the packet transport are
 stand-ins; the rest of the handler is vanilla's.
 """

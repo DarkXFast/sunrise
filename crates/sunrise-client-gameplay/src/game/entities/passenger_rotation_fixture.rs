@@ -55,6 +55,12 @@ impl crate::game::ClientGame<'_> {
                 if let Some(player) = self.common.player.as_mut() {
                     player.head_yaw = head;
                 }
+                let model = self
+                    .client
+                    .player_model
+                    .as_mut()
+                    .expect("fixture player model");
+                (model.head_pitch, model.previous_head_pitch) = (pitch, pitch_old);
             }
             "boat" => {
                 let i = self
@@ -89,6 +95,11 @@ impl crate::game::ClientGame<'_> {
     fn passenger_snapshot(&self) -> Value {
         let mut out = serde_json::Map::new();
         if let Some(player) = self.common.player.as_ref() {
+            let model = self
+                .client
+                .player_model
+                .as_ref()
+                .expect("fixture player model");
             out.insert(
                 "player".into(),
                 json!({
@@ -97,6 +108,8 @@ impl crate::game::ClientGame<'_> {
                     "xRot": hex(self.common.pitch),
                     "xRotO": hex(self.client.rope_rot_old.1),
                     "yHeadRot": hex(player.head_yaw),
+                    "modelPitch": hex(model.head_pitch),
+                    "modelPitchO": hex(model.previous_head_pitch),
                 }),
             );
         }
@@ -110,6 +123,7 @@ impl crate::game::ClientGame<'_> {
                         "xRot": hex(m.head_pitch),
                         "xRotO": hex(m.previous_head_pitch),
                         "yHeadRot": hex(m.head_yaw),
+                        "yHeadRotO": hex(m.previous_head_yaw),
                     }),
                 );
             }
@@ -131,11 +145,14 @@ impl crate::game::ClientGame<'_> {
             serde_json::from_str(&std::fs::read_to_string(directory.join("inputs.json"))?)?;
         let (client, peer) = Pipe::pair();
         self.connect_local(client, "PassengerRotationFixture")?;
-        self.client.remote.as_mut().unwrap().entity_id = 1;
+        let remote = self.client.remote.as_mut().unwrap();
+        remote.entity_id = 1;
+        remote.logged_in = true;
         self.common.player = Some(PlayerMotion::new(
             self.common.motion,
             Vec3::new(0.0, 100.0, 0.0),
         ));
+        self.tick_player_model();
         self.spawn_entity(2, "minecraft:zombie", [0.0, 100.0, 0.0], [0.0; 3]);
         self.spawn_entity(3, "minecraft:horse", [0.0, 100.0, 0.0], [0.0; 3]);
         self.spawn_entity(4, "minecraft:oak_boat", [0.0, 100.0, 0.0], [0.0; 3]);

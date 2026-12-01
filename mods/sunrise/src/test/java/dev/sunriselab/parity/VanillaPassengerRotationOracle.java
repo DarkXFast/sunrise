@@ -115,6 +115,12 @@ public final class VanillaPassengerRotationOracle {
                 v.addProperty("xRot", hex(e.getXRot()));
                 v.addProperty("xRotO", hex(e.xRotO));
                 v.addProperty("yHeadRot", hex(e.getYHeadRot()));
+                if (name.equals("player")) {
+                    v.addProperty("modelPitch", hex(e.getXRot()));
+                    v.addProperty("modelPitchO", hex(e.xRotO));
+                } else {
+                    v.addProperty("yHeadRotO", hex(((LivingEntity) e).yHeadRotO));
+                }
             }
             out.add(name, v);
         }
