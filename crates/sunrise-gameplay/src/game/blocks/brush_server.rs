@@ -5,12 +5,16 @@ use sunrise_level::containers::BlockEntity;
 use sunrise_sim::save;
 
 impl crate::game::ServerGame<'_> {
-    /// `BrushableBlockEntity.brush`: whether the block changed (the brush wears).
+    /// `BrushableBlockEntity.brush`: whether the block changed (the brush wears). `tool` is the
+    /// stack in use, the loot roll's TOOL parameter, None for an empty hand. `with_player` tells
+    /// whether the acting player is the brusher (uses their luck, awards the loot-table
+    /// advancement and credits them on `loot_drops`); false for a playerless mod brush.
     pub(in crate::game::server_side) fn brush_block(
         &mut self,
         pos: [i32; 3],
         face: [i32; 3],
-        slot: usize,
+        tool: Option<&sunrise_items::items::ItemStack>,
+        with_player: bool,
     ) -> bool {
         let time = self.common.world.game_time;
         let mut brush = self.server.brushing.remove(&pos).unwrap_or_default();
@@ -38,11 +42,11 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         brush.cooldown_ends_at = time + 10;
-        self.unpack_brush_loot(pos, slot);
+        self.unpack_brush_loot(pos, tool, with_player);
         let before = completion_state(brush.count);
         brush.count += 1;
         if brush.count >= 10 {
-            self.brushing_completed(pos, brush.hit_face, slot);
+            self.brushing_completed(pos, brush.hit_face, tool, with_player);
             return true;
         }
         self.schedule_brushable_tick(pos);
@@ -55,8 +59,12 @@ impl crate::game::ServerGame<'_> {
     }
     /// One stroke on the block aimed at: dust (this window only), the brush
     /// sound, and the block entity's count. The brush wears when the block
-    /// changed state.
-    pub(in crate::game::server_side) fn brush_stroke(&mut self, hit: &Hit, slot: usize) {
+    /// changed state. `tool` is the brush in use.
+    pub(in crate::game::server_side) fn brush_stroke(
+        &mut self,
+        hit: &Hit,
+        tool: Option<&sunrise_items::items::ItemStack>,
+    ) {
         let state = self.common.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
         let name = self.common.res.facts().get(state).name.clone();
         let (sound, brushable) = match &*name {
@@ -66,7 +74,7 @@ impl crate::game::ServerGame<'_> {
         };
         let at = hit.pos.map(|v| f64::from(v) + 0.5);
         self.server_play_sound(sound, at, 1.0, 1.0);
-        if brushable && self.brush_block(hit.pos, hit.face, slot) {
+        if brushable && self.brush_block(hit.pos, hit.face, tool, true) {
             self.damage_held(1);
         }
     }
@@ -104,7 +112,8 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         pos: [i32; 3],
         face: Option<[i32; 3]>,
-        slot: usize,
+        tool: Option<&sunrise_items::items::ItemStack>,
+        with_player: bool,
     ) {
         let state = self.common.world.block(pos[0], pos[1], pos[2]);
         let turns_into = match &*self.common.res.facts().get(state).name {
@@ -132,16 +141,15 @@ impl crate::game::ServerGame<'_> {
                 f64::from(pos[2] + face[2]) + 0.5,
             ];
             let mut drops = vec![item];
-            let tool = self.common.stack_in(slot).cloned();
             let origin = pos.map(|c| f64::from(c) + 0.5);
-            let player = Some(self.native_acting_id());
+            let player = with_player.then(|| self.native_acting_id());
             self.native_use_drops(
                 "",
                 origin,
                 Some((pos, state)),
                 None,
                 player,
-                tool.as_ref(),
+                tool,
                 &mut drops,
             );
             for item in drops {
@@ -195,7 +203,7 @@ impl crate::game::ServerGame<'_> {
             .wrapping_add(1);
         // The last tick before the backswing.
         if elapsed % 10 == 5 {
-            self.brush_stroke(&hit, slot);
+            self.brush_stroke(&hit, Some(stack));
         }
         // updateUsingItem owns the countdown and completion, including a
         // replacement remaining counter from the Tick event.
@@ -203,9 +211,14 @@ impl crate::game::ServerGame<'_> {
     }
     /// `BrushableBlockEntity.unpackLootTable`: the table's roll becomes the
     /// block entity's item. `LootContextParamSets.ARCHAEOLOGY`: the brusher is
-    /// THIS_ENTITY, the brush in `slot` the TOOL and the block's centre the
+    /// THIS_ENTITY, `tool` the TOOL and the block's centre the
     /// ORIGIN, with the brusher's luck.
-    pub(in crate::game::server_side) fn unpack_brush_loot(&mut self, pos: [i32; 3], slot: usize) {
+    pub(in crate::game::server_side) fn unpack_brush_loot(
+        &mut self,
+        pos: [i32; 3],
+        tool: Option<&sunrise_items::items::ItemStack>,
+        with_player: bool,
+    ) {
         let key = (pos[0], pos[1], pos[2]);
         let Some(BlockEntity::Brushable(b)) = self.common.world.block_entities.get(&key) else {
             return;
@@ -220,14 +233,14 @@ impl crate::game::ServerGame<'_> {
             "minecraft:brushable_block",
             self.common.res.items(),
         );
-        self.trigger_loot_table(&table);
+        let (brusher, luck) = if with_player {
+            self.trigger_loot_table(&table);
+            (Some(self.killer_loot_entity(None)), self.acting_luck())
+        } else {
+            (None, 0.0)
+        };
         let loot = self.server.server_loot.0.get();
-        let brusher = self.killer_loot_entity(None);
-        let luck = self.acting_luck();
-        let tool = self
-            .common
-            .stack_in(slot)
-            .map(sunrise_gameplay_common::game::creatures::to_loot);
+        let tool = tool.map(sunrise_gameplay_common::game::creatures::to_loot);
         let caller = self.caller_loot(Some(pos.map(|c| f64::from(c) + 0.5)), tool);
         caller.with(|| {
             decorated_pot::unpack_loot(
@@ -239,7 +252,7 @@ impl crate::game::ServerGame<'_> {
                 self.common.res.items(),
                 sunrise_world::loot::ContainerLootContext {
                     luck,
-                    entity: Some(&brusher),
+                    entity: brusher.as_ref(),
                     ..Default::default()
                 },
             )

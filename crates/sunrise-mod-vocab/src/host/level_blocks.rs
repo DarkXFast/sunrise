@@ -395,6 +395,34 @@ pub trait LevelBlocksBackendMut {
     /// parked handle, a client, and a block that did not grow.
     fn level_bone_meal(&mut self, level: LevelRef, pos: [i32; 3]) -> bool;
     /// Side: server.
+    /// One brush stroke on the block at `pos`, the way `BrushItem.onUseTick` makes one
+    /// (`BrushableBlockEntity.brush`): aimed from `face`, it advances the block's `dusted`
+    /// property as the counted strokes pass `getCompletionState`'s thresholds and, on the
+    /// tenth, completes it. A completed brushable block drops its rolled item on `face`'s side,
+    /// plays level event 3008 and turns into the block `BrushableBlock.getTurnsInto` names
+    /// (`minecraft:sand` or `minecraft:gravel`). Returns `true` exactly on the tenth stroke
+    /// (so the caller wears the brush), and `false` for every counted stroke before it, a stroke
+    /// inside the ten-tick cooldown, and every refusal, matching `BrushItem`'s `hurtAndBreak`
+    /// condition. The block's loot is rolled with `tool` as its TOOL (`None` is an empty hand;
+    /// a detached stack is accepted). When `player` is given, the stroke runs in that player's
+    /// turn: their luck feeds the roll, the loot-table advancement is awarded to them and the
+    /// dropped item's `used` loot-drops hook credits them; with `None`, no player is credited
+    /// (luck `0.0`, no loot-table advancement, no player on `loot_drops`).
+    /// False, with nothing changed, for a block without a brushable block entity (a stone is left
+    /// alone), a stale, dead or foreign-level `player`, an invalid `tool`, a stale handle, a
+    /// client, a position that isn't loaded or is outside the world, a parked level, and an open
+    /// `Host` transaction in this level: the stroke counters are not journalled, so the stroke is
+    /// refused rather than half-applied.
+    #[read_stack]
+    fn level_brush_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        face: Direction,
+        player: Option<PlayerRef>,
+        tool: Option<&ItemStack>,
+    ) -> bool;
+    /// Side: server.
     /// Set or clear the mod-published connection group at `pos` (any `u64`, including `0`; `None`
     /// clears). Connected-texture rules with `"connect_group": true` join two neighbours only when
     /// both hold the same group; blocks with no group join nothing.
