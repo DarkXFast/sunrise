@@ -24,9 +24,9 @@ use sunrise_protocol::packets::play::{self, Serverbound as S};
 use sunrise_sim::mobs::{Mob, equine, happy_ghast};
 use sunrise_world::stepped_interpolation::PosRot;
 
-/// `LivingEntity.getViewYRot(0)` / `getViewXRot(0)`: `Mth.rotLerp(0,
-/// previous, current)`, whose zero-length turn still makes a -0.0 previous
-/// angle 0.0.
+/// `LivingEntity.getViewYRot(0)` / `getViewXRot(0)`. The sign of the zero
+/// added to the previous angle depends on the direction of the turn, so a
+/// previous `-0.0` may retain its sign.
 fn view_rotation(m: &Mob) -> (f32, f32) {
     let yaw = m.previous_head_yaw + 0.0 * wrap_degrees(m.head_yaw - m.previous_head_yaw);
     let pitch = m.previous_head_pitch + 0.0 * (m.head_pitch - m.previous_head_pitch);
