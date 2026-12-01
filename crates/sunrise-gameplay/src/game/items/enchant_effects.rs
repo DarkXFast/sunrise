@@ -447,6 +447,76 @@ impl ServerGame<'_> {
         if let Some(index) = self
             .common
             .entities
+            .dropped
+            .iter()
+            .position(|item| item.core.id == id)
+        {
+            return Some(
+                self.common
+                    .entities
+                    .dropped
+                    .update(index, |item| effect(&mut item.random)),
+            );
+        }
+        if let Some(index) = self
+            .common
+            .entities
+            .projectiles
+            .iter()
+            .position(|shot| shot.core.id == id)
+        {
+            return Some(
+                self.common
+                    .entities
+                    .projectiles
+                    .update(index, |shot| effect(&mut shot.random.0)),
+            );
+        }
+        if let Some(index) = self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .position(|trident| trident.core.id == id)
+        {
+            return Some(
+                self.common
+                    .entities
+                    .tridents
+                    .update(index, |trident| effect(&mut trident.random)),
+            );
+        }
+        if let Some(index) = self
+            .common
+            .entities
+            .rockets
+            .iter()
+            .position(|rocket| rocket.core.id == id)
+        {
+            return Some(
+                self.common
+                    .entities
+                    .rockets
+                    .update(index, |rocket| effect(&mut rocket.random)),
+            );
+        }
+        if let Some(index) = self
+            .common
+            .entities
+            .item_frames
+            .iter()
+            .position(|frame| frame.id == id)
+        {
+            return Some(
+                self.common
+                    .entities
+                    .item_frames
+                    .update(index, |frame| effect(&mut frame.random)),
+            );
+        }
+        if let Some(index) = self
+            .common
+            .entities
             .boats
             .iter()
             .position(|boat| boat.core.id == id)
@@ -511,6 +581,51 @@ impl ServerGame<'_> {
             .find(|stand| stand.core.id == id)
         {
             return Some(copy(&stand.random));
+        }
+        if let Some(item) = self
+            .common
+            .entities
+            .dropped
+            .iter()
+            .find(|item| item.core.id == id)
+        {
+            return Some(copy(&item.random));
+        }
+        if let Some(shot) = self
+            .common
+            .entities
+            .projectiles
+            .iter()
+            .find(|shot| shot.core.id == id)
+        {
+            return Some(copy(&shot.random.0));
+        }
+        if let Some(trident) = self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .find(|trident| trident.core.id == id)
+        {
+            return Some(copy(&trident.random));
+        }
+        if let Some(rocket) = self
+            .common
+            .entities
+            .rockets
+            .iter()
+            .find(|rocket| rocket.core.id == id)
+        {
+            return Some(copy(&rocket.random));
+        }
+        if let Some(frame) = self
+            .common
+            .entities
+            .item_frames
+            .iter()
+            .find(|frame| frame.id == id)
+        {
+            return Some(copy(&frame.random));
         }
         if let Some(boat) = self
             .common
