@@ -516,6 +516,9 @@ cargo = [
   { package = "sunrise-mod-api-gen-tests", target = "lib", filter = "reequip_parts_" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::client_side::hand_part_tests::" },
   { package = "sunrise-mod-api", target = "lib", filter = "parts::capabilities::tests::" },
+  { package = "sunrise-mod-api", target = "lib", filter = "parts::payloads::fake_host_tests::" },
+  { package = "sunrise-mod-api", target = "lib", filter = "testing::" },
+  { package = "sunrise-mod-vocab", target = "lib", filter = "testing::payloads::tests::" },
   { package = "sunrise-gameplay", target = "lib", filter = "game::level_host_game_time_tests::" },
 ]
 harnesses = []
