@@ -783,7 +783,13 @@ fn option_directive_lines(source: &str) -> Vec<&str> {
         .filter(|line| {
             let line = line.trim_start();
             let line = line.strip_prefix("//").map_or(line, str::trim_start);
-            line.starts_with("#define") || line.starts_with("#ifdef") || line.starts_with("#ifndef")
+            let Some(rest) = line.strip_prefix('#').map(str::trim_start) else {
+                return false;
+            };
+            ["define", "ifdef", "ifndef"].iter().any(|directive| {
+                rest.strip_prefix(directive)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+            })
         })
         .collect()
 }
@@ -2938,5 +2944,25 @@ void main() {
                 Some(found)
             );
         }
+    }
+
+    #[test]
+    fn option_directive_lines_matches_whitespace_after_hash() {
+        let source = "\
+            # define LEVEL 1 // [1 2]\n\
+            // # define FLAG\n\
+            #\tifdef LEVEL\n\
+            #   ifndef FLAG\n\
+            #version 150\n\
+            #define_not_directive 1\n";
+        assert_eq!(
+            option_directive_lines(source),
+            vec![
+                "# define LEVEL 1 // [1 2]",
+                "// # define FLAG",
+                "#\tifdef LEVEL",
+                "#   ifndef FLAG",
+            ]
+        );
     }
 }

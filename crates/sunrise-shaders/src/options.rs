@@ -20,10 +20,10 @@ pub(crate) fn switches_on_from_sources(files: &BTreeMap<String, String>) -> BTre
     switches_on_texts(&option_texts_from_sources(files))
 }
 
-fn switches_on_texts(texts: &[String]) -> BTreeSet<String> {
+fn switches_on_texts<S: AsRef<str>>(texts: &[S]) -> BTreeSet<String> {
     let (mut on, mut off, mut tested) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for text in texts {
-        for line in text.lines() {
+        for line in text.as_ref().lines() {
             let line = line.trim();
             let (commented, rest) = match line.strip_prefix("//") {
                 Some(rest) => (true, rest.trim_start()),
@@ -59,10 +59,10 @@ pub fn value_options(pack: &Pack) -> BTreeMap<String, String> {
     value_options_texts(&option_texts(pack))
 }
 
-fn value_options_texts(texts: &[String]) -> BTreeMap<String, String> {
+fn value_options_texts<S: AsRef<str>>(texts: &[S]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for text in texts {
-        for line in text.lines() {
+        for line in text.as_ref().lines() {
             let Some(rest) = line.trim().strip_prefix('#') else {
                 continue;
             };
@@ -106,7 +106,7 @@ pub fn options_from_sources(
     with_options_from_sources(files, macros)
 }
 
-fn with_options_texts(texts: &[String], macros: &crate::Macros) -> crate::Macros {
+fn with_options_texts<S: AsRef<str>>(texts: &[S], macros: &crate::Macros) -> crate::Macros {
     let mut out = macros.clone();
     for name in switches_on_texts(texts) {
         out.define(name, "");
@@ -436,52 +436,56 @@ pub fn chosen_text(chosen: &BTreeMap<String, String>) -> String {
     chosen.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
 }
 
+fn strip_bom(mut text: String) -> String {
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    text
+}
+
 /// The texts of the pack's sources and of the files they include.
 fn option_texts(pack: &Pack) -> Vec<String> {
-    let paths = pack.all_files();
-    let mut files: BTreeMap<String, String> = paths
-        .iter()
-        .filter(|path| source(path))
-        .filter_map(|path| Some((path.clone(), pack.read_text(path)?)))
-        .collect();
-    let included = included_paths(&files);
+    let mut paths = pack.all_files();
+    paths.sort();
+    let mut included = BTreeSet::new();
+    let mut texts = Vec::new();
+    for path in paths.iter().filter(|path| source(path)) {
+        let Some(text) = pack.read_text(path) else {
+            continue;
+        };
+        included.extend(crate::include_targets(path, &text));
+        texts.push(strip_bom(text));
+    }
     for path in paths
         .iter()
         .filter(|path| !source(path) && included.contains(*path))
     {
         if let Some(text) = pack.read_text(path) {
-            files.insert(path.clone(), text);
+            texts.push(strip_bom(text));
         }
     }
-    option_texts_from_sources(&files)
+    texts
 }
 
 fn source(path: &str) -> bool {
     SOURCES.contains(&path.rsplit_once('.').map_or("", |(_, extension)| extension))
 }
 
-fn included_paths(files: &BTreeMap<String, String>) -> BTreeSet<String> {
-    files
-        .iter()
-        .filter(|(path, _)| source(path))
-        .flat_map(|(path, text)| crate::include_targets(path, text))
-        .collect()
-}
-
-/// The option source files and the files they include, all decoded as text already.
-fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<String> {
-    let texts: Vec<(&String, &String)> = files.iter().filter(|(path, _)| source(path)).collect();
-    // Files of other names count when a source includes them (`#include "shaders.settings"`).
-    let included = included_paths(files);
-    let extra: Vec<(&String, &String)> = files
+/// The option source files and the files they include, borrowed from already-decoded sources.
+fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<&str> {
+    let mut included = BTreeSet::new();
+    let mut texts = Vec::new();
+    for (path, text) in files.iter().filter(|(path, _)| source(path)) {
+        included.extend(crate::include_targets(path, text));
+        texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
+    }
+    for (_, text) in files
         .iter()
         .filter(|(path, _)| !source(path) && included.contains(*path))
-        .collect();
+    {
+        texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
+    }
     texts
-        .into_iter()
-        .chain(extra)
-        .map(|(_, text)| text.strip_prefix('\u{feff}').unwrap_or(text).to_owned())
-        .collect()
 }
 
 #[cfg(test)]
@@ -781,5 +785,77 @@ iris.features.required = NOT_A_FEATURE
             assert_eq!(names, ["p0", "p1", "p2", "p3", "p4", "p5"]);
             assert!(custom.notes.is_empty(), "{:?}", custom.notes);
         }
+    }
+
+    #[test]
+    fn included_non_source_options_drive_defaults_properties_and_program_gates() {
+        let vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
+        let fsh = "#version 150\n#include \"settings.cfg\"\nout vec4 col;\n\
+                   void main() {\n#ifdef USE_BLOOM\ncol = vec4(float(LEVEL));\n#else\ncol = vec4(0.0);\n#endif\n}\n";
+        let bytes = crate::pack::tests::zip(&[
+            (
+                "shaders/settings.cfg",
+                "\u{feff}#define USE_BLOOM\n#define LEVEL 2 // [1 2]\n",
+            ),
+            ("shaders/unused.cfg", "#define IGNORED_SWITCH\n"),
+            ("shaders/composite.vsh", vsh),
+            ("shaders/composite.fsh", fsh),
+            ("shaders/final.vsh", vsh),
+            (
+                "shaders/final.fsh",
+                "#version 150\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n",
+            ),
+            (
+                "shaders/shaders.properties",
+                "#if LEVEL == 2\n\
+                 program.composite.enabled = USE_BLOOM\n\
+                 #endif\n",
+            ),
+        ]);
+        let pack = Pack::from_zip_bytes("p.zip", bytes).unwrap();
+        let all_opts = options(&pack);
+        assert_eq!(all_opts.get("LEVEL").map(|o| o.default.as_str()), Some("2"));
+        assert!(switches_on(&pack).contains("USE_BLOOM"));
+        assert!(!switches_on(&pack).contains("IGNORED_SWITCH"));
+
+        let mut macros = crate::Macros::standard();
+        let (properties, _) = read_properties(&pack, &mut macros);
+        assert_eq!(
+            properties.get("program.composite.enabled"),
+            Some("USE_BLOOM")
+        );
+
+        let loaded = crate::load_post(
+            &pack,
+            "",
+            &properties,
+            &macros,
+            &crate::GameInputs::default(),
+        );
+        let names: Vec<&str> = loaded.programs.iter().map(|p| p.name.as_str()).collect();
+        assert!(
+            names.contains(&"composite"),
+            "composite should load: {names:?}"
+        );
+
+        let off_pack = pack.with_chosen(BTreeMap::from([("USE_BLOOM".into(), "false".into())]));
+        let mut off_macros = crate::Macros::standard();
+        let (off_properties, _) = read_properties(&off_pack, &mut off_macros);
+        let off_loaded = crate::load_post(
+            &off_pack,
+            "",
+            &off_properties,
+            &off_macros,
+            &crate::GameInputs::default(),
+        );
+        let off_names: Vec<&str> = off_loaded
+            .programs
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert!(
+            !off_names.contains(&"composite"),
+            "composite should be gated off when USE_BLOOM=false: {off_names:?}"
+        );
     }
 }
