@@ -438,6 +438,7 @@ pub fn start_client_game<'a>(
         let startup_fixture = [
             "SUNRISE_NATIVE_CLIENT_PARTICLES_FIXTURE",
             "SUNRISE_BOAT_RIDER_FIXTURE",
+            "SUNRISE_PASSENGER_ROTATION_FIXTURE",
             "SUNRISE_BOAT_AUTHORITY_FIXTURE",
             "SUNRISE_SCREEN_BUILD_FIXTURE",
             "SUNRISE_DISPENSE_FIXTURE",

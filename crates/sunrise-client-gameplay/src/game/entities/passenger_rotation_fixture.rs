@@ -57,22 +57,17 @@ impl crate::game::ClientGame<'_> {
                 }
             }
             "boat" => {
-                if let Some(i) = self
+                let i = self
                     .common
                     .entities
                     .boats
                     .iter()
                     .position(|b| b.core.id == id)
-                {
-                    self.common.entities.boats.update(i, |b| {
-                        b.yaw = yaw;
-                        b.previous_yaw = yaw_old;
-                    });
-                } else {
-                    let mut boat = Boat::new(id, "oak".into(), Vec3::new(0.0, 100.0, 0.0), yaw);
-                    boat.previous_yaw = yaw_old;
-                    self.common.entities.boats.push(boat);
-                }
+                    .expect("fixture boat is registered");
+                self.common.entities.boats.update(i, |b| {
+                    b.yaw = yaw;
+                    b.previous_yaw = yaw_old;
+                });
             }
             _ => {
                 if let Some(m) = self
@@ -143,13 +138,20 @@ impl crate::game::ClientGame<'_> {
         ));
         self.spawn_entity(2, "minecraft:zombie", [0.0, 100.0, 0.0], [0.0; 3]);
         self.spawn_entity(3, "minecraft:horse", [0.0, 100.0, 0.0], [0.0; 3]);
+        self.spawn_entity(4, "minecraft:oak_boat", [0.0, 100.0, 0.0], [0.0; 3]);
+        // The headless fixture has no boat models, so seed the object store separately.
+        self.common.entities.boats.push(Boat::new(
+            4,
+            "oak".into(),
+            Vec3::new(0.0, 100.0, 0.0),
+            0.0,
+        ));
 
         let mut output = Vec::new();
         for case in cases {
             // Empty lists dismount every rider the last case left aboard.
             self.remote_set_passengers(3, Vec::new());
             self.remote_set_passengers(4, Vec::new());
-            self.common.entities.boats.clear();
             for (name, pose) in &case.pose {
                 self.set_passenger_pose(name, *pose);
             }

@@ -6,6 +6,7 @@ import io.netty.buffer.Unpooled;
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.Predicate;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -16,6 +17,8 @@ import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.chat.Component;
@@ -28,6 +31,9 @@ import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.vehicle.boat.Boat;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 /**
  * ClientPacketListener.handleSetEntityPassengersPacket on real entities: the equine's AbstractHorse.addPassenger
@@ -61,6 +67,11 @@ public final class VanillaPassengerRotationOracle {
         @Override public boolean isClientSide() { return true; }
         @Override public int getNextEntityId() { return next++; }
         @Override public Entity getEntity(int id) { return ENTITIES.get(id); }
+        @Override public RegistryAccess registryAccess() { return ParityData.access; }
+        @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
+        @Override public List<Entity> getEntities(Entity source, AABB bounds, Predicate<? super Entity> filter) {
+            return List.of();
+        }
     }
     static final class SameThread extends PacketProcessor {
         SameThread() { super(null); }
