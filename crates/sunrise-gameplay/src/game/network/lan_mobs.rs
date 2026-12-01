@@ -431,9 +431,12 @@ impl ServerGame<'_> {
     }
 
     /// The guests' boxes for the blocks entities trigger (pressure plates,
-    /// tripwires, detector rails): `Entity.checkInsideBlocks` and
-    /// `Level.getEntities` see every player in the level, but not spectators
-    /// (`Entity.isIgnoringBlockTriggers`).
+    /// tripwires, detector rails) and the players other entities see building:
+    /// `Entity.checkInsideBlocks` and `Level.getEntities` see every player in
+    /// the level, but not spectators (`Entity.isIgnoringBlockTriggers`), and a
+    /// dead player stays in the level, blocking and pressing, until
+    /// `LivingEntity.tickDeath` removes it at its twentieth death tick
+    /// ([`sunrise_sim::lan::guest::Guest::blocks_building`]).
     pub(in crate::game) fn lan_block_trigger_boxes(&self) -> Vec<([f64; 3], [f64; 3])> {
         let Some(host) = self.server.lan.as_ref() else {
             return Vec::new();
@@ -441,7 +444,7 @@ impl ServerGame<'_> {
         host.hub
             .guests
             .simulation_iter()
-            .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
+            .filter(|g| host.hub.here(g) && g.loaded && g.blocks_building())
             .map(|g| {
                 let b = g.bounds();
                 let (lo, hi) = (b.min_position(), b.max_position());
