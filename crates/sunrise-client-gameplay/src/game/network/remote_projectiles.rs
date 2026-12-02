@@ -78,7 +78,8 @@ impl crate::game::ClientGame<'_> {
         self.arrow_makeparticle(at, color, 20);
     }
 
-    /// `handleAddEntity` for these types; false when `kind` isn't one.
+    /// `handleAddEntity` for these types under an id something may already hold: the old
+    /// projectile is cleared first. False when `kind` isn't one.
     pub fn spawn_remote_projectile(
         &mut self,
         kind: &str,
@@ -88,36 +89,6 @@ impl crate::game::ClientGame<'_> {
         let id = packet.id;
         self.remove_remote_projectile(id as u32);
         self.spawn_remote_projectile_inner(kind, packet, rotation)
-    }
-
-    /// Whether the client tracks `id` already: asked by `AddEntity` before it tracks the new one.
-    pub(in crate::game::client_side) fn tracks_remote_entity(&self, id: i32) -> bool {
-        self.client
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.tracked_entity(id).is_some())
-    }
-
-    /// `AddEntity`'s `spawn_remote_projectile`. Only an id the client already tracked (`replace`)
-    /// can still be in `falling` or `tnts`, so a new id skips those passes; the crystals and the
-    /// small lists are filtered every time, since the client adds to some of those itself.
-    pub(in crate::game::client_side) fn spawn_added_projectile(
-        &mut self,
-        p: &sunrise_protocol::packets::play::AddEntity,
-        kind: &str,
-        rotation: (f32, f32),
-        replace: bool,
-    ) {
-        if replace {
-            self.spawn_remote_projectile(kind, p, rotation);
-        } else {
-            self.common
-                .entities
-                .crystals
-                .retain(|c| c.id != p.id as u32);
-            self.remove_remote_small_projectiles(p.id as u32);
-            self.spawn_remote_projectile_inner(kind, p, rotation);
-        }
     }
 
     /// `handleSetEntityData` for these types: what changes how they look.
@@ -1023,8 +994,8 @@ impl crate::game::ClientGame<'_> {
                 .add(&smoke, [p.x, p.y + 0.5, p.z], [0.0; 3]);
         }
     }
-    /// `spawn_remote_projectile` without first removing an entity under the same id: for
-    /// `AddEntity` of an id the client does not track yet, which no list holds.
+    /// `spawn_remote_projectile` without removing an entity under the same id: for `AddEntity`,
+    /// which cleared the id (`ClientLevel.addEntity`) before inserting the new replica.
     pub(in crate::game::client_side) fn spawn_remote_projectile_inner(
         &mut self,
         kind: &str,
