@@ -47,14 +47,35 @@ fn tr(key: &str) -> Text {
     Text::translate(key, &[])
 }
 
-/// False only in a game built without the `sunrise-extras` feature (docs/forking.md), which says
-/// so first thing at startup, before any setting is read: the Options screen then has vanilla's
-/// Telemetry Data slot instead of Sunrise Settings and Mods, Credits & Attribution names the
-/// official build, and none of Sunrise's own settings, keys, launch arguments or switches act
-/// (`Settings::load`).
-pub static SUNRISE_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-pub fn sunrise_extras() -> bool {
-    SUNRISE_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
+/// Whether this game is built with the `sunrise-extras` feature (docs/forking.md), a choice made
+/// when it is compiled: there is no switch to turn it on or off. A game built without it has
+/// vanilla's Telemetry Data slot on the Options screen instead of Sunrise Settings, its Credits &
+/// Attribution names the official build, and it has none of Sunrise's own settings, keys, launch
+/// arguments, environment switches or `sunrise-ctl` setters (`Settings::load`).
+pub const fn sunrise_extras() -> bool {
+    cfg!(feature = "sunrise-extras")
+}
+/// A Sunrise environment switch (`SUNRISE_FLAT_DRAWS`, `SUNRISE_HDR_*`, `SUNRISE_GPU_CULL` ...):
+/// its value in a game built with `sunrise-extras`. A game built without it has no code that reads
+/// one (docs/forking.md).
+#[cfg(feature = "sunrise-extras")]
+pub fn extras_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+/// See the other `extras_env`: none, in a game built without `sunrise-extras`.
+#[cfg(not(feature = "sunrise-extras"))]
+pub fn extras_env(_: &str) -> Option<String> {
+    None
+}
+/// [`extras_env`] as the system gives it, for a switch that names a file.
+#[cfg(feature = "sunrise-extras")]
+pub fn extras_env_os(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+}
+/// See the other `extras_env_os`: none, in a game built without `sunrise-extras`.
+#[cfg(not(feature = "sunrise-extras"))]
+pub fn extras_env_os(_: &str) -> Option<std::ffi::OsString> {
+    None
 }
 /// `text` cut into lines of at most `width` characters, at spaces where it has them.
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -1388,9 +1409,10 @@ pub enum Page {
 
 impl Page {
     /// Whether this page is the mod platform's (the Mods screen and a mod's own pages), which is not
-    /// an extra: a game built without `sunrise-extras` still loads mods.
+    /// an extra: a game built without `sunrise-extras` still loads mods. A page a Sunrise crate adds
+    /// (`Page::Added`, `sunrise_hooks::pages`) is not a mod's, so it is an extra.
     pub fn is_mod_platform(self) -> bool {
-        matches!(self, Page::Mods | Page::NativeMod(_) | Page::Added(_))
+        matches!(self, Page::Mods | Page::NativeMod(_))
     }
     /// Whether vanilla's Options has this page. A game built without `sunrise-extras` opens no
     /// other page but the mod platform's ([`Self::is_mod_platform`]): the rest are Sunrise's extras
@@ -3365,7 +3387,7 @@ impl OptionsUi {
                         Act::ResetKeys => {
                             s.keys.reset_all();
                             s.mods.keys.clear();
-                            for (name, _) in crate::extras::KEYS {
+                            for (name, _) in crate::extras::keys() {
                                 s.extras.reset_key(name);
                             }
                             events.push(Event::Changed);
@@ -4536,7 +4558,7 @@ impl OptionsUi {
                         Act::ResetKeys => {
                             s.keys.reset_all();
                             s.mods.keys.clear();
-                            for (name, _) in crate::extras::KEYS {
+                            for (name, _) in crate::extras::keys() {
                                 s.extras.reset_key(name);
                             }
                             events.push(Event::Changed);
@@ -7002,6 +7024,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "sunrise-extras")]
     #[test]
     fn gameplay_on_sunrise_settings_edits_shared_settings_and_returns() {
         let atlas = atlas();
@@ -7546,9 +7569,80 @@ mod tests {
         }
     }
 
+    /// A game built without `sunrise-extras` keeps the mod platform's Mods button on Options, with
+    /// vanilla's greyed Telemetry Data where Sunrise Settings is, and a page a Sunrise crate adds
+    /// (`Page::Added`) is an extra, not the mod platform's.
+    #[cfg(not(feature = "sunrise-extras"))]
+    #[test]
+    fn a_build_without_extras_keeps_the_mods_button_and_has_no_sunrise_settings() {
+        let s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Main);
+        let (widgets, _, _, _) = ui.layout(&s, 480.0, 240.0);
+        let pushes: Vec<Page> = widgets
+            .iter()
+            .filter_map(|w| match &w.kind {
+                WKind::Button {
+                    act: Act::Push(page),
+                    ..
+                } => Some(*page),
+                _ => None,
+            })
+            .collect();
+        assert!(pushes.contains(&Page::Mods), "{pushes:?}");
+        assert!(!pushes.contains(&Page::Sunrise), "{pushes:?}");
+        let telemetry = tr("options.telemetry").plain();
+        assert!(widgets.iter().any(|w| matches!(&w.kind,
+            WKind::Button { label, active: false, .. } if label.plain() == telemetry)));
+        assert!(Page::Mods.is_mod_platform() && Page::NativeMod(0).is_mod_platform());
+        assert!(!Page::Added(0).is_mod_platform());
+    }
+
+    /// A game built without `sunrise-extras` has no key of Sunrise's own: Key Binds lists none and
+    /// no Sunrise category, and neither Reset Keys nor a key reset binds the shader pack toggle.
+    #[cfg(not(feature = "sunrise-extras"))]
+    #[test]
+    fn a_build_without_extras_lists_and_binds_no_sunrise_key() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        assert_eq!(s.extras.shader_pack_key, "key.keyboard.unknown");
+        let mut ui = OptionsUi::default();
+        ui.show(Page::KeyBinds);
+        let size = (480.0, 240.0);
+        let (widgets, _, _, _) = ui.layout(&s, size.0, size.1);
+        let category = tr(crate::extras::KEY_CATEGORY).plain();
+        assert!(!widgets.iter().any(|w| match &w.kind {
+            WKind::Button {
+                act: Act::Key(name) | Act::ResetKey(name),
+                ..
+            } => crate::extras::KEYS.iter().any(|(key, _)| key == name),
+            WKind::Text { text, .. } => text.plain() == category,
+            _ => false,
+        }));
+        let reset = widgets
+            .iter()
+            .find(|w| {
+                matches!(
+                    &w.kind,
+                    WKind::Button {
+                        act: Act::ResetKeys,
+                        ..
+                    }
+                )
+            })
+            .expect("Reset Keys");
+        let (x, y) = (reset.x + 1.0, reset.y + reset.h / 2.0);
+        ui.click(&mut s, &atlas, x, y, size, [480, 240], false, false);
+        assert_eq!(s.extras.shader_pack_key, "key.keyboard.unknown");
+        s.extras.shader_pack_key = "key.keyboard.y".into();
+        assert!(s.extras.reset_key(crate::extras::SHADER_PACK_KEY));
+        assert_eq!(s.extras.shader_pack_key, "key.keyboard.unknown");
+    }
+
     /// Sunrise's own keys are listed on Key Binds under their own category after vanilla's
     /// (#5866): a row's button captures the next key into the same setting the Extras page
     /// sets, and its reset button puts the default back.
+    #[cfg(feature = "sunrise-extras")]
     #[test]
     fn sunrise_keys_are_rebound_and_reset_from_key_binds() {
         let atlas = atlas();
@@ -7817,7 +7911,13 @@ mod tests {
             MouseButton::Back,
             MouseButton::Forward,
         ] {
-            for name in [SHADER_PACK_KEY, "key.jump"] {
+            // The shader pack key is an extra: a build without them binds only vanilla's keys.
+            let names: &[&str] = if sunrise_extras() {
+                &[SHADER_PACK_KEY, "key.jump"]
+            } else {
+                &["key.jump"]
+            };
+            for &name in names {
                 let mut ui = OptionsUi::default();
                 let mut s = Settings::default();
                 ui.selected_key = Some(name);
@@ -7828,7 +7928,10 @@ mod tests {
                     SHADER_PACK_KEY => assert_eq!(s.extras.shader_pack_key, value),
                     _ => assert_eq!(s.keys.get(name), value),
                 }
-                assert_eq!(Extras::parse(&s.extras.serialize()), s.extras);
+                // A build without extras never writes their file, so only an extras build reads it back.
+                if sunrise_extras() {
+                    assert_eq!(Extras::parse(&s.extras.serialize()), s.extras);
+                }
                 if name != "key.jump" {
                     assert_eq!(s.keys, Settings::default().keys);
                 }
@@ -8121,6 +8224,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sunrise-extras")]
     #[test]
     fn sunrise_settings_hang_off_options_and_reach_every_sunrise_page() {
         let s = Settings::default();

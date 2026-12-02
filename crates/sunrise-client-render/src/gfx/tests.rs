@@ -1653,3 +1653,90 @@ fn hand_depth_reset_scissor_bounds_clamps_and_falls_back() {
         Some([0, 0, 1920, 1080])
     );
 }
+
+/// Each renderer and launcher switch a game built without `sunrise-extras` must not read, with a
+/// value that changes what its reader gives (`{dir}`: a folder of files the switch can name).
+#[cfg(not(feature = "sunrise-extras"))]
+const EXTRAS_SWITCHES: &[(&str, &str)] = &[
+    ("SUNRISE_FLAT_DRAWS", "1"),
+    ("SUNRISE_HDR_OUTPUT", "pq"),
+    ("SUNRISE_HDR_DISPLAY", "{dir}/display"),
+    ("SUNRISE_HDR_DEBUG", "1"),
+    ("SUNRISE_HDR_FRAME", "float"),
+    ("SUNRISE_GPU_CULL", "all"),
+    ("SUNRISE_RAY_TRACING", "1"),
+    ("SUNRISE_RT_CHUNKS", "3"),
+    ("SUNRISE_GRAPHICS_API", "dx12"),
+    ("SUNRISE_OFFLINE_SKIN", "{dir}/skin.png"),
+    ("SUNRISE_OFFLINE_SKIN_MODEL", "slim"),
+    ("SUNRISE_OFFLINE_CAPE", "{dir}/cape.png"),
+    ("SUNRISE_SHADER_PACK", "pack.zip"),
+    ("SUNRISE_VISBUFFER", "1"),
+];
+
+/// A game built without `sunrise-extras` reads none of Sunrise's switches: in a child process
+/// with every one set (so no other test sees them), each reader gives what it gives unset.
+#[cfg(not(feature = "sunrise-extras"))]
+#[test]
+fn a_build_without_extras_reads_no_sunrise_switch() {
+    let Some(dir) = std::env::var_os("SUNRISE_EXTRAS_SWITCHES_DIR") else {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("display"), "on").unwrap();
+        for (name, (w, h)) in [("skin.png", (64, 64)), ("cape.png", (64, 32))] {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            let mut encoder = png::Encoder::new(file, w, h);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer
+                .write_image_data(&vec![255; (w * h * 4) as usize])
+                .unwrap();
+        }
+        let shown = dir.path().to_str().unwrap();
+        let name = concat!(
+            module_path!(),
+            "::a_build_without_extras_reads_no_sunrise_switch"
+        );
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                name.split_once("::").unwrap().1,
+                "--test-threads",
+                "1",
+            ])
+            .envs(
+                EXTRAS_SWITCHES
+                    .iter()
+                    .map(|(k, v)| (*k, v.replace("{dir}", shown))),
+            )
+            .env("SUNRISE_EXTRAS_SWITCHES_DIR", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "the child with every switch set failed");
+        return;
+    };
+    assert!(std::path::Path::new(&dir).join("skin.png").is_file());
+    for (name, _) in EXTRAS_SWITCHES {
+        assert!(
+            std::env::var_os(name).is_some(),
+            "{name} is set in the child"
+        );
+        assert_eq!(crate::options_ui::extras_env(name), None, "{name}");
+        assert_eq!(crate::options_ui::extras_env_os(name), None, "{name}");
+    }
+    let info = adapter(wgpu::DeviceType::DiscreteGpu);
+    assert_eq!(super::flat::switch(), None);
+    assert!(!super::flat::for_vanilla(&info));
+    assert_eq!(super::flat::min_sections(&info), usize::MAX);
+    assert_eq!(super::hdr::offscreen_output(), None);
+    assert_eq!(super::hdr::offscreen_display().hdr, None);
+    assert_eq!(super::hdr::debug_switch(), None);
+    assert_eq!(super::cull::switch(), None);
+    assert!(!super::surface_setup::ray_query::requested());
+    assert_eq!(super::surface_setup::ray_query::ray_scene::reach(), 8);
+    let api = crate::graphics::GraphicsApi::Vulkan;
+    assert_eq!(api.with_env(), api);
+    assert!(crate::skins::offline_skin().is_none());
+    assert!(crate::skins::offline_cape().is_none());
+}

@@ -91,6 +91,9 @@ wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
 
 [features]
+# Sunrise's own settings, keys, pages and environment switches (docs/forking.md):
+# `options_ui::sunrise_extras()`. sunrise-client's `sunrise-extras` turns it on.
+sunrise-extras = []
 # Sound output and input: sunrise-client's `audio` feature.
 audio = ["dep:cpal", "dep:alsa", "dep:libc", "dep:sunrise-audio-input"]
 # Helpers sunrise-client's tests build their fixtures with.
@@ -117,7 +120,7 @@ required-features = ["audio", "test-support"]
 name = "standard_pack_gpu_entities"
 path = "tests/standard_pack_gpu_entities.rs"
 
-# Says the game was built without `sunrise-extras`, a process-wide switch.
+# A build without `sunrise-extras` and one with it, on the same files (each runs its own test).
 [[test]]
 name = "vanilla_settings"
 path = "tests/vanilla_settings.rs"

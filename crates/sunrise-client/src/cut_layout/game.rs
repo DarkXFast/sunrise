@@ -499,11 +499,12 @@ pub(crate) fn run_with(
     let read_auth = Some(read_client_auth as fn(&mut Options));
     #[cfg(not(feature = "client"))]
     let read_auth = None;
-    // Sunrise's own commands (/pregen) are an extra: a game built without `sunrise-extras` has none.
-    #[cfg(feature = "client")]
+    // Sunrise's own commands (/pregen) are an extra: a game or server built without
+    // `sunrise-extras` has none (`set_sunrise_commands` turns none on there either).
+    #[cfg(not(feature = "sunrise-extras"))]
     let options = {
         let mut options = options;
-        if options.pregen && !sunrise_client::options_ui::sunrise_extras() {
+        if options.pregen {
             eprintln!("Sunrise: --pregen is a Sunrise extra, and this build has none: ignored.");
             options.pregen = false;
         }

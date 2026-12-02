@@ -652,9 +652,14 @@ pub fn set_dedicated_commands(on: bool) {
 /// game with `--pregen` (docs/pregeneration.md).
 static SUNRISE_COMMANDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Turns Sunrise's own commands on or off for the trees `game_dispatcher`
-/// returns from now on.
+/// returns from now on. They are an extra (docs/forking.md): a game or server
+/// built without `sunrise-extras` has none, whatever `--pregen`, the setting or
+/// `sunrise-pregen` say.
 pub fn set_sunrise_commands(on: bool) {
+    #[cfg(feature = "sunrise-extras")]
     SUNRISE_COMMANDS.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "sunrise-extras"))]
+    let _ = on;
 }
 /// The server.properties key that turns `/pregen` on (Sunrise's own; vanilla
 /// ignores keys it doesn't know).

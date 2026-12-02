@@ -37,14 +37,6 @@ impl Startup {
 /// and resource marker metadata only: no logging, account loading, mods or worker threads.
 /// Account IO, cwd changes and command registration remain in Options::read, after leases.
 pub fn prepare() -> Startup {
-    // sunrise-extras (docs/forking.md): without the feature, no Sunrise Settings or Mods page,
-    // and none of Sunrise's own settings, keys, launch arguments or switches act. Said before
-    // anything reads one.
-    #[cfg(feature = "client")]
-    if !cfg!(feature = "sunrise-extras") {
-        sunrise_client::options_ui::SUNRISE_EXTRAS
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
     sunrise_mod_package::holder::enter();
     let result: sunrise_game_data::Result<_> = (|| {
         let mut command = std::process::Command::new(std::env::current_exe()?);

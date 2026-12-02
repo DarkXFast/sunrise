@@ -233,7 +233,7 @@ impl Default for Settings {
             render_overrides_active: true,
             startup_api: Default::default(),
             video_modes: Vec::new(),
-            extras: Default::default(),
+            extras: crate::extras::Extras::for_build(),
             mods: Default::default(),
             shader_packs: Vec::new(),
             shader_options: None,
@@ -278,9 +278,9 @@ impl Settings {
     }
     pub fn load(path: &Path) -> Self {
         // A game built without `sunrise-extras` reads neither of the Extras' own files (the Extras
-        // and the graphics): each stays at its vanilla value, and the files stay on disk as they are
-        // for a build with the extras (`save` leaves them too). The mod list is read below in
-        // every build.
+        // and the graphics), but for No AI and Agent Control, which every build has: each stays
+        // at its vanilla value, and the files stay on disk as they are for a build with the
+        // extras (`save` leaves them too). The mod list is read below in every build.
         let own = path
             .parent()
             .filter(|_| crate::options_ui::sunrise_extras());
@@ -315,7 +315,14 @@ impl Settings {
         crate::mipmap::set_dither_cutouts(sunrise.dither_cutout_mips);
         let extras = match own {
             Some(_) => crate::extras::Extras::from_text(&extras_text, keep_extras),
-            None if !crate::options_ui::sunrise_extras() => crate::extras::Extras::vanilla(),
+            None if !crate::options_ui::sunrise_extras() => {
+                path.parent()
+                    .map_or_else(crate::extras::Extras::vanilla, |dir| {
+                        crate::extras::Extras::vanilla_with_agent_lines(
+                            &crate::extras::Extras::read_text(dir).0,
+                        )
+                    })
+            }
             None => crate::extras::Extras::default(),
         };
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
@@ -1162,6 +1169,7 @@ mod tests {
             .set("maxAnisotropyBit", crate::options_file::V::Int(0));
         assert_eq!(s.texture_atlas_settings(), (0, 2, 4));
     }
+    #[cfg(feature = "sunrise-extras")]
     #[test]
     fn cold_start_on_off_on_preserves_saved_settings_and_respects_explicit_vanilla_edits() {
         use crate::graphics::{GraphicsApi, LeafCullingMode};

@@ -335,10 +335,15 @@ impl crate::game::ClientGame<'_> {
 
     /// Apply a sparse update to user-adjustable renderer controls, persisting to
     /// `sunrise-graphics.txt` and applying live effects without overwriting `None` fields.
+    /// The controls are Sunrise's own settings, so a game built without `sunrise-extras` takes
+    /// none of them, even with a renderer-controls mod linked (docs/forking.md).
     pub(in crate::game) fn apply_render_controls(
         &mut self,
         change: &mod_api::RenderControlsChange,
     ) {
+        if !sunrise_client::options_ui::sunrise_extras() {
+            return;
+        }
         use mod_api::{
             AntiAliasingMode, EntityCullingOption, FrameGenerationMode, FramePacingOption,
             GpuCullingOption, HdrOutputOption, LeafCullingOption, ParticleCullingOption,

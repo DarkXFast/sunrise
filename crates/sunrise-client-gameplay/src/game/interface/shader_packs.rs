@@ -300,9 +300,7 @@ pub(in crate::game::client_side) fn dev_pack() -> Option<&'static str> {
 
 /// `SUNRISE_SHADER_PACK`, in a game built with `sunrise-extras`.
 fn env_pack() -> Option<String> {
-    std::env::var("SUNRISE_SHADER_PACK")
-        .ok()
-        .filter(|_| sunrise_client::options_ui::sunrise_extras())
+    sunrise_client::options_ui::extras_env("SUNRISE_SHADER_PACK")
 }
 
 pub(in crate::game::client_side) fn picked_pack(
@@ -504,7 +502,9 @@ fn serve_hdr(hdr: Option<Tonemap>, macros: &mut Macros, inputs: &mut sunrise_sha
 /// vanilla name against the bound one, so a rebind never becomes another mapping's default.
 impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn shader_pack_key_press(&mut self, name: &str) -> bool {
+        // A game built without `sunrise-extras` has no shader packs, so no key toggles one.
         if self.client.screen != Screen::Playing
+            || !sunrise_client::options_ui::sunrise_extras()
             || name == "key.keyboard.unknown"
             || self.client.settings.extras.shader_pack_key != name
         {

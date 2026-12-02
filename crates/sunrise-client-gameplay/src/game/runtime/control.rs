@@ -668,6 +668,11 @@ impl crate::game::ClientGame<'_> {
                 }
                 Ok(Some(json!({ "ok": true, "sides": r.section_sides() })))
             }
+            // An extra's setting: a build without `sunrise-extras` reports it and sets nothing.
+            // Parallel Tick is a speed-up, not an extra, so every build sets it.
+            "gpu-culling" if words.len() > 1 && !sunrise_client::options_ui::sunrise_extras() => {
+                Err(extra_setter(words[0]).into())
+            }
             "parallel-tick" => {
                 use sunrise_client::graphics::ParallelTickMode as Mode;
                 match words.get(1).copied() {
@@ -1966,6 +1971,12 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 use sunrise_gameplay_common::game::memory_common::MemoryCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
+
+/// What `sunrise-ctl` hears when it sets one of Sunrise's own settings (`command`) in a game built
+/// without `sunrise-extras`, which has none of them.
+fn extra_setter(command: &str) -> String {
+    format!("{command} sets a Sunrise extra, and this build has none")
+}
 
 #[cfg(test)]
 pub(in crate::game) mod tests {

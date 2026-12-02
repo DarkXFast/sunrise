@@ -107,7 +107,7 @@ impl RayScene {
         if !super::on(device) {
             return None;
         }
-        let reach = reach_from(std::env::var("SUNRISE_RT_CHUNKS").ok().as_deref());
+        let reach = reach();
         // The unpack pass binds the store whole.
         let limits = device.limits();
         let bytes = limits
@@ -329,6 +329,12 @@ fn within(key: &SectionKey, column: (i32, i32), reach: i32) -> bool {
 }
 
 /// The BLAS reach from `SUNRISE_RT_CHUNKS`. Missing, invalid, or out-of-range values use `REACH`.
+/// How far the scene reaches: `SUNRISE_RT_CHUNKS`, a Sunrise switch, so a game built without
+/// `sunrise-extras` takes the default.
+pub(in crate::gfx) fn reach() -> i32 {
+    reach_from(crate::options_ui::extras_env("SUNRISE_RT_CHUNKS").as_deref())
+}
+
 fn reach_from(value: Option<&str>) -> i32 {
     value
         .and_then(|v| v.trim().parse::<i32>().ok())

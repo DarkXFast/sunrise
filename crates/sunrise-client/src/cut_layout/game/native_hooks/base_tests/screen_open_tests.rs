@@ -1387,10 +1387,17 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
             assert_eq!(game.test_parent_stack_len(), 1);
 
             // Deferred save while on Screen::Mod: apply_render_controls marks dirty instead of saving per step.
+            // A build without `sunrise-extras` takes no render control: nothing changes or waits to be saved.
             let mut change = RenderControlsChange::default();
             change.sky = Some(false);
+            let sky = game.client.settings.sunrise.sky;
             ClientOptionsClientHost::apply_render_controls(game, &change);
-            assert!(game.test_mod_settings_dirty());
+            let extras = cfg!(feature = "sunrise-extras");
+            assert_eq!(game.test_mod_settings_dirty(), extras);
+            assert_eq!(
+                game.client.settings.sunrise.sky,
+                if extras { false } else { sky }
+            );
 
             // Vetoed child open leaves video_plus and stack intact.
             *answer.lock().unwrap() = Some(ScreenOpening::Cancel);
@@ -1478,5 +1485,30 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
         });
 
         drop(event_loop);
+    });
+}
+
+/// A game built without `sunrise-extras` refuses `sunrise-ctl` setting an extra (GPU culling),
+/// before it looks for a renderer, and sets Parallel Tick, a speed-up every build has.
+#[cfg(not(feature = "sunrise-extras"))]
+#[test]
+fn a_build_without_extras_refuses_extra_setters_and_sets_parallel_tick() {
+    struct NoopLoop;
+    impl sunrise_client_gameplay::game::event_loop::EventLoopCtl for NoopLoop {
+        fn exit(&self) {}
+        fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
+    }
+    crate::game::native_entity_refs::tests::with_client_game(|game| {
+        let (reply, _rx) = std::sync::mpsc::channel();
+        let error = game
+            .control_command("gpu-culling off", &reply, &NoopLoop)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("a Sunrise extra"), "{error}");
+        // Parallel Tick is a speed-up, which every build sets.
+        assert!(
+            game.control_command("parallel-tick off", &reply, &NoopLoop)
+                .is_ok()
+        );
     });
 }

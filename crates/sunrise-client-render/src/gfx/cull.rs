@@ -766,6 +766,12 @@ fn source(depth_test: DepthTest) -> String {
 /// Software adapters spend more time running the culling pass than drawing
 /// the sections it removes. Keep the pass available for explicit A/B checks,
 /// while leaving hardware adapters on the existing default.
+/// `SUNRISE_GPU_CULL`, a Sunrise switch: none in a game built without `sunrise-extras`, which
+/// culls as the adapter decides.
+pub(super) fn switch() -> Option<String> {
+    crate::options_ui::extras_env("SUNRISE_GPU_CULL")
+}
+
 pub(super) fn occlusion_culling_requested(info: &wgpu::AdapterInfo, env: Option<&str>) -> bool {
     env != Some("0") && (env.is_some() || info.device_type != wgpu::DeviceType::Cpu)
 }

@@ -1,16 +1,14 @@
-//! A game built without `sunrise-extras` (`options_ui::SUNRISE_EXTRAS` false, which
-//! `entry::prepare` says first thing) applies neither of the Extras' own settings files, runs no
-//! shader pack and takes no renderer override, and leaves those files byte for byte, while it still
-//! reads and saves the mod platform's mod list (which mods are on, and their keys); a game with
-//! them applies the same files. In its own process: the switch is process-wide, so the two
-//! configurations run one after the other in one test.
-use std::{fs, path::Path, sync::atomic::Ordering};
+//! A game built without `sunrise-extras` (`cargo test -p sunrise-client-render`) applies neither of
+//! the Extras' own settings files, runs no shader pack and takes no renderer override, and leaves
+//! those files byte for byte, while it still reads and saves the mod platform's mod list (which mods
+//! are on, and their keys); a game built with them (`--features sunrise-extras`) applies the same
+//! files. Each build runs its own test.
+use std::{fs, path::Path};
 
 use sunrise_client_render::{
     extras::{self, Extras},
     graphics::{self, Graphics, GraphicsApi},
     mod_list::{self, ModList},
-    options_ui,
     settings::Settings,
 };
 
@@ -94,6 +92,7 @@ fn game_folder(dir: &Path) -> Vec<(&'static str, Vec<u8>)> {
         .collect()
 }
 
+#[cfg(not(feature = "sunrise-extras"))]
 fn unchanged(dir: &Path, files: &[(&str, Vec<u8>)], when: &str) {
     for (name, bytes) in files {
         assert_eq!(
@@ -104,18 +103,21 @@ fn unchanged(dir: &Path, files: &[(&str, Vec<u8>)], when: &str) {
     }
 }
 
+#[cfg(not(feature = "sunrise-extras"))]
 #[test]
 fn a_vanilla_build_applies_no_sunrise_setting_and_keeps_their_files() {
-    // The vanilla configuration.
-    options_ui::SUNRISE_EXTRAS.store(false, Ordering::Relaxed);
+    assert!(!sunrise_client_render::options_ui::sunrise_extras());
     let dir = tempfile::tempdir().unwrap();
     let files = game_folder(dir.path());
     let options = dir.path().join("options.txt");
     let mut settings = Settings::load(&options);
+    // No AI and Agent Control are agent control's, which every build has; nothing else is read.
+    let mut expected = Extras::vanilla();
+    expected.no_ai = true;
+    expected.agent_control = true;
     assert_eq!(
-        settings.extras,
-        Extras::vanilla(),
-        "an Extras key took effect"
+        settings.extras, expected,
+        "an Extras key took effect, or an agent setting was not read"
     );
     assert!(!settings.extras.dynamic_lights && !settings.extras.hide_block_particles);
     assert_eq!(
@@ -165,9 +167,12 @@ fn a_vanilla_build_applies_no_sunrise_setting_and_keeps_their_files() {
         saved.keys["examplemod"]["zoom"], "key.keyboard.x",
         "a mod key was not saved"
     );
+}
 
-    // The Extras build, on the same files.
-    options_ui::SUNRISE_EXTRAS.store(true, Ordering::Relaxed);
+#[cfg(feature = "sunrise-extras")]
+#[test]
+fn an_extras_build_applies_both_files() {
+    assert!(sunrise_client_render::options_ui::sunrise_extras());
     let dir = tempfile::tempdir().unwrap();
     game_folder(dir.path());
     let mut settings = Settings::load(&dir.path().join("options.txt"));

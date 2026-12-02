@@ -24,6 +24,8 @@ pub(super) fn load(path: &Path) -> (SimSettings, Workers) {
     const EXTRAS: &str = "sunrise-extras.txt";
     const GRAPHICS: &str = "sunrise-graphics.txt";
     let parent = path.parent();
+    // Every build reads both files: a server's settings in them (Parallel Tick, the worker
+    // settings, No AI and Agent Control) are not extras (docs/forking.md).
     let extras = parent.map_or_else(String::new, |dir| match engine::read(&dir.join(EXTRAS)) {
         Ok(None) => String::new(),
         Ok(Some(read)) => {
@@ -211,5 +213,34 @@ mod tests {
         assert_eq!(bare_cr.simulation_distance, 9);
         assert!(bare_cr.main_hand_left);
         assert!(bare_cr.auto_jump);
+    }
+
+    /// A server folder with both of Sunrise's own files, every value off its default.
+    fn extras_folder() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let on = ParallelTickMode::On.name();
+        std::fs::write(
+            dir.path().join("sunrise-extras.txt"),
+            "noAi:true\nagentControl:true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("sunrise-graphics.txt"),
+            format!("parallelTick:{on}\nworkers:3\nbatteryMode:true\n"),
+        )
+        .unwrap();
+        let path = dir.path().join("options.txt");
+        (dir, path)
+    }
+
+    /// Every server build takes both files: Parallel Tick and the worker settings are speed-ups,
+    /// and No AI and Agent Control are agent control's, none of them an extra.
+    #[test]
+    fn every_server_build_reads_its_speed_ups_and_agent_settings() {
+        let (_dir, path) = extras_folder();
+        let (settings, workers) = load(&path);
+        assert!(settings.no_ai && settings.agent_control);
+        assert_eq!(settings.parallel_tick, ParallelTickMode::On);
+        assert_eq!(workers.count(), 3);
     }
 }
