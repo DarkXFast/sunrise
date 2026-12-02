@@ -1371,6 +1371,14 @@ impl Projectile {
             }
         }
     }
+    /// The item a throwable other than a potion carries, when it is not its type's own plain one
+    /// (`ThrowableItemProjectile.getItem`): a client told only the type does not know it.
+    pub fn custom_thrown_item(&self) -> Option<&crate::items::ItemStack> {
+        let default = self.kind.default_thrown_item()?;
+        self.thrown_item
+            .as_deref()
+            .filter(|stack| &*stack.item != default || stack.extra.is_some())
+    }
     /// `ThrownEgg`'s item: what its hatchlings' variant comes from.
     pub fn set_egg_item(&mut self, stack: &crate::items::ItemStack) {
         if self.kind == ProjectileKind::Egg {
@@ -2325,8 +2333,12 @@ impl Projectile {
         self.arrow_apply_crit(damage)
     }
     /// the item a thrown potion or a mod's type is drawn as with its model
-    /// (`ThrownItemRenderer`): the potion stack itself, or the type's item.
+    /// (`ThrownItemRenderer`): the potion stack itself, the item a throwable was given, or the
+    /// type's item. A snowball, egg or ender pearl with its own plain item is drawn as a sprite.
     pub fn drawn_item(&self) -> Option<crate::items::ItemStack> {
+        if let Some(stack) = self.custom_thrown_item() {
+            return Some(stack.clone());
+        }
         match &self.kind {
             ProjectileKind::Potion(stack, _) => Some((**stack).clone()),
             ProjectileKind::ExperienceBottle => Some(crate::items::ItemStack::new(
@@ -2376,6 +2388,33 @@ impl Projectile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6916: a throwable is drawn as the item it carries, and as its own sprite without one.
+    #[test]
+    fn a_throwable_is_drawn_as_the_item_it_carries() {
+        for kind in [
+            ProjectileKind::Snowball,
+            ProjectileKind::Egg,
+            ProjectileKind::EnderPearl,
+        ] {
+            let own = kind.default_thrown_item().unwrap();
+            let mut p = Projectile::new(kind, Vec3::ZERO, None);
+            assert_eq!(p.drawn_item(), None, "{own}");
+            p.set_thrown_item(Some(crate::items::ItemStack::new("minecraft:diamond", 5)));
+            assert_eq!(
+                p.drawn_item(),
+                Some(crate::items::ItemStack::new("minecraft:diamond", 1)),
+                "{own}"
+            );
+            // No item (`ItemStack.EMPTY`) puts the type's own back.
+            p.set_thrown_item(None);
+            assert_eq!(p.drawn_item(), None, "{own}");
+            assert!(p.item_sprite().is_some(), "{own}");
+        }
+        let mut bottle = Projectile::new(ProjectileKind::ExperienceBottle, Vec3::ZERO, None);
+        bottle.set_thrown_item(Some(crate::items::ItemStack::new("minecraft:diamond", 1)));
+        assert_eq!(&*bottle.drawn_item().unwrap().item, "minecraft:diamond");
+    }
 
     #[test]
     fn egg_variant_honors_explicit_removal() {
