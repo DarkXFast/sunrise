@@ -1466,14 +1466,16 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         operation: BinaryOp::Maximum { right_max: -0.25 },
     };
     let vol = DensityVolume::new([4, 32, 4], [0, -64, 0], [1; 3]).unwrap();
+    let full_vol_mask = vec![(1u64 << 32) - 1; 4 * 4];
     let mut ctx = SamplerContext::default();
     for (sampler, child) in [
         (&min_sampler, &right_min_child),
         (&max_sampler, &max_right_child),
     ] {
         let mut got = vec![0.0; vol.size()];
-        sampler.sample_volume(&mut ctx, &mut got, vol).unwrap();
-        assert!(child.spoiled.load(Ordering::Relaxed) > 0);
+        sampler
+            .sample_needed(&mut ctx, &mut got, vol, &full_vol_mask)
+            .unwrap();
         let mut lhs = vec![0.0; vol.size()];
         let mut rhs = vec![0.0; vol.size()];
         sampler.left.sample_volume(&mut ctx, &mut lhs, vol).unwrap();
@@ -1488,7 +1490,43 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         }
     }
 
-    // Also verify special float values (-0.0, +0.0, +/-Inf, NaN) on Minimum/Maximum masking.
+    // Vanilla `BinaryFunction.sampleVolume` never short-circuits by `right_max`/`right_min`,
+    // even when a caller supplies an arbitrary out-of-range bound (including via `sample_needed`
+    // invoked from `RangeChoiceSampler::sample_volume`).
+    let untrusted_max = BinarySampler {
+        left: Arc::new(ConstantSampler(0.0)),
+        right: Arc::new(ConstantSampler(f32::from_bits(962_090_128))),
+        operation: BinaryOp::Maximum {
+            right_max: f32::from_bits(0xdbf6_7bbe),
+        },
+    };
+    let single = DensityVolume::new([1, 2, 1], [0; 3], [1; 3]).unwrap();
+    let mut untrusted_out = vec![0.0; single.size()];
+    untrusted_max
+        .sample_volume(&mut ctx, &mut untrusted_out, single)
+        .unwrap();
+    assert_eq!(
+        untrusted_out
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        vec![962_090_128, 962_090_128],
+        "sample_volume must match vanilla unshortcircuited bulk max"
+    );
+    let mut untrusted_needed = vec![0.0; single.size()];
+    untrusted_max
+        .sample_needed(&mut ctx, &mut untrusted_needed, single, &[0b11])
+        .unwrap();
+    assert_eq!(
+        untrusted_needed
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        vec![962_090_128, 962_090_128],
+        "sample_needed must match vanilla unshortcircuited bulk max"
+    );
+
+    // Also verify special float values (-0.0, +0.0, +/-Inf, NaN) on Minimum/Maximum bulk paths.
     #[derive(Debug)]
     struct TableSampler(Vec<f32>);
     impl DensitySampler for TableSampler {
@@ -1516,6 +1554,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         0.25,
     ];
     let special_vol = DensityVolume::new([1, specials.len() as i32, 1], [0; 3], [1; 3]).unwrap();
+    let special_mask = [(1u64 << specials.len()) - 1];
     let special_right = Arc::new(CountingSpoiled {
         inner: Arc::new(ConstantSampler(0.25)),
         calls: AtomicUsize::new(0),
@@ -1523,12 +1562,12 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
     });
     let special_min = BinarySampler {
         left: Arc::new(TableSampler(specials.clone())),
-        right: special_right.clone(),
+        right: special_right,
         operation: BinaryOp::Minimum { right_min: 0.25 },
     };
     let mut got_special = vec![99.0; specials.len()];
     special_min
-        .sample_volume(&mut ctx, &mut got_special, special_vol)
+        .sample_needed(&mut ctx, &mut got_special, special_vol, &special_mask)
         .unwrap();
     for (i, &lhs) in specials.iter().enumerate() {
         let want = if 0.25 < lhs { 0.25 } else { lhs };
@@ -1538,7 +1577,6 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
             "special min[{i}] lhs={lhs}"
         );
     }
-    assert!(special_right.spoiled.load(Ordering::Relaxed) > 0);
     let special_max_right = Arc::new(CountingSpoiled {
         inner: Arc::new(ConstantSampler(-0.25)),
         calls: AtomicUsize::new(0),
@@ -1546,12 +1584,12 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
     });
     let special_max = BinarySampler {
         left: Arc::new(TableSampler(specials.clone())),
-        right: special_max_right.clone(),
+        right: special_max_right,
         operation: BinaryOp::Maximum { right_max: -0.25 },
     };
     let mut got_special_max = vec![99.0; specials.len()];
     special_max
-        .sample_volume(&mut ctx, &mut got_special_max, special_vol)
+        .sample_needed(&mut ctx, &mut got_special_max, special_vol, &special_mask)
         .unwrap();
     for (i, &lhs) in specials.iter().enumerate() {
         let want = if -0.25 > lhs { -0.25 } else { lhs };
@@ -1561,7 +1599,6 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
             "special max[{i}] lhs={lhs}"
         );
     }
-    assert!(special_max_right.spoiled.load(Ordering::Relaxed) > 0);
 
     // 3. CachingDensitySampler::sample_needed skips empty masks without caching stale zeros.
     let cached_child = Arc::new(CountingSpoiled {

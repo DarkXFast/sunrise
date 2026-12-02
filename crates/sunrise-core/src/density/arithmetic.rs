@@ -339,7 +339,16 @@ impl DensitySampler for BinarySampler {
         buffer: &mut [f32],
         volume: DensityVolume,
     ) -> Result<(), SampleError> {
-        self.sample_binary(context, buffer, volume, None)
+        check_exact_buffer(buffer, volume)?;
+        // Vanilla reads a volume-sized temporary through every output index and
+        // never short-circuits `right` by `right_min`/`right_max` in bulk.
+        // Restrict this API to the valid equal-size case before invoking children.
+        self.left.sample_volume(context, buffer, volume)?;
+        context.with_buffer(volume.size(), |context, right| {
+            self.right.sample_volume(context, right, volume)?;
+            self.operation.apply_bulk(buffer, right);
+            Ok(())
+        })
     }
     fn sample_needed(
         &self,
@@ -348,57 +357,11 @@ impl DensitySampler for BinarySampler {
         volume: DensityVolume,
         needed: &[u64],
     ) -> Result<(), SampleError> {
-        self.sample_binary(context, buffer, volume, usable_mask(needed, volume))
-    }
-}
-impl BinarySampler {
-    fn sample_binary(
-        &self,
-        context: &mut SamplerContext,
-        buffer: &mut [f32],
-        volume: DensityVolume,
-        needed: Option<&[u64]>,
-    ) -> Result<(), SampleError> {
         check_exact_buffer(buffer, volume)?;
-        // Vanilla reads a volume-sized temporary through every output index.
-        // Restrict this API to the valid equal-size case before invoking children.
-        sample_with(&*self.left, context, buffer, volume, needed)?;
-        // Preserve unshortcircuited bulk evaluation whenever runtime world-field
-        // or blender bindings are active: `BlendDensity` inherits its input's
-        // compile-time range, while a live blender can substitute values outside it.
-        let right_needed = if context.fields.has_active_overrides() {
-            None
-        } else {
-            match self.operation {
-                BinaryOp::Minimum { right_min } if right_min.is_finite() => {
-                    needed_where(buffer, volume, needed, |left| left > right_min)
-                }
-                BinaryOp::Maximum { right_max } if right_max.is_finite() => {
-                    needed_where(buffer, volume, needed, |left| left < right_max)
-                }
-                _ => None,
-            }
-        };
-        let effective_right = right_needed.as_deref().or(needed);
+        self.left.sample_needed(context, buffer, volume, needed)?;
         context.with_buffer(volume.size(), |context, right| {
-            sample_with(&*self.right, context, right, volume, effective_right)?;
-            match (self.operation, right_needed.is_some()) {
-                (BinaryOp::Minimum { right_min }, true) => {
-                    for (left, &right) in buffer.iter_mut().zip(right.iter()) {
-                        if *left > right_min && right < *left {
-                            *left = right;
-                        }
-                    }
-                }
-                (BinaryOp::Maximum { right_max }, true) => {
-                    for (left, &right) in buffer.iter_mut().zip(right.iter()) {
-                        if *left < right_max && right > *left {
-                            *left = right;
-                        }
-                    }
-                }
-                _ => self.operation.apply_bulk(buffer, right),
-            }
+            self.right.sample_needed(context, right, volume, needed)?;
+            self.operation.apply_bulk(buffer, right);
             Ok(())
         })
     }

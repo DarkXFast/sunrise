@@ -2781,6 +2781,8 @@ where
                         (min_z, wz)
                     };
                     let sx = dwx as usize;
+                    let sz = dwz as usize;
+                    let mut needed_mask = vec![0u64; sx * sz];
                     let mut remaining = sweeps.len();
                     let mut band_top = min + height;
                     let mut sample_failed = false;
@@ -2806,14 +2808,34 @@ where
                         if density_buf.len() < size {
                             density_buf.resize(size, 0.0);
                         }
-                        if final_density
-                            .sample_volume(
+                        let sample_res = if band_len <= 64 {
+                            let y_mask = if band_len == 64 {
+                                u64::MAX
+                            } else {
+                                (1u64 << band_len) - 1
+                            };
+                            needed_mask.fill(0);
+                            for col in &sweeps {
+                                if !col.done {
+                                    let lx = (col.x - dx0) as usize;
+                                    let lz = (col.z - dz0) as usize;
+                                    needed_mask[lx + lz * sx] = y_mask;
+                                }
+                            }
+                            final_density.sample_needed(
+                                &mut terrain_context,
+                                &mut density_buf[..size],
+                                density_volume,
+                                &needed_mask,
+                            )
+                        } else {
+                            final_density.sample_volume(
                                 &mut terrain_context,
                                 &mut density_buf[..size],
                                 density_volume,
                             )
-                            .is_err()
-                        {
+                        };
+                        if sample_res.is_err() {
                             sample_failed = true;
                             break;
                         }
@@ -2870,14 +2892,26 @@ where
                                 col.top = None;
                                 break;
                             };
-                            if final_density
-                                .sample_volume(
+                            let sample_res = if band_len <= 64 {
+                                let y_mask = if band_len == 64 {
+                                    u64::MAX
+                                } else {
+                                    (1u64 << band_len) - 1
+                                };
+                                final_density.sample_needed(
+                                    &mut terrain_context,
+                                    &mut density_buf[..sy],
+                                    col_volume,
+                                    &[y_mask],
+                                )
+                            } else {
+                                final_density.sample_volume(
                                     &mut terrain_context,
                                     &mut density_buf[..sy],
                                     col_volume,
                                 )
-                                .is_err()
-                            {
+                            };
+                            if sample_res.is_err() {
                                 col.top = None;
                                 break;
                             }
