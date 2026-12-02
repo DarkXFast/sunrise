@@ -41,8 +41,9 @@ Some of Sunrise's own settings are not extras, so every build has them:
   ([agent-control.md](agent-control.md)). A desktop build without the feature reads those two lines
   of the file and no other, and never writes it; a server reads them in every build.
 - Parallel Tick and the worker settings (workers, battery mode), which are speed-ups, each off by
-  default (Parallel Tick Off, the machine's worker count, battery mode off). Every build reads and
-  saves them as a build with the feature does. Every tick stays serial for now, whatever they say,
+  default (Parallel Tick Off, the machine's worker count, battery mode off). A desktop build without
+  the feature skips `sunrise-graphics.txt` and writes neither file, so it doesn't read or save them;
+  a dedicated server reads them in every build. Every tick stays serial for now, whatever they say,
   while typed hook dispatch is integrated (`sunrise_sim::parallel`): Parallel Tick,
   `SUNRISE_PARALLEL_TICK` and `sunrise-ctl parallel-tick` change nothing yet. A dedicated server
   takes the worker settings from `sunrise-graphics.txt`; its `parallelTick` line is read but not
@@ -82,8 +83,10 @@ Fullbright. A resource pack's core shaders (`assets/minecraft/shaders/core/`) ar
 mechanism and still apply in a build without the feature.
 
 `options_ui::sunrise_extras()` is a constant, `cfg!(feature = "sunrise-extras")`: a build without the
-feature has no switch to turn the extras on, and the code that reads their files, switches and launch
-arguments is not compiled into it (`#[cfg(feature = "sunrise-extras")]`). Where a branch picks between
+feature has no switch to turn the extras on, and the code that reads their files and switches is not
+compiled into it (`#[cfg(feature = "sunrise-extras")]`). `--pregen` is the exception: it is still
+parsed (`launch_options.rs`) and then cleared with a message, and `set_sunrise_commands` turns no
+command on. Where a branch picks between
 the extra and vanilla's behaviour, both sides compile and the constant leaves only one in the game.
 
 Tests that hold for one build only say so (`#[cfg(feature = "sunrise-extras")]` or its `not`): `cargo

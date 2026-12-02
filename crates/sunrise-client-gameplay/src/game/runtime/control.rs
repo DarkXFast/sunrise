@@ -669,9 +669,7 @@ impl crate::game::ClientGame<'_> {
                 Ok(Some(json!({ "ok": true, "sides": r.section_sides() })))
             }
             // Parallel Tick is a speed-up, not an extra, so only gpu-culling is refused here.
-            "gpu-culling" if words.len() > 1 && !sunrise_client::options_ui::sunrise_extras() => {
-                Err(extra_setter(words[0]).into())
-            }
+            _ if refuses_setter(&words) => Err(extra_setter(words[0]).into()),
             "parallel-tick" => {
                 use sunrise_client::graphics::ParallelTickMode as Mode;
                 match words.get(1).copied() {
@@ -1975,9 +1973,24 @@ fn extra_setter(command: &str) -> String {
     format!("{command} sets a Sunrise extra, and this build has none")
 }
 
+/// Whether `words` set an extra (`gpu-culling` with a value) in a build without them.
+fn refuses_setter(words: &[&str]) -> bool {
+    words.len() > 1 && words[0] == "gpu-culling" && !sunrise_client::options_ui::sunrise_extras()
+}
+
 #[cfg(test)]
 pub(in crate::game) mod tests {
     use super::*;
+
+    /// Without `sunrise-extras` only GPU culling's setter is refused; its report and Parallel Tick, a speed-up, are not.
+    #[test]
+    fn extra_setters_are_refused_only_without_extras() {
+        let without = !sunrise_client::options_ui::sunrise_extras();
+        assert_eq!(refuses_setter(&["gpu-culling", "off"]), without);
+        assert!(!refuses_setter(&["gpu-culling"]));
+        assert!(!refuses_setter(&["parallel-tick", "off"]));
+        assert!(extra_setter("gpu-culling").contains("a Sunrise extra"));
+    }
 
     #[test]
     fn the_title_takes_text_only_on_its_own_screens() {

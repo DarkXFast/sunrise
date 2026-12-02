@@ -716,7 +716,7 @@ jobs:
         run: |
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/ci/network_guard.c -o target/network_guard.so
           python3 tools/ci/run_test_binaries.py --jobs 3 --time-limits 2,5 --network-guard target/network_guard.so --no-data-skips -- cargo test $JOBS --profile test --workspace --lib --bins --tests
-      # The builds without Sunrise's extras (docs/forking.md): their tests named for the extras, and the two switch tests' Extras-off leg.
+      # The builds without Sunrise's extras (docs/forking.md), and both legs of the two switch tests, whose daily shards build without them.
       - name: Test the builds without Sunrise's extras
         id: no-extras-tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && (needs.changes.outputs.rust_required != 'false') && steps.core_build.outcome == 'success' }}
@@ -725,6 +725,10 @@ jobs:
           desktop="--no-default-features --features sunrise-client/client,sunrise-client/audio,sunrise-mod-host/client,sunrise-mod-host/audio,sunrise-client-gameplay/client"
           cargo test $JOBS --profile test $crates $desktop --lib -- extras every_server_build
           cargo test $JOBS --profile test $crates $desktop --lib -- --ignored --exact \
+            gfx::tests::sunrise_switches_are_read_only_with_extras \
+            game::client_side::native_shaders::tests::the_frame_and_pack_switches_are_read_only_with_extras
+          cargo test $JOBS --profile test -p sunrise-client-render -p sunrise-client-gameplay \
+            --features sunrise-client-render/sunrise-extras,sunrise-client-gameplay/sunrise-extras --lib -- --ignored --exact \
             gfx::tests::sunrise_switches_are_read_only_with_extras \
             game::client_side::native_shaders::tests::the_frame_and_pack_switches_are_read_only_with_extras
           cargo test $JOBS --profile test -p sunrise-client-render --test vanilla_settings

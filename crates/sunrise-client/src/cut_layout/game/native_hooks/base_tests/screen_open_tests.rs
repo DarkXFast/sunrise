@@ -1486,27 +1486,3 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
         drop(event_loop);
     });
 }
-
-/// Without `sunrise-extras` `sunrise-ctl` refuses GPU culling's setter and still sets Parallel Tick.
-#[cfg(not(feature = "sunrise-extras"))]
-#[test]
-fn a_build_without_extras_refuses_extra_setters_and_sets_parallel_tick() {
-    struct NoopLoop;
-    impl sunrise_client_gameplay::game::event_loop::EventLoopCtl for NoopLoop {
-        fn exit(&self) {}
-        fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-    }
-    crate::game::native_entity_refs::tests::with_client_game(|game| {
-        let (reply, _rx) = std::sync::mpsc::channel();
-        let error = game
-            .control_command("gpu-culling off", &reply, &NoopLoop)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("a Sunrise extra"), "{error}");
-        // Parallel Tick is a speed-up, which every build sets.
-        assert!(
-            game.control_command("parallel-tick off", &reply, &NoopLoop)
-                .is_ok()
-        );
-    });
-}
