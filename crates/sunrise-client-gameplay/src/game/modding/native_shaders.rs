@@ -126,14 +126,14 @@ pub(in crate::game) fn fingerprint(path: &Path) -> Option<u64> {
 mod tests {
     use super::{IrisCompat, fingerprint, follow_device, outcome, refused, remember};
 
-    /// Without `sunrise-extras` neither `SUNRISE_HDR_FRAME` nor `SUNRISE_SHADER_PACK` is read (in a child process).
-    #[cfg(not(feature = "sunrise-extras"))]
+    /// `SUNRISE_HDR_FRAME` and `SUNRISE_SHADER_PACK` are read only with `sunrise-extras` (in a child process).
     #[test]
-    fn a_build_without_extras_reads_no_frame_or_pack_switch() {
+    #[ignore = "daily"]
+    fn the_frame_and_pack_switches_are_read_only_with_extras() {
         if std::env::var_os("SUNRISE_HDR_FRAME").is_none() {
             let name = concat!(
                 module_path!(),
-                "::a_build_without_extras_reads_no_frame_or_pack_switch"
+                "::the_frame_and_pack_switches_are_read_only_with_extras"
             );
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -150,8 +150,10 @@ mod tests {
             assert!(status.success(), "the child with both switches set failed");
             return;
         }
-        assert!(!super::linear_frame_switch());
-        assert_eq!(crate::game::client_side::shader_packs::dev_pack(), None);
+        let on = sunrise_client::options_ui::sunrise_extras();
+        assert_eq!(super::linear_frame_switch(), on);
+        let pack = crate::game::client_side::shader_packs::dev_pack();
+        assert_eq!(pack, on.then_some("pack.zip"));
     }
     const ON: IrisCompat = IrisCompat::On;
 

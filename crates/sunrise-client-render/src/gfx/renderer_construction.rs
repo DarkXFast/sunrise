@@ -2048,8 +2048,10 @@ impl Renderer {
         // read them, so the pack loading keeps it (`follow_arena_layout`).
         // `SUNRISE_SHADER_PACK_WITHOUT=vertex-storage` takes reads away as for a pack
         // (`pack_post::Gpu::vertex_reads`).
-        let terrain_pages = flat::pages_readable(&adapter, &device)
-            && pack_post::Gpu::of(&adapter, device.features()).vertex_reads;
+        let terrain_pages = pack_terrain_reads(|| {
+            flat::pages_readable(&adapter, &device)
+                && pack_post::Gpu::of(&adapter, device.features()).vertex_reads
+        });
         let arena_storage = arena_storage(flat_wanted, pack_starts_wide && terrain_pages);
         // With a normal stream where the pack's per-section draws read no pages
         // (`follow_arena_layout`), as for the pack's taken to fit with it.

@@ -263,6 +263,19 @@ fn arena_pages_are_storage_only_while_flat_draws_or_a_pack_read_them() {
     assert_eq!(page(super::arena_storage(false, true)), 5592320);
 }
 
+/// Without `sunrise-extras` the renderer never asks the device, and so never reads `SUNRISE_SHADER_PACK_WITHOUT`.
+#[test]
+fn pack_terrain_reads_are_asked_only_with_extras() {
+    if crate::options_ui::sunrise_extras() {
+        assert!(super::pack_terrain_reads(|| true));
+        assert!(!super::pack_terrain_reads(|| false));
+    } else {
+        assert!(!super::pack_terrain_reads(|| panic!(
+            "asked the device without extras"
+        )));
+    }
+}
+
 /// No large translucent page starts to shrink until `SHRINK_SETTLE` after terrain
 /// last arrived, nor in a frame `compact_arena` copied in; terrain arriving after
 /// a try that found no room does not cut its `SHRINK_RETRY` short. Only starts
@@ -1654,8 +1667,7 @@ fn hand_depth_reset_scissor_bounds_clamps_and_falls_back() {
     );
 }
 
-/// The switches a build without `sunrise-extras` must not read, each with a value its reader acts on.
-#[cfg(not(feature = "sunrise-extras"))]
+/// Sunrise's switches, each with a value its reader acts on in a build with `sunrise-extras`.
 const EXTRAS_SWITCHES: &[(&str, &str)] = &[
     ("SUNRISE_FLAT_DRAWS", "1"),
     ("SUNRISE_HDR_OUTPUT", "pq"),
@@ -1673,10 +1685,10 @@ const EXTRAS_SWITCHES: &[(&str, &str)] = &[
     ("SUNRISE_VISBUFFER", "1"),
 ];
 
-/// Without `sunrise-extras` every reader ignores its switch (in a child process, so no other test sees them).
-#[cfg(not(feature = "sunrise-extras"))]
+/// Each reader takes its switch with `sunrise-extras` and ignores it without (in a child process, so no other test sees them).
 #[test]
-fn a_build_without_extras_reads_no_sunrise_switch() {
+#[ignore = "daily"]
+fn sunrise_switches_are_read_only_with_extras() {
     let Some(dir) = std::env::var_os("SUNRISE_EXTRAS_SWITCHES_DIR") else {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("display"), "on").unwrap();
@@ -1693,7 +1705,7 @@ fn a_build_without_extras_reads_no_sunrise_switch() {
         let shown = dir.path().to_str().unwrap();
         let name = concat!(
             module_path!(),
-            "::a_build_without_extras_reads_no_sunrise_switch"
+            "::sunrise_switches_are_read_only_with_extras"
         );
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1715,26 +1727,37 @@ fn a_build_without_extras_reads_no_sunrise_switch() {
         return;
     };
     assert!(std::path::Path::new(&dir).join("skin.png").is_file());
-    for (name, _) in EXTRAS_SWITCHES {
+    let on = crate::options_ui::sunrise_extras();
+    let shown = dir.to_str().unwrap();
+    for (name, value) in EXTRAS_SWITCHES {
         assert!(
             std::env::var_os(name).is_some(),
             "{name} is set in the child"
         );
-        assert_eq!(crate::options_ui::extras_env(name), None, "{name}");
-        assert_eq!(crate::options_ui::extras_env_os(name), None, "{name}");
+        let value = on.then(|| value.replace("{dir}", shown));
+        assert_eq!(crate::options_ui::extras_env(name), value, "{name}");
+        let value = value.map(std::ffi::OsString::from);
+        assert_eq!(crate::options_ui::extras_env_os(name), value, "{name}");
     }
     let info = adapter(wgpu::DeviceType::DiscreteGpu);
-    assert_eq!(super::flat::switch(), None);
-    assert!(!super::flat::for_vanilla(&info));
-    assert_eq!(super::flat::min_sections(&info), usize::MAX);
-    assert_eq!(super::hdr::offscreen_output(), None);
-    assert_eq!(super::hdr::offscreen_display().hdr, None);
-    assert_eq!(super::hdr::debug_switch(), None);
-    assert_eq!(super::cull::switch(), None);
-    assert!(!super::surface_setup::ray_query::requested());
-    assert_eq!(super::surface_setup::ray_query::ray_scene::reach(), 8);
+    assert_eq!(super::flat::switch(), on.then_some(true));
+    assert_eq!(super::flat::for_vanilla(&info), on);
+    assert_eq!(
+        super::flat::min_sections(&info),
+        if on { 0 } else { usize::MAX }
+    );
+    assert_eq!(super::hdr::offscreen_output().is_some(), on);
+    assert_eq!(super::hdr::offscreen_display().hdr, on.then_some(true));
+    assert_eq!(super::hdr::debug_switch().is_some(), on);
+    assert_eq!(super::cull::switch().as_deref(), on.then_some("all"));
+    assert_eq!(super::surface_setup::ray_query::requested(), on);
+    assert_eq!(
+        super::surface_setup::ray_query::ray_scene::reach(),
+        if on { 3 } else { 8 }
+    );
     let api = crate::graphics::GraphicsApi::Vulkan;
-    assert_eq!(api.with_env(), api);
-    assert!(crate::skins::offline_skin().is_none());
-    assert!(crate::skins::offline_cape().is_none());
+    let switched = crate::graphics::GraphicsApi::Dx12;
+    assert_eq!(api.with_env(), if on { switched } else { api });
+    assert_eq!(crate::skins::offline_skin().is_some(), on);
+    assert_eq!(crate::skins::offline_cape().is_some(), on);
 }

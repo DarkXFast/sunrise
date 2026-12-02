@@ -41,11 +41,14 @@ Some of Sunrise's own settings are not extras, so every build has them:
   ([agent-control.md](agent-control.md)). A desktop build without the feature reads those two lines
   of the file and no other, and never writes it; a server reads them in every build.
 - Parallel Tick and the worker settings (workers, battery mode), which are speed-ups, each off by
-  default (Parallel Tick Off, the machine's worker count, battery mode off). A server takes them from
-  `sunrise-graphics.txt`, and `SUNRISE_PARALLEL_TICK` and `sunrise-ctl parallel-tick` set Parallel
-  Tick, with or without the feature. On the desktop they are among the renderer overrides a
-  renderer-controls mod turns on (`Graphics::vanilla_effective`), which a build without the feature
-  takes none of, so there they stay at their defaults unless `SUNRISE_PARALLEL_TICK`, `sunrise-ctl
+  default (Parallel Tick Off, the machine's worker count, battery mode off). Every build reads and
+  saves them as a build with the feature does. Every tick stays serial for now, whatever they say,
+  while typed hook dispatch is integrated (`sunrise_sim::parallel`): Parallel Tick,
+  `SUNRISE_PARALLEL_TICK` and `sunrise-ctl parallel-tick` change nothing yet. A dedicated server
+  takes the worker settings from `sunrise-graphics.txt`; its `parallelTick` line is read but not
+  applied, and its status reports no Parallel Tick. On the desktop they are among the renderer
+  overrides a renderer-controls mod turns on (`Graphics::vanilla_effective`), which a build without
+  the feature takes none of, so there they stay at their defaults unless `sunrise-ctl
   parallel-tick` or `SUNRISE_WORKER_THREADS` set them.
 
 ## Modding and rendering
@@ -61,7 +64,7 @@ Some of Sunrise's own settings are not extras, so every build has them:
 | The anonymous "I'm playing" ping | crate `sunrise-heartbeat` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The performance overlay (frames per second, frame times and their graph) and its Performance Overlay row on Sunrise Settings' Gameplay page | crate `sunrise-perf-overlay` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | Sunrise's own settings: `sunrise-extras.txt` (every extra, PvP & HUD, the shader pack key K; not No AI and Agent Control) and `sunrise-graphics.txt` (far terrain, TAA, FXAA, HDR, shader packs, culling, budgets) | `settings.rs` (`Settings::load` and `save`), `extras.rs` (`Extras::vanilla`), `graphics.rs` (`Graphics::vanilla_effective`) | none applies: each stays at its vanilla value whatever the file says, no renderer override takes effect even with a renderer-controls mod linked, no shader pack runs, vanilla's graphics backend is options.txt's `preferredGraphicsBackend`, and the files stay on disk byte for byte, never written, for a build with the extras (`tests/vanilla_settings.rs`) |
-| Sunrise's own commands: `--pregen`, the Pregeneration setting and a server's `sunrise-pregen` (`/pregen`) | `cut_layout/game.rs` (`run_with`), `sunrise-command` (`vanilla::set_sunrise_commands`), `dedicated/mod.rs` | none: `--pregen` says it is ignored |
+| Sunrise's own commands: `--pregen`, the Pregeneration setting and a server's `sunrise-pregen` (`/pregen`) | `cut_layout/game.rs` (`run_with`), `sunrise-command` (`vanilla::set_sunrise_commands`), `dedicated/mod.rs` | none: `--pregen` is still parsed (`launch_options.rs`, which has no such feature), then cleared with a message, and `set_sunrise_commands` turns no command on |
 | Sunrise's switches: `SUNRISE_SHADER_PACK`, `SUNRISE_HDR_OUTPUT`, `SUNRISE_HDR_DISPLAY`, `SUNRISE_HDR_DEBUG`, `SUNRISE_HDR_FRAME`, `SUNRISE_FLAT_DRAWS`, `SUNRISE_VISBUFFER`, `SUNRISE_GPU_CULL`, `SUNRISE_RAY_TRACING`, `SUNRISE_RT_CHUNKS`, `SUNRISE_GRAPHICS_API`, `SUNRISE_OFFLINE_SKIN`, `SUNRISE_OFFLINE_SKIN_MODEL`, `SUNRISE_OFFLINE_CAPE` | `options_ui::extras_env` and `extras_env_os` (sunrise-client-render) | not read: the code that reads them is not compiled |
 | Sunrise's key (the shader pack toggle, K) | `extras.rs` (`KEYS`, `Extras::for_build`), `options_ui/layout.rs` (Key Binds), `shader_packs.rs` (`shader_pack_key_press`) | Key Binds lists no Sunrise key, Reset and Reset Keys bind none, and no key toggles a shader pack |
 | Renderer controls a renderer-controls mod sets (`apply_render_controls`) | `client_options_client.rs` | none takes effect |
