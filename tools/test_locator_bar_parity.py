@@ -24,13 +24,10 @@ import shutil
 import subprocess
 import sys
 
-try:
-    from . import lab, test_rust_parity as base
-    from .test_dedicated_server_parity import Server, free_port, wait_ticks
-except ImportError:
-    import lab
-    import test_rust_parity as base
-    from test_dedicated_server_parity import Server, free_port, wait_ticks
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base
+from tools.test_dedicated_server_parity import Server, free_port, wait_ticks
 
 NAME = 'locator-bar-parity'
 PROPERTIES = {
@@ -130,12 +127,12 @@ def ops_json():
     return json.dumps(entries, indent=2)
 
 
-def server_dir(directory, world=None):
+def server_dir(directory, world=None, *, properties=None):
     if directory.exists():
         shutil.rmtree(directory)
     directory.mkdir(parents=True)
     port = free_port()
-    props = dict(PROPERTIES, **{'server-port': str(port)})
+    props = {**PROPERTIES, **(properties or {}), 'server-port': str(port)}
     (directory / 'server.properties').write_text(''.join(f'{k}={v}\n' for k, v in props.items()),
                                                  encoding='iso-8859-1')
     (directory / 'eula.txt').write_text('eula=true\n')
@@ -187,11 +184,11 @@ class Client:
             self.process.kill()
 
 
-def generate_world(server_command, build):
+def generate_world(server_command, build, *, properties=None):
     """The flat world both servers load, made once by vanilla: players appear at its spawn itself
     (respawn_radius 0), on the ground at 0 -60 0, and the chunks around it are saved."""
     directory = build / 'generate'
-    server_dir(directory)
+    server_dir(directory, properties=properties)
     server = Server(server_command, directory, 'generate')
     try:
         server.wait_for(r'Done \(')
@@ -207,7 +204,7 @@ def generate_world(server_command, build):
     return directory / 'world'
 
 
-def run_side(label, server_command, client_command, build, world):
+def run_side(label, server_command, client_command, build, world, *, script=SCRIPT, step_ticks=None):
     directory = build / label
     port = server_dir(directory, world)
     out = build / f'{label}.txt'
@@ -219,7 +216,7 @@ def run_side(label, server_command, client_command, build, world):
             client = Client(client_command, port, out, log)
             joined = []
             try:
-                for step, console, actions in SCRIPT:
+                for step, console, actions in script:
                     client.tell(f'step {step}')
                     for command in console:
                         server.console(command)
@@ -232,7 +229,7 @@ def run_side(label, server_command, client_command, build, world):
                             joined.append(rest[0])
                         elif verb == 'quit':
                             joined.remove(rest[0])
-                    client.wait(server, joined, STEP_TICKS)
+                    client.wait(server, joined, (step_ticks or {}).get(step, STEP_TICKS))
                 client.end()
             finally:
                 client.kill()
@@ -259,7 +256,7 @@ def sides(name, binary=None):
                     lab.ROOT / 'mods/sunrise/src/test/java', '-cp', dependencies, '-d', classes, oracle],
                    cwd=lab.ROOT, check=True, capture_output=True)
     if binary is None:
-        subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client'], cwd=lab.ROOT,
+        subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME], cwd=lab.ROOT,
                        check=True, capture_output=True)
         import json
         metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
@@ -275,7 +272,7 @@ def sides(name, binary=None):
 VANILLA_ATTEMPTS = 5
 
 
-def one_player(name, script, shown, check, scope, step_seconds=4.0):
+def one_player(name, script, shown, check, scope, step_seconds=4.0, *, properties=None):
     """A harness of one player, Alice: on each server she joins, then runs `script`, a list of (step, client
     actions) that each last `step_seconds` of the server's time (20 ticks a second). The lines `shown(transcript)` keeps must match vanilla's exactly, and
     `check(vanilla's shown lines, vanilla's transcript)` returns why vanilla's run is no proof (the script did
@@ -285,7 +282,7 @@ def one_player(name, script, shown, check, scope, step_seconds=4.0):
 
     def run(label, server_command, world):
         directory = build / label
-        port = server_dir(directory, world)
+        port = server_dir(directory, world, properties=properties)
         out = build / f'{label}.txt'
         out.unlink(missing_ok=True)
         server = Server(server_command, directory, label)
@@ -312,7 +309,7 @@ def one_player(name, script, shown, check, scope, step_seconds=4.0):
             raise AssertionError(f'{label}: the client wrote no transcript (see {build}/{label}-client.log)')
         return out.read_text(encoding='utf-8').splitlines()
 
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, properties=properties)
     # Vanilla's run is the specification only when `check` accepts it. On a loaded machine a real-time step can
     # miss its moment (a bobber that lands before the armor stand is there), so a run it rejects is made again,
     # up to VANILLA_ATTEMPTS times, before Sunrise's is compared with it; Sunrise's run is never retried.
