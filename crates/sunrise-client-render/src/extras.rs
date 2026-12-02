@@ -12,8 +12,7 @@ pub const SHADER_PACK_KEY: &str = "sunrise.shader_pack_key";
 /// Sunrise's own key bindings and their captions, in the order Controls -> Key Binds lists
 /// them under its "Sunrise" category, after vanilla's: the same bindings the Gameplay page sets.
 pub const KEYS: [(&str, &str); 1] = [(SHADER_PACK_KEY, "sunrise.extras.shader_pack_key")];
-/// Sunrise's own keys this build has: [`KEYS`], or none in a game built without `sunrise-extras`,
-/// whose Key Binds lists only vanilla's and the mods' keys.
+/// Sunrise's own keys in this build: [`KEYS`], or none without `sunrise-extras`.
 pub fn keys() -> &'static [(&'static str, &'static str)] {
     if crate::options_ui::sunrise_extras() {
         &KEYS
@@ -130,10 +129,7 @@ fn bool_text(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 impl Extras {
-    /// What a game built without `sunrise-extras` uses, whatever the file says: every extra off,
-    /// no key of its own (not even the shader pack toggle), and the file never written.
-    /// This build's defaults: [`Self::default`], or [`Self::vanilla`] in a game built without
-    /// `sunrise-extras`, so a reset there never binds a Sunrise key.
+    /// This build's defaults: [`Self::default`], or [`Self::vanilla`] without `sunrise-extras`.
     pub fn for_build() -> Self {
         if crate::options_ui::sunrise_extras() {
             Self::default()
@@ -141,6 +137,7 @@ impl Extras {
             Self::vanilla()
         }
     }
+    /// The extras of a build without `sunrise-extras`: all off, no Sunrise key, the file never written.
     pub fn vanilla() -> Self {
         Self {
             shader_pack_key: "key.keyboard.unknown".into(),
@@ -148,9 +145,7 @@ impl Extras {
             ..Self::default()
         }
     }
-    /// [`Self::vanilla`] with No AI and Agent Control from `text` (a `sunrise-extras.txt`). Agent
-    /// control and its off switch are not extras: every build has them (docs/agent-control.md),
-    /// so a game built without `sunrise-extras` takes these two lines of the file and no other.
+    /// [`Self::vanilla`] with No AI and Agent Control from `text`, which every build has (docs/agent-control.md).
     pub fn vanilla_with_agent_lines(text: &str) -> Self {
         let read = Self::parse(text);
         Self {
@@ -270,8 +265,7 @@ impl Extras {
             _ => return None,
         })
     }
-    /// Puts Sunrise's own key `name` back to this build's default ([`Self::for_build`]); false for
-    /// another name.
+    /// Puts Sunrise's own key `name` back to this build's default; false for another name.
     pub fn reset_key(&mut self, name: &str) -> bool {
         match Self::for_build().key(name) {
             Some(default) => self.set_key(name, default.to_owned()),

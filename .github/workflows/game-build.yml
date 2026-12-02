@@ -379,7 +379,6 @@ jobs:
           set -euo pipefail
           # After the client is packaged: target/release/sunrise-client is rebuilt without the audio and
           # controllers features, so it needs neither libasound nor libudev (minimal server images lack them).
-          # With `sunrise-extras`: the released server keeps /pregen and the other extras a server has (docs/forking.md).
           cargo build --release --locked --timings ${TARGET:+--target "$TARGET"} -p sunrise-game --no-default-features --features sunrise-extras --bin sunrise-client
           cargo run --locked -p xtask -- package-server "$BIN/sunrise-client" "dist/${{ matrix.server_dir }}"
           folder="dist/${{ matrix.server_dir }}"

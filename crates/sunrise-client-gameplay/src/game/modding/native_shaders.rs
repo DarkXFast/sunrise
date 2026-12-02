@@ -90,7 +90,7 @@ impl NativeShaders {
 
 /// `SUNRISE_HDR_FRAME=float`: the frame is float where the renderer is made with no pack picked,
 /// one refused, or one asking for Sunrise's HDR, as HDR without a pack is
-/// (`PickedPack::hdr_float`). A Sunrise switch: a game built without `sunrise-extras` reads none.
+/// (`PickedPack::hdr_float`).
 pub(in crate::game) fn linear_frame_switch() -> bool {
     sunrise_client_render::options_ui::extras_env("SUNRISE_HDR_FRAME").is_some_and(|v| v == "float")
 }
@@ -126,8 +126,7 @@ pub(in crate::game) fn fingerprint(path: &Path) -> Option<u64> {
 mod tests {
     use super::{IrisCompat, fingerprint, follow_device, outcome, refused, remember};
 
-    /// A game built without `sunrise-extras` reads neither `SUNRISE_HDR_FRAME` nor
-    /// `SUNRISE_SHADER_PACK`: in a child process with both set, so no other test sees them.
+    /// Without `sunrise-extras` neither `SUNRISE_HDR_FRAME` nor `SUNRISE_SHADER_PACK` is read (in a child process).
     #[cfg(not(feature = "sunrise-extras"))]
     #[test]
     fn a_build_without_extras_reads_no_frame_or_pack_switch() {

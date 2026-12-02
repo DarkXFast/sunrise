@@ -277,10 +277,7 @@ impl Settings {
             .map_or(-1, |i| i as i32)
     }
     pub fn load(path: &Path) -> Self {
-        // A game built without `sunrise-extras` reads neither of the Extras' own files (the Extras
-        // and the graphics), but for No AI and Agent Control, which every build has: each stays
-        // at its vanilla value, and the files stay on disk as they are for a build with the
-        // extras (`save` leaves them too). The mod list is read below in every build.
+        // Without `sunrise-extras` the Extras' files give only No AI and Agent Control, and stay as they are.
         let own = path
             .parent()
             .filter(|_| crate::options_ui::sunrise_extras());
@@ -326,8 +323,6 @@ impl Settings {
             None => crate::extras::Extras::default(),
         };
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
-        // The mod list (which mods are on, and their keys) is the mod platform's, not an extra: every build that can
-        // load mods reads it, with or without `sunrise-extras` (docs/forking.md).
         let mods = path
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
@@ -352,8 +347,7 @@ impl Settings {
                 ..Self::default()
             },
         };
-        // Without `sunrise-extras` vanilla's backend choice is options.txt's, as in vanilla:
-        // `sunrise-graphics.txt`, where a build with the extras keeps it, is not read.
+        // Without `sunrise-extras` the backend is options.txt's, as in vanilla.
         if !crate::options_ui::sunrise_extras() {
             settings.sunrise.api = match settings.file.name("preferredGraphicsBackend").as_str() {
                 "opengl" => crate::graphics::GraphicsApi::OpenGl,
@@ -685,8 +679,7 @@ impl Settings {
     }
     /// Pure state update for the startup effective-mod gate (no process-global side effects).
     pub fn gate_render_overrides(&mut self, active: bool) {
-        // A game built without `sunrise-extras` takes no renderer override, even from a fork
-        // that links a renderer-controls mod.
+        // Without `sunrise-extras` no renderer override applies, even with a renderer-controls mod.
         let active = active && crate::options_ui::sunrise_extras();
         self.render_overrides_active = active;
         if active {
@@ -714,8 +707,7 @@ impl Settings {
         if let Err(e) = fs::write(path, self.serialize()) {
             log::warn!("Sunrise: options.txt is not saved: {e}");
         }
-        // The mod list is the mod platform's, so every build writes it; the Extras' and the graphics files only a
-        // build with `sunrise-extras` writes, so without it they stay as they are.
+        // Every build writes the mod list; only a build with `sunrise-extras` writes the Extras' files.
         if let Some(dir) = path.parent() {
             let shared = crate::logging::shared_dir(dir);
             if let Err(e) = self.mods.save(&shared) {

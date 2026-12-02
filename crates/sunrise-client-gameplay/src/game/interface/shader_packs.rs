@@ -291,8 +291,7 @@ pub(in crate::game::client_side) fn write_shader_options(options: &ShaderOptions
 }
 
 /// The pack that runs over the world ("": none): `SUNRISE_SHADER_PACK`, else the pick
-/// (`active_pack`). A game built without `sunrise-extras` reads neither: shader packs change the
-/// picture, so they are an extra (docs/forking.md).
+/// (`active_pack`).
 pub(in crate::game::client_side) fn dev_pack() -> Option<&'static str> {
     static DEV_PACK: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     DEV_PACK.get_or_init(env_pack).as_deref()

@@ -142,14 +142,7 @@ state-digest = ["sunrise-gameplay/state-digest"]
 # Sound output. Without it the program links no libasound on
 # Linux: the server build (`--no-default-features`, released as sunrise-engine; docs/server.md).
 audio = ["client", "sunrise-client-gameplay/audio"]
-# Sunrise's own extras over the vanilla game, chosen when the game is compiled (docs/forking.md):
-# Sunrise's settings and their files, keys, launch arguments, environment switches, sunrise-ctl
-# setters, commands (/pregen) and renderer overrides, and Play with Friends. Players always get
-# them; there is no switch. A server can have them too: it does not need `client`, and the
-# released server is built with them. `grep -rn sunrise-extras crates/` lists every place it
-# gates. Parallel Tick and the worker settings are speed-ups, not extras: every build has them, off
-# by default. Without it the game is vanilla's plus the mod platform: CI builds the default and the
-# vanilla game the parity harnesses test (`--no-default-features --features audio`, tools/lab.py VANILLA_GAME).
+# Sunrise's own extras, chosen when the game is compiled (docs/forking.md); the parity harnesses test the game without them (tools/lab.py VANILLA_GAME).
 sunrise-extras = [
     "friends",
     "sunrise-client-gameplay?/sunrise-extras",

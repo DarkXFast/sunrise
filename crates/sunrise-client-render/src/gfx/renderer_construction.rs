@@ -2204,7 +2204,7 @@ impl Renderer {
         });
         // SUNRISE_GPU_CULL=0 turns occlusion culling off, `all` culls every
         // frame however few its draws and little it hides, `shader` tests in
-        // the shader as on Metal (A/B checks); none without `sunrise-extras` (`cull::switch`).
+        // the shader as on Metal (A/B checks).
         let cull_env = cull::switch().ok_or(());
         let adapter_info = adapter.get_info();
         let cull = cull::Cull::supported(&adapter, &device)

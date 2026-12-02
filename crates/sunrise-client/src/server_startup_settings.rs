@@ -24,8 +24,7 @@ pub(super) fn load(path: &Path) -> (SimSettings, Workers) {
     const EXTRAS: &str = "sunrise-extras.txt";
     const GRAPHICS: &str = "sunrise-graphics.txt";
     let parent = path.parent();
-    // Every build reads both files: a server's settings in them (Parallel Tick, the worker
-    // settings, No AI and Agent Control) are not extras (docs/forking.md).
+    // Every build reads both files: none of a server's settings in them is an extra (docs/forking.md).
     let extras = parent.map_or_else(String::new, |dir| match engine::read(&dir.join(EXTRAS)) {
         Ok(None) => String::new(),
         Ok(Some(read)) => {
@@ -233,8 +232,7 @@ mod tests {
         (dir, path)
     }
 
-    /// Every server build takes both files: Parallel Tick and the worker settings are speed-ups,
-    /// and No AI and Agent Control are agent control's, none of them an extra.
+    /// Every server build takes its speed-ups and agent settings from both files.
     #[test]
     fn every_server_build_reads_its_speed_ups_and_agent_settings() {
         let (_dir, path) = extras_folder();

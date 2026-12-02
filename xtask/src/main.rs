@@ -7,8 +7,7 @@
 //! from their own copy. .github/workflows/release.yml makes the release folders with it.
 //!
 //! `package-server ENGINE OUTDIR`: a server folder (docs/server.md): the server build of the game
-//! (`cargo build --release -p sunrise-game --no-default-features --features sunrise-extras`, without sound
-//! or controllers)
+//! (`cargo build --release -p sunrise-game --no-default-features --features sunrise-extras`, without sound or controllers)
 //! as sunrise-engine, with sunrise-prepare and sunrise-server from beside it and the same sources.
 //!
 //! `tokens`: writes `crates/sunrise-theme/tokens.css`, the design tokens of `crates/sunrise-theme` as CSS

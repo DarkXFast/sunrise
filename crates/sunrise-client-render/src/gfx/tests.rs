@@ -1654,8 +1654,7 @@ fn hand_depth_reset_scissor_bounds_clamps_and_falls_back() {
     );
 }
 
-/// Each renderer and launcher switch a game built without `sunrise-extras` must not read, with a
-/// value that changes what its reader gives (`{dir}`: a folder of files the switch can name).
+/// The switches a build without `sunrise-extras` must not read, each with a value its reader acts on.
 #[cfg(not(feature = "sunrise-extras"))]
 const EXTRAS_SWITCHES: &[(&str, &str)] = &[
     ("SUNRISE_FLAT_DRAWS", "1"),
@@ -1674,8 +1673,7 @@ const EXTRAS_SWITCHES: &[(&str, &str)] = &[
     ("SUNRISE_VISBUFFER", "1"),
 ];
 
-/// A game built without `sunrise-extras` reads none of Sunrise's switches: in a child process
-/// with every one set (so no other test sees them), each reader gives what it gives unset.
+/// Without `sunrise-extras` every reader ignores its switch (in a child process, so no other test sees them).
 #[cfg(not(feature = "sunrise-extras"))]
 #[test]
 fn a_build_without_extras_reads_no_sunrise_switch() {

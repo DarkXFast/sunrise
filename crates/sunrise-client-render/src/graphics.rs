@@ -299,8 +299,7 @@ impl GraphicsApi {
             .into_iter()
             .find(|api| api.name().eq_ignore_ascii_case(s.trim()))
     }
-    /// `SUNRISE_GRAPHICS_API` (auto, vulkan, dx12 or opengl) if set, else the setting. A Sunrise
-    /// switch: a game built without `sunrise-extras` takes the setting (options.txt's backend).
+    /// `SUNRISE_GRAPHICS_API` (auto, vulkan, dx12 or opengl) if set, else the setting.
     pub fn with_env(self) -> Self {
         crate::options_ui::extras_env("SUNRISE_GRAPHICS_API")
             .and_then(|v| Self::from_name(&v))
@@ -913,9 +912,7 @@ impl Graphics {
     /// Effective graphics settings when no extended renderer-controls mod is active:
     /// vanilla-exact defaults for every non-vanilla option, while preserving vanilla's
     /// `preferredGraphicsBackend` (`api`), staying shader-pack settings (`shader_pack`,
-    /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines. A game built without
-    /// `sunrise-extras` keeps no shader pack: shader packs change the picture, so they are an
-    /// extra (docs/forking.md); a resource pack's core shaders still apply, as in vanilla.
+    /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines.
     pub fn vanilla_effective(saved: &Self) -> Self {
         let mut g = Self::default();
         g.copy_vanilla_fields_from(saved);

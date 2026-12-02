@@ -53,8 +53,7 @@ pub(in crate::gfx) fn quad_indices(device: &wgpu::Device, quads: u32) -> wgpu::B
     })
 }
 
-/// Whether the player asked for ray tracing (the device needs the feature from its creation). A
-/// Sunrise switch: a game built without `sunrise-extras` never asks.
+/// Whether the player asked for ray tracing (the device needs the feature from its creation).
 pub(in crate::gfx) fn requested() -> bool {
     asked(crate::options_ui::extras_env("SUNRISE_RAY_TRACING").as_deref())
 }

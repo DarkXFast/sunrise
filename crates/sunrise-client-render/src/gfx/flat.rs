@@ -183,13 +183,12 @@ pub const MIN_SECTIONS: usize = 1600;
 /// enough for an index page. A shader pack's terrain draws flat wherever they
 /// do, since only there does it read each quad's face normal and `mc_Entity`;
 /// frames without one draw flat only where `for_vanilla` says.
-/// `SUNRISE_FLAT_DRAWS=1` draws every frame flat, `0` none ([`switch`]).
+/// `SUNRISE_FLAT_DRAWS=1` draws every frame flat, `0` none.
 pub fn wanted(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     switch() != Some(false) && supported(adapter, device)
 }
 
-/// `SUNRISE_FLAT_DRAWS`: `Some(true)` for `1`, `Some(false)` for `0`. A Sunrise switch, so a game
-/// built without `sunrise-extras` reads none and draws as the adapter decides.
+/// `SUNRISE_FLAT_DRAWS` (`1` or `0`), which a build without `sunrise-extras` doesn't read.
 pub(crate) fn switch() -> Option<bool> {
     match crate::options_ui::extras_env("SUNRISE_FLAT_DRAWS").as_deref() {
         Some("1") => Some(true),
@@ -198,11 +197,7 @@ pub(crate) fn switch() -> Option<bool> {
     }
 }
 
-/// The fewest listed sections a frame without a shader pack's terrain draws flat at: 0 (every
-/// frame) on Metal, whose per-section path drops cutout leaves and whose cave culling can drop the
-/// count below `MIN_SECTIONS` on a normal view, on the drivers [`for_vanilla`] names and with
-/// `SUNRISE_FLAT_DRAWS=1`; `MIN_SECTIONS` where only multi-draw is emulated; never elsewhere, where
-/// only a shader pack's terrain and shadow pass draw flat.
+/// The fewest listed sections a frame without a pack's terrain draws flat at (Metal's per-section path drops cutout leaves).
 pub(crate) fn min_sections(info: &wgpu::AdapterInfo) -> usize {
     if is_broken_intel_vulkan(info)
         || is_adreno_dx12(info)

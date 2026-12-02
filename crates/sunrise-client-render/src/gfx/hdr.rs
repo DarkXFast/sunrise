@@ -67,8 +67,7 @@ fn pick(caps: &wgpu::SurfaceCapabilities, only: Option<&str>) -> Option<Output> 
         .find(|o| caps.color_spaces(o.format()).contains(o.space()))
 }
 /// The HDR output an offscreen renderer (`--offscreen`) offers: it has no display to ask, so
-/// only the one `SUNRISE_HDR_OUTPUT` names, for HDR screenshots without an HDR display (none in a
-/// game built without `sunrise-extras`).
+/// only the one `SUNRISE_HDR_OUTPUT` names, for HDR screenshots without an HDR display.
 pub fn offscreen_output() -> Option<Output> {
     named(crate::options_ui::extras_env("SUNRISE_HDR_OUTPUT").as_deref())
 }

@@ -1,8 +1,4 @@
-//! A game built without `sunrise-extras` (`cargo test -p sunrise-client-render`) applies neither of
-//! the Extras' own settings files, runs no shader pack and takes no renderer override, and leaves
-//! those files byte for byte, while it still reads and saves the mod platform's mod list (which mods
-//! are on, and their keys); a game built with them (`--features sunrise-extras`) applies the same
-//! files. Each build runs its own test.
+//! Without `sunrise-extras` the Extras' files don't apply and stay byte for byte; with it they apply (docs/forking.md).
 use std::{fs, path::Path};
 
 use sunrise_client_render::{
@@ -34,8 +30,7 @@ fn every_extra_changed() -> String {
         .collect()
 }
 
-/// Graphics that change the picture and the speed paths, away from every default it can, with a
-/// shader pack picked.
+/// Graphics changed from every default it can, with a shader pack picked.
 fn every_graphic_changed() -> Graphics {
     let mut g = Graphics::default();
     g.cave_culling = !g.cave_culling;
@@ -182,8 +177,7 @@ fn an_extras_build_applies_both_files() {
     assert_eq!(e.music_off, ["minecraft:music.menu"]);
     assert_eq!(*e, Extras::parse(&every_extra_changed()));
     assert!(settings.mods.enabled.contains("examplemod"));
-    // With a renderer-controls mod, the saved graphics take effect; without one, only the
-    // vanilla fields and the shader pack stay.
+    // With a renderer-controls mod the saved graphics apply; without one only vanilla's fields and the pack stay.
     settings.apply_render_override_gate(true);
     let g = &settings.sunrise;
     let changed = every_graphic_changed();

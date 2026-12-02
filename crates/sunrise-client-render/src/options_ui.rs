@@ -47,17 +47,11 @@ fn tr(key: &str) -> Text {
     Text::translate(key, &[])
 }
 
-/// Whether this game is built with the `sunrise-extras` feature (docs/forking.md), a choice made
-/// when it is compiled: there is no switch to turn it on or off. A game built without it has
-/// vanilla's Telemetry Data slot on the Options screen instead of Sunrise Settings, its Credits &
-/// Attribution names the official build, and it has none of Sunrise's own settings, keys, launch
-/// arguments, environment switches or `sunrise-ctl` setters (`Settings::load`).
+/// Whether this game is built with the `sunrise-extras` feature, fixed when it is compiled (docs/forking.md).
 pub const fn sunrise_extras() -> bool {
     cfg!(feature = "sunrise-extras")
 }
-/// A Sunrise environment switch (`SUNRISE_FLAT_DRAWS`, `SUNRISE_HDR_*`, `SUNRISE_GPU_CULL` ...):
-/// its value in a game built with `sunrise-extras`. A game built without it has no code that reads
-/// one (docs/forking.md).
+/// A Sunrise environment switch's value, read only in a build with `sunrise-extras` (docs/forking.md).
 #[cfg(feature = "sunrise-extras")]
 pub fn extras_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -1408,15 +1402,11 @@ pub enum Page {
 }
 
 impl Page {
-    /// Whether this page is the mod platform's (the Mods screen and a mod's own pages), which is not
-    /// an extra: a game built without `sunrise-extras` still loads mods. A page a Sunrise crate adds
-    /// (`Page::Added`, `sunrise_hooks::pages`) is not a mod's, so it is an extra.
+    /// Whether this page is the mod platform's (Mods and a mod's own pages), which every build has.
     pub fn is_mod_platform(self) -> bool {
         matches!(self, Page::Mods | Page::NativeMod(_))
     }
-    /// Whether vanilla's Options has this page. A game built without `sunrise-extras` opens no
-    /// other page but the mod platform's ([`Self::is_mod_platform`]): the rest are Sunrise's extras
-    /// (its settings, shader packs, HDR calibration, music).
+    /// Whether vanilla's Options has this page; without `sunrise-extras` only these and the mod platform's open.
     pub fn is_vanilla(self) -> bool {
         matches!(
             self,
@@ -7569,9 +7559,7 @@ mod tests {
         }
     }
 
-    /// A game built without `sunrise-extras` keeps the mod platform's Mods button on Options, with
-    /// vanilla's greyed Telemetry Data where Sunrise Settings is, and a page a Sunrise crate adds
-    /// (`Page::Added`) is an extra, not the mod platform's.
+    /// Without `sunrise-extras` Options keeps Mods and greys Telemetry Data, and `Page::Added` is an extra.
     #[cfg(not(feature = "sunrise-extras"))]
     #[test]
     fn a_build_without_extras_keeps_the_mods_button_and_has_no_sunrise_settings() {
@@ -7598,8 +7586,7 @@ mod tests {
         assert!(!Page::Added(0).is_mod_platform());
     }
 
-    /// A game built without `sunrise-extras` has no key of Sunrise's own: Key Binds lists none and
-    /// no Sunrise category, and neither Reset Keys nor a key reset binds the shader pack toggle.
+    /// Without `sunrise-extras` Key Binds lists no Sunrise key, and no reset binds the shader pack toggle.
     #[cfg(not(feature = "sunrise-extras"))]
     #[test]
     fn a_build_without_extras_lists_and_binds_no_sunrise_key() {

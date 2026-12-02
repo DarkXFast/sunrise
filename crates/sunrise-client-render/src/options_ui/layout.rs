@@ -175,8 +175,7 @@ impl OptionsUi {
                     ("sunrise.pages.open.mods", Some(Page::Mods)),
                     ("options.credits_and_attribution", Some(Page::Credits)),
                 ];
-                // sunrise-extras: without it, vanilla's Telemetry Data (greyed: nothing is sent)
-                // instead of Sunrise Settings. Mods stays: the mod platform is not an extra.
+                // Without sunrise-extras, vanilla's greyed Telemetry Data stands for Sunrise Settings; Mods stays.
                 let plain;
                 let entries: &[_] = if sunrise_extras() {
                     &entries
@@ -391,7 +390,7 @@ impl OptionsUi {
                     rows.end(&mut out, y);
                 }
                 // Sunrise's own keys, under a category of their own after vanilla's: the same
-                // bindings the Gameplay page sets. A game built without `sunrise-extras` has none.
+                // bindings the Gameplay page sets.
                 let sunrise: Vec<_> = crate::extras::keys()
                     .iter()
                     .filter(|(_, caption)| {

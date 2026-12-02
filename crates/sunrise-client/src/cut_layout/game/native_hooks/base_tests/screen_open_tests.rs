@@ -1387,7 +1387,6 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
             assert_eq!(game.test_parent_stack_len(), 1);
 
             // Deferred save while on Screen::Mod: apply_render_controls marks dirty instead of saving per step.
-            // A build without `sunrise-extras` takes no render control: nothing changes or waits to be saved.
             let mut change = RenderControlsChange::default();
             change.sky = Some(false);
             let sky = game.client.settings.sunrise.sky;
@@ -1488,8 +1487,7 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
     });
 }
 
-/// A game built without `sunrise-extras` refuses `sunrise-ctl` setting an extra (GPU culling),
-/// before it looks for a renderer, and sets Parallel Tick, a speed-up every build has.
+/// Without `sunrise-extras` `sunrise-ctl` refuses GPU culling's setter and still sets Parallel Tick.
 #[cfg(not(feature = "sunrise-extras"))]
 #[test]
 fn a_build_without_extras_refuses_extra_setters_and_sets_parallel_tick() {

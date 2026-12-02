@@ -668,8 +668,7 @@ impl crate::game::ClientGame<'_> {
                 }
                 Ok(Some(json!({ "ok": true, "sides": r.section_sides() })))
             }
-            // An extra's setting: a build without `sunrise-extras` reports it and sets nothing.
-            // Parallel Tick is a speed-up, not an extra, so every build sets it.
+            // Parallel Tick is a speed-up, not an extra, so only gpu-culling is refused here.
             "gpu-culling" if words.len() > 1 && !sunrise_client::options_ui::sunrise_extras() => {
                 Err(extra_setter(words[0]).into())
             }
@@ -1287,8 +1286,7 @@ impl crate::game::ClientGame<'_> {
                     "agent" => Page::Agent,
                     other => return Err(format!("unknown options page {other}").into()),
                 };
-                // The extras' pages a build without `sunrise-extras` hides stay closed to agents too; the
-                // mod platform's pages are not extras.
+                // The extras' pages a build without them hides stay closed to agents too.
                 if !sunrise_client::options_ui::sunrise_extras()
                     && !page.is_vanilla()
                     && !page.is_mod_platform()
@@ -1972,8 +1970,7 @@ use sunrise_gameplay_common::game::memory_common::MemoryCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 
-/// What `sunrise-ctl` hears when it sets one of Sunrise's own settings (`command`) in a game built
-/// without `sunrise-extras`, which has none of them.
+/// What `sunrise-ctl` hears when it sets an extra (`command`) in a build without them.
 fn extra_setter(command: &str) -> String {
     format!("{command} sets a Sunrise extra, and this build has none")
 }

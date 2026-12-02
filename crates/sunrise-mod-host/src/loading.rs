@@ -136,14 +136,13 @@ fn record_in_level_mods(manifest: &Manifest) -> bool {
     !(manifest.builtin && manifest.side == Side::Client)
 }
 
+/// Without `sunrise-extras` no opt-in carries over (docs/forking.md).
+#[cfg(not(feature = "sunrise-extras"))]
+fn carry_legacy_builtin_opt_ins(_: &Path, _: &[BuiltInMod], _: &mut mod_list::ModList) {}
 /// Carry over an existing player's explicit opt-in from any built-in mod's
 /// `legacy_enabled_from` entries when `sunrise-mods.txt` has no explicit preference
 /// for that mod yet, persisting the preference once. Fresh installs and explicit
-/// `mod.<id>:false` lines stay off. The opt-ins were Sunrise's own settings, so a game built
-/// without `sunrise-extras`, which reads none of their files, carries none (docs/forking.md).
-#[cfg(not(feature = "sunrise-extras"))]
-fn carry_legacy_builtin_opt_ins(_: &Path, _: &[BuiltInMod], _: &mut mod_list::ModList) {}
-/// See the other `carry_legacy_builtin_opt_ins`.
+/// `mod.<id>:false` lines stay off.
 #[cfg(feature = "sunrise-extras")]
 fn carry_legacy_builtin_opt_ins(
     game_dir: &Path,
@@ -628,8 +627,7 @@ mod tests {
     }
     const LEGACY_PROBE: &str = "id='sunrise_probe'\nname='Probe'\nversion='0.1.0'\nside='client'\nbuiltin=true\ndefault_enabled=false\nlegacy_enabled_from=[{file='sunrise-extras.txt',key='flagA'},{file='sunrise-extras.txt',key='flagB'}]\n";
 
-    /// A game built without `sunrise-extras` reads none of Sunrise's own files, so an opt-in
-    /// there carries over to no built-in mod and `sunrise-mods.txt` is not written.
+    /// Without `sunrise-extras` no opt-in carries over and `sunrise-mods.txt` is not written.
     #[cfg(not(feature = "sunrise-extras"))]
     #[test]
     fn a_build_without_extras_carries_no_legacy_opt_in() {
