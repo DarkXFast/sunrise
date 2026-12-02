@@ -1387,6 +1387,30 @@ impl ServerGame<'_> {
                         Ok(())
                     })?;
                 }
+                "random_tick" => {
+                    // Random-tick one position N times through the real
+                    // Behaviours::random_tick path (block then fluid), with the
+                    // level's seeded random after a sync_randoms step.
+                    let [x, y, z] =
+                        std::array::from_fn(|i| op["pos"][i].as_i64().unwrap_or(0) as i32);
+                    let at = sunrise_core::position::BlockPos::new(x, y, z);
+                    let n = op["n"].as_u64().unwrap_or(1);
+                    for _ in 0..n {
+                        self.with_level_access(false, |b, level, ticks| {
+                            b.random_tick(level, ticks, at)
+                        });
+                    }
+                    let _ = self.server_process_level_events();
+                    if op["record"].as_bool() == Some(true) {
+                        let record = json!({
+                            "cmd": "#random_tick",
+                            "messages": [],
+                            "results": [],
+                        });
+                        out.push_str(&record.to_string());
+                        out.push('\n');
+                    }
+                }
                 "crafter_tick" => {
                     let [x, y, z] =
                         std::array::from_fn(|i| op["pos"][i].as_i64().unwrap_or(0) as i32);

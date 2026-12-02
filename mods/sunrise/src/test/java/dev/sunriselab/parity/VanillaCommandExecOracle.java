@@ -1290,6 +1290,24 @@ public final class VanillaCommandExecOracle {
                         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(),
                             net.minecraft.world.InteractionHand.MAIN_HAND, hit);
                     }
+                    case "random_tick" -> {
+                        // Random-tick one position N times through the real
+                        // BlockState.randomTick path, with the oracle's seeded
+                        // level random after a sync_randoms step.
+                        var p = op.getAsJsonArray("pos");
+                        var at = new net.minecraft.core.BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
+                        int n = op.has("n") ? op.get("n").getAsInt() : 1;
+                        for (int i = 0; i < n; i++) {
+                            level.getBlockState(at).randomTick(level, at, level.getRandom());
+                        }
+                        if (op.has("record") && op.get("record").getAsBoolean()) {
+                            JsonObject record = new JsonObject();
+                            record.addProperty("cmd", "#random_tick");
+                            record.add("messages", new JsonArray());
+                            record.add("results", new JsonArray());
+                            out.append(gson.toJson(record)).append('\n');
+                        }
+                    }
                     case "crafter_tick" -> {
                         JsonArray p = op.getAsJsonArray("pos");
                         BlockPos pos = new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
