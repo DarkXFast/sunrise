@@ -19,7 +19,7 @@ use sunrise_client::gfx::PreparedTextures;
 #[cfg(feature = "client")]
 use sunrise_client::{
     hud::HudAtlas,
-    level_loading::{OVERLAY_FADE_IN, OverlayFade},
+    level_loading::{OVERLAY_FADE_IN, OverlayFade, fast_overlay_enabled},
 };
 use sunrise_client::{
     pack_screen::{self, Compat, PackInfo, Source as PackSource},
@@ -510,7 +510,9 @@ impl crate::game::ClientGame<'_> {
         let now = Instant::now();
         let since = |at: Instant| now.duration_since(at);
         let fade_in = since(*overlay.fade_in.get_or_insert(now));
-        let Some(fade) = OverlayFade::at(fade_in, overlay.fade_out.map(since)) else {
+        let Some(fade) =
+            OverlayFade::at(fade_in, overlay.fade_out.map(since), fast_overlay_enabled())
+        else {
             self.client.reload_overlay = None;
             return None;
         };
@@ -534,7 +536,8 @@ impl crate::game::ClientGame<'_> {
         // still shows the whole fade-in. A server's reload keeps vanilla's
         // one-second gate in `PackReload`, measured from the worker's start,
         // so the server is told the client loaded when vanilla tells it.
-        if reload.kind() == ReloadKind::Selection
+        if fast_overlay_enabled()
+            && reload.kind() == ReloadKind::Selection
             && let Some(overlay) = &self.client.reload_overlay
             && !overlay.fade_in_done(Instant::now(), self.client.renderer.0.is_some())
         {
@@ -1064,9 +1067,12 @@ impl ReloadOverlay {
     /// are rendered at all: without a renderer there is no overlay to wait
     /// for, and the reload completes as soon as its worker does.
     pub(in crate::game) fn fade_in_done(&self, now: Instant, drawing: bool) -> bool {
+        if !drawing {
+            return true;
+        }
         match self.fade_in {
             Some(at) => now.saturating_duration_since(at) >= OVERLAY_FADE_IN,
-            None => !drawing,
+            None => false,
         }
     }
 }
@@ -1087,8 +1093,8 @@ impl PackReload {
         // reports that it loaded; a player's own reload waits for its
         // overlay's fade-in instead (`ReloadOverlay::fade_in_done`).
         let hold = match kind {
-            ReloadKind::Server => OVERLAY_HOLD,
-            ReloadKind::Selection => Duration::ZERO,
+            ReloadKind::Selection if fast_overlay_enabled() => Duration::ZERO,
+            _ => OVERLAY_HOLD,
         };
         Self::spawn_holding(kind, hold, stage)
     }
