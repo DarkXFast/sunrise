@@ -20,7 +20,8 @@ pub fn dragon_part_index(dragon_id: u32, candidate_id: u32) -> Option<usize> {
 impl crate::game::CommonGame<'_> {
     /// The boxes of the living dragon's parts a projectile can hit, in `getSubEntities` order.
     pub fn dragon_part_boxes(&self) -> Option<[Aabb; 8]> {
-        self.dragon
+        self.entities
+            .dragon
             .as_ref()
             .filter(|d| d.alive())
             .map(|d| std::array::from_fn(|i| d.part_box(i)))
@@ -28,13 +29,13 @@ impl crate::game::CommonGame<'_> {
 
     /// Whether `id` is a live End crystal entity id.
     pub fn is_crystal_id(&self, id: u32) -> bool {
-        self.crystals.iter().any(|c| c.id == id)
+        self.entities.crystals.iter().any(|c| c.id == id)
     }
 
     /// Targets for projectiles: crystals (by real entity id) and dragon parts.
     pub fn special_targets(&self) -> Vec<(u32, Aabb)> {
         let mut out = Vec::new();
-        for c in self.crystals.iter() {
+        for c in self.entities.crystals.iter() {
             out.push((c.id, c.bounds()));
         }
         if let Some(boxes) = self.dragon_part_boxes() {
@@ -65,7 +66,7 @@ impl crate::game::CommonGame<'_> {
 
     /// `getHeadLookVector`.
     pub fn dragon_look(&self) -> [f64; 3] {
-        let Some(d) = self.dragon.as_ref() else {
+        let Some(d) = self.entities.dragon.as_ref() else {
             return [0.0; 3];
         };
         let pitch = match d.phase {
@@ -98,7 +99,7 @@ impl crate::game::CommonGame<'_> {
 
     /// The part positions from the yaw and the flight history.
     pub fn place_dragon_parts(&mut self) {
-        let Some(d) = self.dragon.as_mut() else {
+        let Some(d) = self.entities.dragon.as_mut() else {
             return;
         };
         // Mth.sin / Mth.cos on floats, as EnderDragon.aiStep places them.
@@ -158,7 +159,8 @@ impl crate::game::CommonGame<'_> {
             Vec3::new(p.x + 8.0, p.y + 8.0, p.z + 8.0),
         )
         .inflate(Vec3::new(32.0, 32.0, 32.0));
-        self.crystals
+        self.entities
+            .crystals
             .iter()
             .enumerate()
             .filter(|(_, c)| {
@@ -186,6 +188,7 @@ pub trait DragonCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     fn wire_entity_id(&self, id: u32) -> Option<i32> {
         if (SPECIAL..SPECIAL + 8).contains(&id) {
             let dragon = self
+                .entities
                 .dragon
                 .as_ref()
                 .filter(|d| d.id != 0 || self.side_has_remote())?;
@@ -202,7 +205,7 @@ pub trait DragonCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         '__sg: '__loan,
     {
         let part = self.side_resident_dragon_part_index(id)?;
-        Some((self.dragon.as_ref()?, part))
+        Some((self.entities.dragon.as_ref()?, part))
     }
 
     /// The box of the dragon part or end crystal guests know as entity `id`
@@ -210,6 +213,7 @@ pub trait DragonCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     fn tracked_special_box(&self, id: i32) -> Option<Aabb> {
         let uid = id as u32;
         if let Some(d) = self
+            .entities
             .dragon
             .as_ref()
             .filter(|d| d.id != 0 || self.side_has_remote())
@@ -218,7 +222,8 @@ pub trait DragonCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             return Some(d.part_box(part));
         }
         let id = u32::try_from(id).ok().filter(|&id| id != 0)?;
-        self.crystals
+        self.entities
+            .crystals
             .iter()
             .find(|c| c.id == id)
             .map(Crystal::bounds)
@@ -540,6 +545,8 @@ pub struct Dragon {
     /// the target a mod set (`Mob.target`): kept for native mods, the
     /// dragon's own flight never reads them.
     pub aggressive: bool,
+    /// `Mob.isLeftHanded` (`LeftHanded`), also synced in the mob flags byte.
+    pub left_handed: bool,
     pub persistent: bool,
     pub target: Option<u32>,
     /// The phase left was `Flaming` (`DragonSittingFlamingPhase.end`) and its
@@ -694,6 +701,7 @@ impl Dragon {
             in_wall: false,
             phase: Phase::Hover { target: None },
             aggressive: false,
+            left_handed: false,
             persistent: false,
             target: None,
             flame_ended: false,
@@ -897,6 +905,8 @@ impl Dragon {
             if self.no_ai {
                 map.insert("NoAI".into(), Tag::Byte(1));
             }
+            // `Mob.addAdditionalSaveData` writes the flag either way.
+            map.insert("LeftHanded".into(), Tag::Byte(i8::from(self.left_handed)));
             map.insert(
                 "sitting_damage_received".into(),
                 Tag::Float(self.sitting_damage.to_bits()),
@@ -927,6 +937,7 @@ impl Dragon {
         if let Some(t) = nbt_value::number(tag.get("DragonDeathTime")) {
             self.death_time = t as i32;
         }
+        self.left_handed = sunrise_sim::entity_nbt::flag(tag, "LeftHanded");
         self.persistent = sunrise_sim::entity_nbt::flag(tag, "PersistenceRequired");
         if let Some(equipment) = tag.get("equipment") {
             self.equipment = sunrise_items::equipment::Equipment::read(equipment);
@@ -934,6 +945,36 @@ impl Dragon {
         self.live.load(tag.get("attributes"), |_| true);
         self.no_ai = matches!(tag.get("NoAI"), Some(Tag::Byte(b)) if *b != 0);
     }
+}
+
+/// `Mob.DATA_MOB_FLAGS_ID`: NoAI is bit 0, LeftHanded bit 1, aggressive bit 2.
+pub fn mob_flags(d: &Dragon) -> i8 {
+    i8::from(d.no_ai) | i8::from(d.left_handed) << 1 | i8::from(d.aggressive) << 2
+}
+
+/// The one `DATA_MOB_FLAGS_ID` entry, absent when every flag is clear; two
+/// pushes on index 15 would overwrite each other.
+pub fn mob_flags_meta(d: &Dragon) -> Option<(u8, i32, sunrise_protocol::entity_data::Value)> {
+    let flags = mob_flags(d);
+    (flags != 0).then_some((
+        15,
+        sunrise_protocol::entity_data::serializer::BYTE,
+        sunrise_protocol::entity_data::Value::Byte(flags),
+    ))
+}
+
+/// `Mob.setNoAi` and `Mob.setLeftHanded` from a synced flags byte. The
+/// aggressive bit stays a server-side flag.
+pub fn apply_mob_flags(d: &mut Dragon, flags: i8) {
+    d.no_ai = flags & 1 != 0;
+    d.left_handed = flags & 2 != 0;
+}
+
+/// `Mob.finalizeSpawn`: the follow range's triangle draw, then
+/// `setLeftHanded(nextFloat() < 0.05)`, in that order.
+pub fn finalize_spawn_left_handed(random: &mut impl RandomSource) -> bool {
+    let _ = random.triangle(0.0, 0.114_850_000_000_000_01);
+    random.next_float() < 0.05
 }
 
 pub fn saved_dragon_phase(tag: Option<&Tag>) -> Option<Phase> {
@@ -1038,5 +1079,58 @@ use crate::game::side_ops::modapi_hooks::ModapiHooksSideGameExt as _;
 impl Dragon {
     pub fn set_render_test_crystal(&mut self, crystal: Option<usize>) {
         self.nearest_crystal = crystal;
+    }
+}
+
+#[cfg(test)]
+mod left_handed_tests {
+    use super::*;
+
+    fn dragon() -> Dragon {
+        Dragon::new(Vec3::ZERO, 0.0, 0)
+    }
+
+    #[test]
+    fn a_dragons_left_handed_flag_survives_the_chunk_save() {
+        let mut d = dragon();
+        d.left_handed = true;
+        let saved = d.to_nbt([0; 4], None, &Default::default());
+        assert_eq!(saved.get("LeftHanded"), Some(&Tag::Byte(1)));
+        assert!(Dragon::from_nbt(&saved, 0).unwrap().left_handed);
+        // `Mob.addAdditionalSaveData` writes the flag either way.
+        let mut d = dragon();
+        d.left_handed = false;
+        let saved = d.to_nbt([0; 4], None, &Default::default());
+        assert_eq!(saved.get("LeftHanded"), Some(&Tag::Byte(0)));
+        assert!(!Dragon::from_nbt(&saved, 0).unwrap().left_handed);
+    }
+
+    #[test]
+    fn the_dragon_syncs_left_handed_in_the_mob_flags_byte() {
+        use sunrise_protocol::entity_data::{Value, serializer};
+        let mut d = dragon();
+        assert_eq!(mob_flags_meta(&d), None);
+        // LeftHanded is bit 1, NoAI bit 0 and aggressive bit 2, in one entry.
+        d.left_handed = true;
+        assert_eq!(
+            mob_flags_meta(&d),
+            Some((15, serializer::BYTE, Value::Byte(2)))
+        );
+        d.no_ai = true;
+        assert_eq!(
+            mob_flags_meta(&d),
+            Some((15, serializer::BYTE, Value::Byte(3)))
+        );
+        d.aggressive = true;
+        assert_eq!(
+            mob_flags_meta(&d),
+            Some((15, serializer::BYTE, Value::Byte(7)))
+        );
+        // The synced byte yields NoAI and LeftHanded; aggressive stays local.
+        let mut d = dragon();
+        apply_mob_flags(&mut d, 2);
+        assert!(d.left_handed && !d.no_ai);
+        apply_mob_flags(&mut d, 5);
+        assert!(d.no_ai && !d.left_handed);
     }
 }

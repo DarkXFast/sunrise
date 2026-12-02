@@ -107,18 +107,7 @@ impl std::fmt::Debug for WeightCache {
 /// patch (including an explicitly empty list), `None` when removed with
 /// `!minecraft:bundle_contents`, otherwise the item prototype's default.
 fn effective<'a>(items: &'a Items, stack: &'a ItemStack) -> Option<&'a StackData> {
-    if let Some(data) = stack.data() {
-        if data.sets_component(VANILLA_COMPONENT) {
-            return Some(data);
-        }
-        if data.other("!minecraft:bundle_contents").is_some() {
-            return None;
-        }
-    }
-    let prototype = items.get(&stack.item)?.component_prototype.data()?;
-    prototype
-        .sets_component(VANILLA_COMPONENT)
-        .then_some(prototype)
+    stack.component_data(items.get(&stack.item), VANILLA_COMPONENT)
 }
 
 /// The stack's effective `minecraft:bundle_contents` (see [`effective`]).
@@ -2125,7 +2114,10 @@ mod custom_bundle_tests {
 
         // A catalog whose stone stacks to 16 weighs the 16 stones at 1: 1 + 40/16 = 7/2.
         let mut items_v2 = items.clone();
-        items_v2.items.get_mut("minecraft:stone").unwrap().max_stack = 16;
+        std::sync::Arc::make_mut(&mut items_v2.items)
+            .get_mut("minecraft:stone")
+            .unwrap()
+            .max_stack = 16;
         let heavier = CustomBundleContents::try_of(&items_v2, &current, spec4)
             .unwrap()
             .unwrap();
@@ -2133,7 +2125,7 @@ mod custom_bundle_tests {
 
         // A catalog without the stored item refuses the payload, as registry-backed `Item.CODEC`.
         let mut items_v3 = items.clone();
-        items_v3.items.remove("minecraft:stone");
+        std::sync::Arc::make_mut(&mut items_v3.items).remove("minecraft:stone");
         assert_eq!(
             CustomBundleContents::try_of(&items_v3, &current, spec4).err(),
             Some(CustomBundleError::UnsupportedFormat)

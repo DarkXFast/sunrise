@@ -53,7 +53,9 @@ pub trait ItemsHost {
     fn hover_name(&self, stack: &ItemStack) -> Result<Text, TextFormError>;
     /// Side: both.
     /// Item `item`'s cooking-fuel burn time in ticks (`FuelValues.burnDuration` of its `cooking_fuel`
-    /// component, the data pack's context int provider resolved), None where it is no fuel. API
+    /// component, the data pack's context int provider resolved), None where it is no fuel. Every
+    /// condition in the provider reads false here, while the furnace evaluates `block/fast_cooking`
+    /// against the real block, so an item with a fast-cooking condition reads its non-fast time. API
     /// @API:item_components@.
     fn item_burn_time(&self, item: ItemKey) -> Option<i32>;
     /// Side: both.
@@ -86,6 +88,19 @@ pub trait ItemsHost {
     /// or for a missing attribute.
     #[published(entity_type_default_attribute)]
     fn entity_type_default_attribute(&self, entity_type: &str, attribute: &str) -> Option<f64>;
+    /// Side: both.
+    /// An entity type's registered size, with no entity spawned (`EntityType.getDimensions()`:
+    /// `EntityDimensions.width()`, `height()` and `eyeHeight()`), for vanilla's types and mods'
+    /// (a mod type has its template's row). The type's default before any `entity_size` answer
+    /// for a live entity, a baby's or a `minecraft:scale` attribute's change, a pose's size.
+    /// This is `getDimensions()` and nothing more: the box a spawn at `(x, y, z)` tests,
+    /// `EntityType.getSpawnAABB`, is `spawnDimensionsScale * width / 2` either side of x and z
+    /// and `spawnDimensionsScale * height` up from y, and that scale (4.0 for the slime and the
+    /// magma cube, 2.0 for the sulfur cube, 1.0 for every other type) is not part of this read: a
+    /// mod testing whether a cube mob fits scales the size itself. `entity_type` is read as
+    /// `Identifier.parse` reads it. `None` for an unregistered type or one whose row has no
+    /// size.
+    fn entity_type_dimensions(&self, entity_type: &str) -> Option<EntityTypeDimensions>;
     /// Side: both.
     /// Parse one complete SNBT compound as a saved `ItemStack.CODEC` item:
     /// `{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":5}}`
@@ -214,6 +229,18 @@ pub trait ItemsBackend {
         attacker: LivingRef,
         target: EntityRef,
         base_damage: f32,
+    ) -> Option<f32>;
+    /// Side: server. `EnchantmentHelper.modifyKnockback` of the stack against `victim`, on copies
+    /// of the level's random and of the victim's own, without equipping the stack. None on a
+    /// client, which keeps no victim random.
+    fn item_resource_modify_knockback(
+        &self,
+        stack: &ItemStack,
+        victim: EntityRef,
+        damage_type: &str,
+        direct: Option<EntityRef>,
+        causing: Option<EntityRef>,
+        base: f32,
     ) -> Option<f32>;
     /// Side: client. Inventory tooltip lines including mod edits, before drawing.
     /// A request during item tooltip line construction returns base lines without dispatching

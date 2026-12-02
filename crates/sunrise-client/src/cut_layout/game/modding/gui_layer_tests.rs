@@ -304,7 +304,7 @@ fn health_extraction_runs_only_in_the_vanilla_layer_body() {
         game.client.screen = Screen::Playing;
         game.client.chat_ui.hide_gui = false;
         set_fixture_mode(game, GameMode::Survival);
-        let mut player = PlayerMotion::new(game.motion, Vec3::new(2.0, 64.0, 2.0)).unwrap();
+        let mut player = PlayerMotion::new(game.motion, Vec3::new(2.0, 64.0, 2.0));
         player.set_health(12.0, false).unwrap();
         player
             .set_modifier(
@@ -914,13 +914,10 @@ fn a_gui_wrapper_panic_is_contained_but_delegated_engine_paint_is_fatal() {
 fn enter_test_world(game: &mut sunrise_client_gameplay::game::ClientGame<'_>) {
     game.client.title.0 = None;
     game.set_screen(Screen::Playing);
-    game.player = Some(
-        sunrise_sim::motion::PlayerMotion::new(
-            game.motion,
-            sunrise_core::geometry::Vec3::new(0.5, 64.0, 0.5),
-        )
-        .unwrap(),
-    );
+    game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+        game.motion,
+        sunrise_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+    ));
 }
 
 #[test]
@@ -1215,7 +1212,7 @@ fn hotbar_attack_indicator_progress_edits_only_stock_hotbar_paint() {
                 game.client.remote.as_mut().unwrap().level_load.finish();
                 enter_test_world(game);
                 let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
-                game.mobs.push(Mob::new(31, cow, Vec3::ZERO, 0.0));
+                game.entities.mobs.push(Mob::new(31, cow, Vec3::ZERO, 0.0));
                 game.remote_set_camera(31);
                 assert_eq!(
                     game.camera_player(),
@@ -1661,60 +1658,6 @@ fn f1_subtitles_paint_in_the_container_background_without_redispatch() {
 
 #[test]
 #[ignore = "daily"]
-fn options_controller_notice_paints_after_screen_post_despite_hud_cancel() {
-    use sunrise_client::{controller_notice::Notice, hud::rgba, hud_layout::abgr};
-
-    sunrise_gameplay_common::game::in_own_process(
-        "cut_layout::game::client_side::gui_layer_tests::options_controller_notice_paints_after_screen_post_despite_hud_cancel",
-        || {
-            const MARKER: u32 = 0xFFAE_2818;
-            struct CancelHud;
-            #[mod_api::__subscriptions]
-            impl Hooks for CancelHud {
-                fn render_gui_pre(&self, _: &dyn ClientHost, _: &mut RenderGuiPreEvent) -> Flow {
-                    Flow::Cancel
-                }
-                fn screen_render_post(
-                    &self,
-                    _: &dyn ClientHost,
-                    event: &mut ScreenRenderPostEvent<'_>,
-                ) {
-                    event.draw.fill([0.0, 0.0, 1.0, 1.0], MARKER);
-                }
-            }
-
-            with_client_game(|game| {
-                mod_platform::__private::install(
-                    vec![ModEntry::new("cancel_hud", Box::new(CancelHud))].into(),
-                );
-                enter_test_world(game);
-                game.toggle_hide_gui();
-                game.set_screen(Screen::Paused);
-                game.open_options(false);
-                game.client.controller_notice.raise(
-                    Notice::new("Controller disconnected", "Use the keyboard"),
-                    sunrise_client::toasts::ToastClock::Real,
-                );
-                let frame = game.hud([640, 480]);
-                let post = frame
-                    .vertices
-                    .iter()
-                    .position(|v| v.color == abgr(MARKER))
-                    .unwrap();
-                // The notice plate's 1px border is emitted even at the start of the slide.
-                let notice = frame
-                    .vertices
-                    .iter()
-                    .position(|v| v.color == rgba(255, 255, 255, 0x5A))
-                    .unwrap();
-                assert!(notice > post);
-            });
-        },
-    );
-}
-
-#[test]
-#[ignore = "daily"]
 fn panicking_hud_listeners_under_f1_disable_only_themselves_and_report_their_owner() {
     use std::time::{Duration, Instant};
     use sunrise_client::hud::Rect;
@@ -1969,6 +1912,99 @@ fn a_panicking_hud_painter_shows_its_error_toast_under_f1() {
 
 #[test]
 #[ignore = "daily"]
+fn replacement_status_rows_reserve_only_visible_paint() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    sunrise_gameplay_common::game::in_own_process(
+        "cut_layout::game::client_side::gui_layer_tests::replacement_status_rows_reserve_only_visible_paint",
+        || {
+            struct Replacement(Arc<AtomicUsize>);
+
+            #[mod_api::__subscriptions]
+            impl Hooks for Replacement {
+                fn register_gui_layers(
+                    &self,
+                    _: &RegistrationContext,
+                    event: &mut RegisterGuiLayersEvent<'_>,
+                ) {
+                    let case = self.0.clone();
+                    assert!(event.layers.replace_layer(
+                        PLAYER_HEALTH,
+                        Box::new(move |_, draw| {
+                            let row = [80.0, 100.0, 70.0, 4.0];
+                            match case.load(Ordering::Relaxed) {
+                                0 => draw
+                                    .with_scissor([80.0, 105.0, 70.0, 2.0], &mut |draw| {
+                                        draw.fill(row, HEALTH_MARKER);
+                                    })
+                                    .unwrap(),
+                                1 => draw
+                                    .with_scissor([80.0, 102.0, 70.0, 2.0], &mut |draw| {
+                                        draw.fill(row, HEALTH_MARKER);
+                                    })
+                                    .unwrap(),
+                                2 => draw.fill(row, HEALTH_MARKER),
+                                _ => draw.quad(
+                                    [[80.0, 100.0], [90.0, 100.0], [100.0, 100.0], [110.0, 100.0]],
+                                    HEALTH_MARKER,
+                                ),
+                            }
+                        }),
+                    ));
+                }
+            }
+
+            with_client_game(|game| {
+                let case = Arc::new(AtomicUsize::new(0));
+                mod_platform::__private::install(
+                    vec![ModEntry::new(
+                        "health-test",
+                        Box::new(Replacement(case.clone())),
+                    )]
+                    .into(),
+                );
+                sunrise_client_gameplay::game::client_side::mods_client::register_gui_layers(
+                    ExecutionRole::Client,
+                );
+                enter_test_world(game);
+                game.client.chat_ui.hide_gui = true; // No vanilla status rows; the replacement still runs.
+                for (index, top) in [
+                    // [100, 104) misses [105, 107): no keep-out, so the bottom is the view height.
+                    None,
+                    // [100, 104) intersected with [102, 104) starts at max(100, 102).
+                    Some(102.0),
+                    // Without a clip the row starts at y = 100.
+                    Some(100.0),
+                    // All four y coordinates are 100, so both triangles have zero area.
+                    None,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    case.store(index, Ordering::Relaxed);
+                    let batch = game.hud_layers([320, 240]);
+                    assert_eq!(
+                        batch
+                            .vertices
+                            .iter()
+                            .filter(|v| v.color == HEALTH_MARKER)
+                            .count(),
+                        6,
+                        "replacement vertices in case {index}",
+                    );
+                    assert_eq!(
+                        game.client.chat_ui.room.bottom(),
+                        top.unwrap_or(batch.height),
+                        "case {index}"
+                    );
+                }
+            });
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn render_gui_post_runs_after_hud_layers_respects_hiding_and_exposes_layer_bounds() {
     use mod_api::LevelReadError;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -2160,6 +2196,126 @@ fn hud_layer_bounds_rejects_dedicated_server_role() {
                     game.hud_layer_bounds("minecraft:effects"),
                     Err(mod_api::LevelReadError::Unavailable)
                 );
+            });
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn screen_render_post_fires_for_overlay_screens_and_suppresses_covered_screen() {
+    use sunrise_client::{hud_layout::abgr, toasts::SystemToast};
+    use sunrise_core::nbt::{Compound, Tag};
+    use sunrise_game_data::text::Text;
+    use sunrise_protocol::packets::configuration::ResourcePackPush;
+
+    sunrise_gameplay_common::game::in_own_process(
+        "cut_layout::game::client_side::gui_layer_tests::screen_render_post_fires_for_overlay_screens_and_suppresses_covered_screen",
+        || {
+            const MARKER: u32 = 0xFF33_CC99;
+            static SEEN: Mutex<Vec<(String, [f32; 4])>> = Mutex::new(Vec::new());
+            let take = || std::mem::take(&mut *SEEN.lock().unwrap());
+
+            struct OverlayPostObserver;
+            #[mod_api::__subscriptions]
+            impl Hooks for OverlayPostObserver {
+                fn screen_render_post(
+                    &self,
+                    _: &dyn ClientHost,
+                    event: &mut ScreenRenderPostEvent<'_>,
+                ) {
+                    SEEN.lock()
+                        .unwrap()
+                        .push((event.screen.id.to_owned(), event.screen.rect));
+                    event.draw.fill([2.0, 2.0, 4.0, 4.0], MARKER);
+                }
+            }
+
+            with_client_game(|game| {
+                mod_platform::__private::install(
+                    vec![ModEntry::new("overlay_post", Box::new(OverlayPostObserver))].into(),
+                );
+                enter_test_world(game);
+                game.set_screen(Screen::Playing);
+
+                // Playing with no overlay fires nothing.
+                let frame = game.hud([320, 240]);
+                assert!(take().is_empty());
+                let full = [0.0, 0.0, frame.width, frame.height];
+
+                // Sign editor overlay.
+                game.open_sign_editor((0, 64, 0), true);
+                let _ = game.hud([320, 240]);
+                assert_eq!(take(), vec![("sign_editor".into(), full)]);
+                game.close_sign_editor();
+
+                // Book overlay.
+                game.open_book(sunrise_client_gameplay::game::books::BookScreen::View {
+                    pages: Vec::new(),
+                    page: 0,
+                    lectern: None,
+                });
+                let _ = game.hud([320, 240]);
+                assert_eq!(take(), vec![("book_view".into(), full)]);
+                game.client.book = None;
+
+                // Server dialog overlay.
+                let mut dialog = Compound::new();
+                dialog.insert("type".into(), Tag::String("minecraft:notice".into()));
+                dialog.insert("title".into(), Tag::String("Notice".into()));
+                game.show_dialog(&Tag::Compound(dialog));
+                let _ = game.hud([320, 240]);
+                assert_eq!(take(), vec![("dialog".into(), full)]);
+                game.close_dialogs();
+
+                // Server pack prompt covering an open screen suppresses the covered screen's Post.
+                game.set_screen(Screen::Paused);
+                game.handle_pack_push(ResourcePackPush {
+                    id: 1,
+                    url: "https://example.invalid/pack.zip".into(),
+                    hash: String::new(),
+                    required: false,
+                    prompt: None,
+                });
+                let _ = game.hud([320, 240]);
+                assert_eq!(take(), vec![("server_pack_prompt".into(), full)]);
+                game.client.server_packs.0.prompt = None;
+
+                // Link prompt over Pause fires only once for `link_prompt`, after the
+                // overlay draws and before toasts.
+                game.open_screen_overlay("link_prompt", |game| {
+                    game.client.link_prompt = Some("https://example.com".into());
+                });
+                let without_toast = game.hud([320, 240]);
+                assert_eq!(take(), vec![("link_prompt".into(), full)]);
+                let post = without_toast
+                    .vertices
+                    .iter()
+                    .position(|v| v.color == abgr(MARKER))
+                    .expect("screen_render_post marker");
+                assert!(
+                    post > 0,
+                    "overlay painted vertices before screen_render_post"
+                );
+                assert_eq!(
+                    without_toast.vertices.len(),
+                    post + 6,
+                    "screen_render_post paints after the overlay"
+                );
+                game.add_system_toast(None, SystemToast::new(Text::literal("Toast Title"), None));
+                let with_toast = game.hud([320, 240]);
+                assert_eq!(take(), vec![("link_prompt".into(), full)]);
+                let post_with_toast = with_toast
+                    .vertices
+                    .iter()
+                    .position(|v| v.color == abgr(MARKER))
+                    .expect("screen_render_post marker with toast");
+                assert_eq!(post_with_toast, post);
+                assert!(
+                    with_toast.vertices.len() > post_with_toast + 6,
+                    "toasts paint after overlay screen_render_post"
+                );
+                game.client.link_prompt = None;
             });
         },
     );

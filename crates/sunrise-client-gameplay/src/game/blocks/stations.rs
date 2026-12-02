@@ -154,22 +154,6 @@ pub(in crate::game) use sunrise_gameplay_common::game::stations_common::{
     INPUT, Kind, RESULT, Station,
 };
 
-/// `at` is on one of a list's `rows`, with no row further that way.
-pub(in crate::game::client_side) fn off_visible_rows(
-    rows: &[[f32; 4]],
-    at: (f32, f32),
-    up: bool,
-) -> bool {
-    let inside =
-        |r: &[f32; 4]| at.0 >= r[0] && at.0 < r[0] + r[2] && at.1 >= r[1] && at.1 < r[1] + r[3];
-    let Some(on) = rows.iter().find(|r| inside(r)) else {
-        return false;
-    };
-    !rows
-        .iter()
-        .any(|r| r[0] == on[0] && if up { r[1] < on[1] } else { r[1] > on[1] })
-}
-
 /// `StonecutterScreen.getOffscreenRows`: the recipe rows below the 4x3 grid.
 pub(in crate::game::client_side) fn stonecutter_offscreen_rows(recipes: usize) -> i32 {
     recipes.div_ceil(4) as i32 - 3
@@ -735,6 +719,52 @@ impl crate::game::ClientGame<'_> {
             _ => Vec::new(),
         }
     }
+    /// Dispatch a click to the open station's own widgets (merchant trades, loom patterns,
+    /// beacon buttons, enchanting buttons, stonecutter grid/scroller, anvil name field),
+    /// returning `true` only when a station widget actually accepted the click.
+    pub(in crate::game::client_side) fn station_widget_click(&mut self, right: bool) -> bool {
+        let Some(kind) = self.common.station.as_ref().map(|s| s.kind) else {
+            return false;
+        };
+        let Some(size) = self
+            .client
+            .renderer
+            .0
+            .as_ref()
+            .map(|r| [r.config.width, r.config.height])
+        else {
+            return false;
+        };
+        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let (ox, oy) = self.inventory_origin(&batch);
+        let local = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
+        if kind == Kind::Merchant && !right && self.merchant_click(local) {
+            return true;
+        }
+        if kind == Kind::Loom && !right && self.loom_click(local) {
+            return true;
+        }
+        if kind == Kind::Beacon && !right && self.beacon_click(local) {
+            return true;
+        }
+        if kind == Kind::Enchanting && !right {
+            for i in 0..3 {
+                let (x, y, w, h) = enchant_button(i);
+                if inside(local, x, y, w, h) {
+                    self.click_enchant(i);
+                    return true;
+                }
+            }
+        }
+        if kind == Kind::Stonecutter && self.stonecutter_click(local) {
+            return true;
+        }
+        if kind == Kind::Anvil && !right && self.anvil_name_click(ox, oy) {
+            return true;
+        }
+        false
+    }
+
     pub(in crate::game::client_side) fn station_click(&mut self, right: bool) -> bool {
         // A server's brewing stand: its slots are the server's.
         if self.common.station.is_none() && (!self.brewing_open() || self.client.remote.is_some()) {
@@ -749,40 +779,21 @@ impl crate::game::ClientGame<'_> {
         else {
             return true;
         };
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
-        let (ox, oy) = self.inventory_origin(&batch);
-        let local = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
-        let shift = self.has_shift_down();
-        if let Some(kind) = self.common.station.as_ref().map(|s| s.kind) {
-            if kind == Kind::Merchant && !right && self.merchant_click(local) {
-                return true;
-            }
-            if kind == Kind::Merchant && self.client.remote.is_some() {
-                // A server's trading window: its slots are the server's.
-                return false;
-            }
-            if kind == Kind::Loom && !right && self.loom_click(local) {
-                return true;
-            }
-            if kind == Kind::Beacon && !right && self.beacon_click(local) {
-                return true;
-            }
-            if kind == Kind::Enchanting && !right {
-                for i in 0..3 {
-                    let (x, y, w, h) = enchant_button(i);
-                    if inside(local, x, y, w, h) {
-                        self.click_enchant(i);
-                        return true;
-                    }
-                }
-            }
-            if kind == Kind::Stonecutter && self.stonecutter_click(local) {
-                return true;
-            }
-            if kind == Kind::Anvil && !right && self.anvil_name_click(ox, oy) {
-                return true;
-            }
+        if self.station_widget_click(right) {
+            return true;
         }
+        if self
+            .common
+            .station
+            .as_ref()
+            .is_some_and(|s| s.kind == Kind::Merchant)
+            && self.client.remote.is_some()
+        {
+            // A server's trading window: its slots are the server's.
+            return false;
+        }
+        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let shift = self.has_shift_down();
         let Some(slot) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1) else {
             return true;
         };
@@ -867,28 +878,6 @@ impl crate::game::ClientGame<'_> {
             }
         }
         false
-    }
-    /// A D-pad step off the visible rows of a station's list, from the row
-    /// under the cursor: the list scrolls a row, if it can, and the cursor
-    /// stays. False leaves the step to go on to whatever is that way.
-    pub(in crate::game::client_side) fn station_list_step(&mut self, up: bool) -> bool {
-        let Some(batch) = self.gui_batch() else {
-            return false;
-        };
-        let (ox, oy) = self.inventory_origin(&batch);
-        let local = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
-        if !off_visible_rows(&self.station_targets(), local, up) {
-            return false;
-        }
-        let shown = |g: &Self| {
-            g.station_and_ui().map(|(s, ui)| {
-                let merchant = s.merchant.as_ref().map(|m| m.scroll);
-                (ui.start, g.client.station_loom.start_row, merchant)
-            })
-        };
-        let before = shown(self);
-        self.station_scroll(if up { 1.0 } else { -1.0 });
-        shown(self) != before
     }
     /// `StonecutterScreen.mouseScrolled`.
     pub fn station_scroll(&mut self, d: f32) -> bool {
@@ -1078,6 +1067,32 @@ impl crate::game::ClientGame<'_> {
             self.remote_anvil_rename();
         }
     }
+    /// Directly activate the anvil rename box by its bound native action without coordinate
+    /// re-hit-testing (`EditBox.onClick`).
+    pub(in crate::game) fn anvil_name_press_child(
+        &mut self,
+        mapped_cursor: (f32, f32),
+        original_rect: [f32; 4],
+    ) -> bool {
+        let open = self
+            .common
+            .station
+            .as_ref()
+            .is_some_and(|s| s.kind == Kind::Anvil);
+        if !open {
+            return false;
+        }
+        let shift = self.has_shift_down();
+        let Some(ui) = self.client.station_ui.as_mut() else {
+            return false;
+        };
+        ui.rename.x = original_rect[0];
+        ui.rename.y = original_rect[1];
+        ui.rename.width = original_rect[2];
+        ui.rename
+            .click(&self.client.gui.atlas, mapped_cursor.0, shift, false);
+        true
+    }
     /// A click in the anvil's name box (`EditBox.onClick`).
     pub(in crate::game::client_side) fn anvil_name_click(&mut self, ox: f32, oy: f32) -> bool {
         let open = self
@@ -1110,10 +1125,12 @@ impl crate::game::ClientGame<'_> {
         batch: &mut HudBatch,
         ox: f32,
         oy: f32,
+        has_input: bool,
     ) {
         if self.common.station.is_none() {
             return;
         }
+        let message = self.translate_with_fallback("container.repair", "Repair & Name");
         let Some(ui) = self.client.station_ui.as_mut() else {
             debug_assert!(false, "open client station missing StationUi");
             return;
@@ -1124,10 +1141,14 @@ impl crate::game::ClientGame<'_> {
         edit.width = 103.0;
         edit.height = 12.0;
         edit.bordered = false;
-        edit.focused = true;
+        edit.editable = has_input;
+        edit.focused = has_input;
+        edit.message = message;
         edit.text_color = u32::MAX;
         edit.max_length = anvil::NAME_CHARS;
-        edit.draw(batch, &self.client.gui.atlas, None);
+        crate::game::client_side::screen_widgets::InventoryNativeAction::AnvilName.with_tag(|| {
+            edit.draw(batch, &self.client.gui.atlas, None);
+        });
     }
 
     // ---------------------------------------------------------------- drawing
@@ -1293,7 +1314,8 @@ impl crate::game::ClientGame<'_> {
         let holders = TooltipHolders::Definitions(self.active_enchantment_definitions());
         let color = self.rarity_color(stack);
         let advanced = !nested && advanced;
-        let display = sunrise_client::item_tooltip::tooltip_display(stack);
+        let item_info = self.items().get(&stack.item);
+        let display = sunrise_client::item_tooltip::tooltip_display(stack, item_info);
         let mut lines = Vec::new();
         // `getTooltipLines`' own branch: a tooltip the stack doesn't hide.
         let shown = !nested && display.name_visible(creative);
@@ -1306,7 +1328,6 @@ impl crate::game::ClientGame<'_> {
             lines.push((sunrise_game_data::text::Text::legacy(&s), c));
         };
         let gray = rgba(170, 170, 170, 255);
-        let item_info = self.items().get(&stack.item);
         // SmithingTemplateItem.appendHoverText: `Item.appendHoverText` comes
         // before the components.
         for (text, c) in sunrise_client::item_tooltip::smithing_template_lines(stack, &translate) {
@@ -1319,6 +1340,7 @@ impl crate::game::ClientGame<'_> {
         lines.extend(
             item_tooltip::painting_lines(
                 stack,
+                item_info,
                 &display,
                 creative,
                 |id| {
@@ -1362,13 +1384,14 @@ impl crate::game::ClientGame<'_> {
         let mut details = sunrise_client::item_tooltip::DetailMarks::new(!appenders.is_empty());
         details.start("minecraft:tropical_fish/pattern", lines.len());
         // TropicalFish.Pattern.addToTooltip.
-        for text in sunrise_client::item_tooltip::tropical_fish_lines(stack, &display) {
+        for text in sunrise_client::item_tooltip::tropical_fish_lines(stack, item_info, &display) {
             lines.push((text, gray));
         }
         details.start("minecraft:instrument", lines.len());
         // InstrumentComponent.addToTooltip.
         if let Some(text) = item_tooltip::instrument_line(
             stack,
+            item_info,
             &display,
             Some(|id: &str| {
                 let key = format!("instrument.{}", id.replacen(':', ".", 1));
@@ -1391,7 +1414,9 @@ impl crate::game::ClientGame<'_> {
         }
         details.start("minecraft:bees", lines.len());
         // Bees.addToTooltip.
-        if let Some(text) = sunrise_client::item_tooltip::bees_line(stack, &display, &translate) {
+        if let Some(text) =
+            sunrise_client::item_tooltip::bees_line(stack, item_info, &display, &translate)
+        {
             push(&mut lines, text, gray);
         }
         details.start("minecraft:container_loot", lines.len());
@@ -1471,7 +1496,7 @@ impl crate::game::ClientGame<'_> {
         }
         // Fireworks and FireworkExplosion.addToTooltip.
         let (fireworks, explosion) =
-            sunrise_client::item_tooltip::firework_component_lines(stack, &translate);
+            sunrise_client::item_tooltip::firework_component_lines(stack, item_info, &translate);
         details.start("minecraft:fireworks", lines.len());
         for text in fireworks {
             push(&mut lines, text, rgba(170, 170, 170, 255));
@@ -1515,7 +1540,7 @@ impl crate::game::ClientGame<'_> {
         details.start("minecraft:trim", lines.len());
         if display.shows("minecraft:trim")
             && let Some((material, pattern)) = stack
-                .data()
+                .component_data(item_info, "minecraft:trim")
                 .and_then(|d| d.trim.as_ref())
                 .and_then(sunrise_items::item_data::trim::named)
         {
@@ -1547,9 +1572,9 @@ impl crate::game::ClientGame<'_> {
         }
         details.start("minecraft:dyed_color", lines.len());
         // DyedItemColor.addToTooltip.
-        if let Some((text, italic)) =
-            sunrise_client::item_tooltip::dyed_line(stack, &display, advanced, &translate)
-        {
+        if let Some((text, italic)) = sunrise_client::item_tooltip::dyed_line(
+            stack, item_info, &display, advanced, &translate,
+        ) {
             let text = sunrise_game_data::text::Text::legacy(&text);
             lines.push((if italic { text.italic() } else { text }, gray));
         }
@@ -1558,7 +1583,7 @@ impl crate::game::ClientGame<'_> {
         // ItemLore.addToTooltip: after the enchantments, before the attributes
         // (ItemStack.addDetailsToTooltip).
         if display.shows("minecraft:lore") {
-            for text in sunrise_client::item_tooltip::lore_texts(stack) {
+            for text in sunrise_client::item_tooltip::lore_texts(stack, item_info) {
                 lines.push((text, u32::MAX));
             }
         }
@@ -1581,7 +1606,7 @@ impl crate::game::ClientGame<'_> {
         details.start("minecraft:unbreakable", lines.len());
         // ItemStack.UNBREAKABLE_TOOLTIP.
         if let Some(text) =
-            sunrise_client::item_tooltip::unbreakable_line(stack, &display, &translate)
+            sunrise_client::item_tooltip::unbreakable_line(stack, item_info, &display, &translate)
         {
             push(&mut lines, text, rgba(85, 85, 255, 255));
         }
@@ -1604,7 +1629,9 @@ impl crate::game::ClientGame<'_> {
         }
         details.start("minecraft:block_state", lines.len());
         // BlockItemStateProperties.addToTooltip.
-        if let Some(text) = sunrise_client::item_tooltip::honey_line(stack, &display, &translate) {
+        if let Some(text) =
+            sunrise_client::item_tooltip::honey_line(stack, item_info, &display, &translate)
+        {
             push(&mut lines, text, gray);
         }
         details.start("minecraft:entity_data", lines.len());
@@ -1659,6 +1686,7 @@ impl crate::game::ClientGame<'_> {
             details.start(component, lines.len());
             for (text, c) in sunrise_client::item_tooltip::adventure_lines(
                 stack,
+                item_info,
                 component,
                 &display,
                 &|tag| {
@@ -1870,10 +1898,14 @@ impl crate::game::ClientGame<'_> {
     ) {
         let (mut background, mut border_top, mut border_bottom) =
             (0xf0100010, 0x505000ff, 0x5028007f);
-        // `itemStack.get(DataComponents.TOOLTIP_STYLE)`, the style the hook starts from.
+        // `itemStack.get(DataComponents.TOOLTIP_STYLE)`, the style the hook starts from: the
+        // stack's own, or the item's default.
         let mut texture = stack
-            .and_then(|s| s.data())
-            .and_then(|d| sunrise_sim::save::text(d.other("minecraft:tooltip_style")))
+            .and_then(|s| {
+                sunrise_sim::save::text(
+                    s.component(self.items().get(&s.item), "minecraft:tooltip_style"),
+                )
+            })
             .and_then(|style| mod_api::Identifier::parse(&style).ok());
         self.native_render_tooltip_texture(
             stack,
@@ -2098,7 +2130,11 @@ impl crate::game::ClientGame<'_> {
             let mut lines = self.stack_tooltip_lines(&stack, false, false);
             self.native_screen_tooltip_lines(batch, Some(slot), &mut lines);
             if lines.is_empty()
-                && !sunrise_client::item_tooltip::tooltip_display(&stack).name_visible(false)
+                && !sunrise_client::item_tooltip::tooltip_display(
+                    &stack,
+                    self.items().get(&stack.item),
+                )
+                .name_visible(false)
             {
                 return;
             }
@@ -2873,16 +2909,6 @@ pub(in crate::game) mod tests {
         assert_ne!(book.flip_t, target);
         let (open, _) = book.at(0.5);
         assert!(open < 1e-6);
-    }
-
-    #[test]
-    fn a_step_leaves_the_visible_rows_only_from_the_end_one() {
-        let rows = [[10.0, 0.0, 10.0, 10.0], [10.0, 10.0, 10.0, 10.0]];
-        assert!(off_visible_rows(&rows, (15.0, 15.0), false));
-        assert!(!off_visible_rows(&rows, (15.0, 15.0), true));
-        assert!(off_visible_rows(&rows, (15.0, 5.0), true));
-        assert!(!off_visible_rows(&rows, (15.0, 5.0), false));
-        assert!(!off_visible_rows(&rows, (50.0, 5.0), false));
     }
 
     #[test]

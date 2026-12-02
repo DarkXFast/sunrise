@@ -33,6 +33,8 @@ pub struct HudRenderer {
     depth_glint_pipeline: Pipeline,
     vignette_pipeline: Pipeline,
     end_portal_pipeline: Pipeline,
+    /// `Blend::Tiled`: the alpha pipeline with the shader's sprite repeat.
+    tiled_pipeline: Pipeline,
     /// The layout of `group`, which the CIT glint pipelines share.
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) group: wgpu::BindGroup,
@@ -79,7 +81,7 @@ impl HudRenderer {
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("HUD size"),
-            contents: bytemuck::bytes_of(&HudUniform::new([1.0; 4], EndPortalFill::default(), 0)),
+            contents: bytemuck::bytes_of(&HudUniform::new([1.0; 4], EndPortalFill::default())),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -334,6 +336,12 @@ impl HudRenderer {
             "fs_end_portal",
             None,
         );
+        let tiled_pipeline = create(
+            "HUD tiled sprite",
+            wgpu::BlendState::ALPHA_BLENDING,
+            "fs_tiled",
+            None,
+        );
         let capacity = 1 << 16;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("HUD vertices"),
@@ -359,6 +367,7 @@ impl HudRenderer {
             depth_glint_pipeline,
             vignette_pipeline,
             end_portal_pipeline,
+            tiled_pipeline,
             layout,
             group,
             cit_glint: None,
@@ -534,7 +543,6 @@ impl HudRenderer {
                     batch.glint_alpha,
                 ],
                 batch.end_portal,
-                batch.glint_colour,
             )),
         );
         if let Some(pack_text) = &self.pack_text {
@@ -628,30 +636,11 @@ impl HudRenderer {
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_vertex_buffer(0, self.buffer.slice(..));
             let full = [0, 0, size[0], size[1]];
-            let depth_clip = clip.map_or(full, |clip| {
-                let [x, y, w, h] = clip.map(|v| (v as f32 * self.zoom) as u32);
-                [
-                    x.min(size[0]),
-                    y.min(size[1]),
-                    x.saturating_add(w).min(size[0]),
-                    y.saturating_add(h).min(size[1]),
-                ]
-            });
             let mut previous = full;
             for (range, blend) in &runs[at..end] {
-                for (range, clip) in batch.scissors_in(range.clone()) {
-                    let [x0, y0, x1, y1] = clip.map_or(depth_clip, |rect| {
-                        let scale = batch.scale * self.zoom;
-                        // Fractional engine clips retain the old pixel-centre coverage;
-                        // integer GUI rectangles at vanilla's integer scale are exact.
-                        let [l, t, r, b] = rect.map(|v| (v * scale - 0.5).ceil() as u32);
-                        let [x0, y0, x1, y1] = depth_clip;
-                        [l.max(x0), t.max(y0), r.min(x1), b.min(y1)]
-                    });
-                    if x0 >= x1 || y0 >= y1 {
-                        continue;
-                    }
-                    let scissor = [x0, y0, x1 - x0, y1 - y0];
+                for (range, scissor) in
+                    batch.scissored_intervals(range.clone(), *blend, size, self.zoom)
+                {
                     if scissor != previous {
                         pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
                         previous = scissor;
@@ -675,6 +664,7 @@ impl HudRenderer {
                                 AtlasBlend::Invert => &self.invert_pipeline,
                                 AtlasBlend::Additive => &self.additive_pipeline,
                                 AtlasBlend::Vignette => &self.vignette_pipeline,
+                                AtlasBlend::Tiled => &self.tiled_pipeline,
                             };
                             pass.set_bind_group(0, &page.group, &[]);
                             pass.set_pipeline(pipeline.get(coverage.is_some()));
@@ -689,6 +679,7 @@ impl HudRenderer {
                         Blend::DepthGlint(_) => &self.depth_glint_pipeline,
                         Blend::Vignette => &self.vignette_pipeline,
                         Blend::EndPortal => &self.end_portal_pipeline,
+                        Blend::Tiled => &self.tiled_pipeline,
                         Blend::CitGlint(blend) => {
                             if let Some(cit) = &self.cit_glint {
                                 cit.draw(&mut pass, *blend, range, coverage.is_some());

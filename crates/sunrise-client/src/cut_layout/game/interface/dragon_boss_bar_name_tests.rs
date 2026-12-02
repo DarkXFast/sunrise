@@ -59,7 +59,7 @@ fn end_game<'a>(
 fn the_dragon_boss_bar_takes_the_dragons_custom_name() {
     let mut resources = None;
     let mut game = end_game(&mut resources);
-    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 128.0, 0.5)).unwrap());
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 128.0, 0.5)));
     // The chunks `EnderDragonFight.isArenaLoaded` waits for, lit as received
     // chunks are, so the fight's next player scan adopts or makes its dragon.
     {
@@ -71,12 +71,6 @@ fn the_dragon_boss_bar_takes_the_dragons_custom_name() {
             }
         }
     }
-    // `updatePlayers` scans every 20 ticks; then `findOrCreateDragon` makes
-    // the fight's dragon.
-    for _ in 0..20 {
-        game.tick_fight();
-    }
-    let id = game.dragon.as_ref().expect("the fight's dragon").id;
     let (mut hub, near, _far) = sunrise_gameplay::game::server_side::lan_particles::tests::test_hub(
         "DragonBossBarNameTest",
         Vec::new(),
@@ -85,6 +79,7 @@ fn the_dragon_boss_bar_takes_the_dragons_custom_name() {
     hub.guests.update(0, |guest| {
         guest.dimension = "minecraft:the_end".into();
         guest.position = [0.5, 128.0, 0.5];
+        guest.loaded = true;
     });
     game.server.lan = Some(sunrise_gameplay::game::lan::LanHost::for_test(hub));
     let mut overlay = sunrise_client::boss_overlay::BossOverlay::default();
@@ -106,6 +101,17 @@ fn the_dragon_boss_bar_takes_the_dragons_custom_name() {
             }
         }
     };
+    // `updatePlayers` scans every 20 ticks, adding the player to the bar;
+    // then `findOrCreateDragon` makes the fight's dragon.
+    for _ in 0..20 {
+        game.tick_fight();
+    }
+    let id = game
+        .entities
+        .dragon
+        .as_ref()
+        .expect("the fight's dragon")
+        .id;
     game.publish_boss_bars();
     drain(&near, &mut overlay);
     let default = overlay
@@ -131,7 +137,11 @@ fn the_dragon_boss_bar_takes_the_dragons_custom_name() {
     assert_eq!(named.name.plain(), "Bob");
     // A living NoAI dragon's `aiStep` does not call `updateDragon`, so the
     // bar keeps the name it had.
-    game.dragon.as_mut().expect("the fight's dragon").no_ai = true;
+    game.entities
+        .dragon
+        .as_mut()
+        .expect("the fight's dragon")
+        .no_ai = true;
     game.persist.raw.insert(
         id,
         Tag::compound([("CustomName", Tag::String("Not Yet".into()))]),

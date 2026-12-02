@@ -288,9 +288,24 @@ pub trait NativeComponentsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     /// `ItemStack.canBeHurtBy`, shared by armour wear and detached stack reads.
     fn stack_can_be_hurt_by(&self, stack: &ItemStack, name: &str) -> Option<bool> {
         self.items().get(&stack.item)?;
-        stack_can_be_hurt_by(
-            &self.pack.item_models,
+        let default = self
+            .pack
+            .item_models
+            .prototypes
+            .get(stack.item.as_ref())
+            .and_then(|components| components.get("minecraft:damage_resistant"));
+        if name == "minecraft:in_fire"
+            && let Some(resolved) = self.side_remote_fire_damage()
+        {
+            return sunrise_sim::item_damage::stack_can_be_hurt_by_resolved(
+                default, resolved, stack, name,
+            );
+        }
+        let synced = self.side_remote_registry_names().map(|names| names.dynamic);
+        sunrise_sim::item_damage::stack_can_be_hurt_by_with_synced(
+            default,
             &self.health_resources.damage,
+            synced,
             stack,
             name,
         )
@@ -299,6 +314,18 @@ pub trait NativeComponentsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 impl<'__sg, G: crate::game::SideGame<'__sg>> NativeComponentsGameExt1<'__sg> for G {}
 
 pub trait NativeComponentsGameExt3<'__sg>: crate::game::SideGame<'__sg> {
+    /// `EntityType.getDimensions()` of `entity_type`, from the entity type rows of the game's
+    /// resources, as a constructor reads them. None for an unregistered type or one without a
+    /// size row.
+    fn entity_type_dimensions(&self, entity_type: &str) -> Option<mod_api::EntityTypeDimensions> {
+        let id = sunrise_command::args::normalize(entity_type);
+        let [width, height, eye_height] =
+            crate::game::entity_type_rows::entity_type_rows(&self.options.resources)
+                .dimensions(&id)?;
+        Some(mod_api::EntityTypeDimensions::new(
+            width, height, eye_height,
+        ))
+    }
     /// `EntityType.is(TagKey)`: whether `entity_type` (`minecraft:player`) is in the entity
     /// type tag `tag` (`minecraft:cannot_be_pushed_onto_boats`).
     fn entity_type_in_tag(&self, entity_type: &str, tag: &str) -> bool {
@@ -306,20 +333,6 @@ pub trait NativeComponentsGameExt3<'__sg>: crate::game::SideGame<'__sg> {
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> NativeComponentsGameExt3<'__sg> for G {}
-
-/// Supply the gameplay component snapshot to the shared stack rule.
-pub fn stack_can_be_hurt_by(
-    models: &sunrise_assets::item_model::ItemModels,
-    catalog: &sunrise_world::damage_source::Catalog,
-    stack: &ItemStack,
-    name: &str,
-) -> Option<bool> {
-    let default = models
-        .prototypes
-        .get(stack.item.as_ref())
-        .and_then(|components| components.get("minecraft:damage_resistant"));
-    sunrise_sim::item_damage::stack_can_be_hurt_by(default, catalog, stack, name)
-}
 
 use crate::game::side_ops::modapi_modding::ModapiModdingSideGameExt as _;
 

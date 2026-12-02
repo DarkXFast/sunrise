@@ -11,6 +11,11 @@ pub(in crate::game) mod death;
 #[cfg(test)]
 #[path = "dragon/fight_hooks_tests.rs"]
 mod fight_hooks_tests;
+#[path = "dragon/idle_fight.rs"]
+mod idle_fight;
+#[cfg(test)]
+#[path = "dragon/idle_fight_tests.rs"]
+mod idle_fight_tests;
 #[path = "dragon/residency.rs"]
 pub(in crate::game) mod residency;
 #[path = "dragon/save_lending.rs"]
@@ -18,6 +23,9 @@ pub(in crate::game) mod save_lending;
 #[path = "dragon/walls.rs"]
 pub(in crate::game) mod walls;
 use super::commands::Target;
+use crate::game::server_side::lan_entities::{
+    advance_entity_id_counter, candidate_entity_id, commit_next_entity_id,
+};
 use mod_api::DragonRespawnStage;
 use sunrise_core::nbt::Tag;
 use sunrise_core::position::BlockPos;
@@ -44,6 +52,16 @@ use {
     sunrise_sim::mobs::Damage, sunrise_sim::mobs::DamageKind, sunrise_sim::mobs::Who,
     sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
+
+#[inline(always)]
+pub(in crate::game::server_side) fn commit_dragon_and_part_ids(next: &mut u32) {
+    *next += 9;
+}
+
+#[inline(always)]
+fn commit_pending_dragon_part_ids(next: &mut u32) {
+    *next += 8;
+}
 
 /// `HealOrHarmMobEffect.applyInstantaneousEffect` at an `AreaEffectCloud`'s
 /// 0.5 scale: `(int) (scale * (6 << amplifier) + 0.5)`.
@@ -123,8 +141,8 @@ pub(in crate::game) struct DirectHit<'a> {
 impl<'a> DirectHit<'a> {
     pub(in crate::game) fn from_projectile(p: &'a Projectile) -> Self {
         Self {
-            id: p.id,
-            position: p.position,
+            id: p.core.id,
+            position: p.core.position,
             kind: Some(&p.kind),
             projectile: Some(p),
             entity_type: None,
@@ -179,10 +197,18 @@ pub struct Fight {
     pub(in crate::game) exit_portal: Option<[i32; 3]>,
     pub alive_crystals: i32,
     pub(in crate::game) crystal_scan: i32,
-    /// `ticksSinceLastPlayerScan`, and whether the last scan found a player
-    /// for the fight (`dragonEvent.getPlayers()` is not empty).
+    /// `ticksSinceLastPlayerScan`.
     pub(in crate::game) player_scan: i32,
-    pub(in crate::game) players: bool,
+    /// `dragonEvent.getPlayers()`: the viewers (by UUID) the last player scan
+    /// (`updatePlayers`) found, who hold the dragon's bar until another scan
+    /// leaves them out.
+    pub(in crate::game) audience: Vec<u128>,
+    /// `dragonEvent`'s progress (`updateDragon`'s `setProgress`).
+    pub(in crate::game) bar_progress: f32,
+    /// `ServerLevel.emptyTime` of the fight's level: the running ticks since
+    /// it last held a ticket that keeps a dimension active. The fight ticks
+    /// while it is under [`idle_fight::EMPTY_LEVEL_TICKS`], idle or not.
+    pub(in crate::game) empty_time: i32,
     /// The spikes' crystals have been placed (worldgen does not place entities here).
     pub(in crate::game) crystals_placed: bool,
     /// The respawn sequence (`DragonRespawnStage`) and its tick count.
@@ -212,7 +238,14 @@ impl Fight {
     /// arena's `TicketType.DRAGON` ticket. The bar is scanned every 20 ticks,
     /// as `updatePlayers` is.
     pub(in crate::game::server_side) fn arena_watched(&self) -> bool {
-        self.players
+        !self.audience.is_empty()
+    }
+    /// Whether the viewer `uuid` is in the bar's audience.
+    pub(in crate::game::server_side) fn hears(&self, uuid: u128) -> bool {
+        self.audience.contains(&uuid)
+    }
+    pub(in crate::game::server_side) fn bar_progress(&self) -> f32 {
+        self.bar_progress
     }
     /// The fight as mods read it.
     pub(super) fn api(&self) -> mod_api::DragonFightState {
@@ -410,6 +443,7 @@ pub(in crate::game::server_side) fn is_fire(kind: DamageKind) -> bool {
         attacker: None,
         from: None,
         direct: None,
+        direct_on_fire: false,
         attacker_species: None,
     };
     source.is_fire()
@@ -950,6 +984,8 @@ impl crate::game::ServerGame<'_> {
             },
             // The first tick scans for players.
             player_scan: 21,
+            // `ServerBossEvent`'s progress starts full.
+            bar_progress: 1.0,
             ..Default::default()
         };
         if fight.gateways.is_empty() {
@@ -1115,36 +1151,91 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// `EnderDragonFight.validPlayer`: the players alive within 192 blocks of
-    /// (0, 128, 0), the host and the guests in the level alike.
-    pub(in crate::game::server_side) fn fight_has_players(&self) -> bool {
+    /// `EnderDragonFight.updatePlayers`' `level.getPlayers(validPlayer)`: the
+    /// players of `level` alive within 192 blocks of (0, 128, 0), spectators
+    /// too, as the bar's viewers know them. The host counts when `level` is
+    /// the one in place.
+    fn fight_audience(&self, level: super::Dim) -> Vec<u128> {
         let near =
             |p: [f64; 3]| p[0].powi(2) + (p[1] - 128.0).powi(2) + p[2].powi(2) <= 192.0 * 192.0;
-        let host = self.common.player.as_ref().is_some_and(|p| {
-            !p.health.dead_or_dying() && near([p.position.x, p.position.y, p.position.z])
-        });
-        host || self.server.lan.as_ref().is_some_and(|h| {
+        let host = (level == self.common.dim)
+            .then_some(self.common.player.as_ref())
+            .flatten()
+            .filter(|p| {
+                !p.health.dead_or_dying() && near([p.position.x, p.position.y, p.position.z])
+            })
+            .map(|_| {
+                sunrise_sim::lan::playerdata::ints_uuid(
+                    self.common
+                        .level
+                        .player_uuid
+                        .unwrap_or_else(|| self.acting_uuid()),
+                )
+            });
+        let guests = self.server.lan.as_ref().into_iter().flat_map(|h| {
             h.hub
                 .guests
                 .iter()
-                .any(|g| h.hub.here(g) && g.loaded && !g.dead && near(g.position))
-        })
+                .filter(|g| g.placed_in(level.id()) && g.loaded && !g.dead && near(g.position))
+                .map(|g| g.uuid)
+        });
+        host.into_iter().chain(guests).collect()
+    }
+    /// `EnderDragonFight.updatePlayers`: the audience becomes the players the
+    /// scan finds, and those who joined or left it are sent the change.
+    fn scan_fight_players(&mut self, level: super::Dim) {
+        let audience = self.fight_audience(level);
+        if audience == self.server.fight.audience {
+            return;
+        }
+        self.server.fight.audience = audience;
+        self.publish_dragon_bar();
+    }
+    /// `updateDragon`'s `setProgress`: the fight's dragon's health, read with
+    /// its level in place; full without one.
+    pub(in crate::game::server_side) fn fight_bar_progress(&mut self) {
+        self.server.fight.bar_progress = self
+            .common
+            .entities
+            .dragon
+            .as_ref()
+            .map_or(1.0, |d| (d.health / MAX_HEALTH).clamp(0.0, 1.0));
+    }
+    /// Whether `level` is the one whose fight `self.fight` is: the End, which
+    /// the fight's file belongs to, when its type has a fight.
+    pub(in crate::game::server_side) fn owns_fight(&self, level: super::Dim) -> bool {
+        level == super::Dim::End && self.common.dimension_type_of(level).has_ender_dragon_fight
+    }
+    /// The start of `EnderDragonFight.tick` that both of its level's paths
+    /// share: the tick hook, then `updatePlayers` every 20 ticks. False when a
+    /// mod canceled the tick.
+    fn fight_tick_start(&mut self, level: super::Dim) -> bool {
+        let mut canceled = false;
+        if mod_api::__private::listened(mod_api::HookId::DragonFightTick) {
+            let handle = self.level_ref(self.lend_epoch(), level.key());
+            if level == self.common.dim {
+                self.native_dragon_fight_tick(handle, &mut canceled);
+            } else {
+                // The hook's writes need the fight's level in place.
+                self.with_level_in_place(level, |game| {
+                    game.native_dragon_fight_tick(handle, &mut canceled)
+                });
+            }
+        }
+        if canceled {
+            return false;
+        }
+        self.server.fight.player_scan += 1;
+        if self.server.fight.player_scan >= 20 {
+            self.server.fight.player_scan = 0;
+            self.scan_fight_players(level);
+        }
+        true
     }
     /// `EnderDragonFight.tick`, before the level ticks its entities.
     pub fn tick_fight(&mut self) {
         self.load_fight();
-        let mut canceled = false;
-        if mod_api::__private::listened(mod_api::HookId::DragonFightTick) {
-            self.native_dragon_fight_tick(self.fight_level(), &mut canceled);
-        }
-        // updatePlayers, every 20 ticks.
-        if !canceled {
-            self.server.fight.player_scan += 1;
-            if self.server.fight.player_scan >= 20 {
-                self.server.fight.player_scan = 0;
-                self.server.fight.players = self.fight_has_players();
-            }
-        }
+        let canceled = !self.fight_tick_start(self.common.dim);
         if !self.arena_loaded() {
             return;
         }
@@ -1154,7 +1245,7 @@ impl crate::game::ServerGame<'_> {
             self.server.fight.crystals_placed = true;
             self.server.fight.dirty = true;
         }
-        if !canceled && self.server.fight.players {
+        if !canceled && self.server.fight.arena_watched() {
             if self.server.fight.needs_scan {
                 self.scan_state();
                 self.server.fight.needs_scan = false;
@@ -1194,17 +1285,22 @@ impl crate::game::ServerGame<'_> {
     pub fn assign_dragon_and_crystal_ids(&mut self) {
         // EnderDragon's constructor takes its id and its parts' from the
         // entity counter (a dragon loaded from the save gets them here too).
-        if let Some(d) = self.common.dragon.as_mut()
-            && d.id == 0
-        {
-            super::entity_server::assign_stored_id(&mut self.server.next_entity, &mut d.id, None);
-            self.server.next_entity += 8;
-            self.common.dragon.id_assigned();
-        }
+        self.publish_pending_dragon_id();
         // The spikes' crystals too (EndCrystal's constructor): an id whether
         // or not a client has tracked them yet, to be aimed at by it.
         self.assign_resident_crystal_ids();
     }
+    #[inline(always)]
+    fn publish_pending_dragon_id(&mut self) {
+        if let Some(d) = self.common.entities.dragon.as_mut()
+            && d.id == 0
+        {
+            super::entity_server::assign_stored_id(&mut self.server.next_entity, &mut d.id, None);
+            commit_pending_dragon_part_ids(&mut self.server.next_entity);
+            self.common.entities.dragon.id_assigned();
+        }
+    }
+
     /// EndSpikeFeature's crystals (with fire under them on the bedrock).
     pub(in crate::game::server_side) fn place_spike_crystals(&mut self) {
         for spike in sunrise_world::worldgen::end_spike::spikes_for_seed(self.common.level.seed) {
@@ -1215,6 +1311,7 @@ impl crate::game::ServerGame<'_> {
             );
             if self
                 .common
+                .entities
                 .crystals
                 .iter()
                 .any(|c| (c.position.x - at.x).abs() < 1.0 && (c.position.z - at.z).abs() < 1.0)
@@ -1224,14 +1321,17 @@ impl crate::game::ServerGame<'_> {
             let (drawn, uuid) = Crystal::own_draws();
             let time = Crystal::start_time(at, drawn, self.common.clock.still());
             // EndCrystal's constructor takes an id from the entity counter.
-            self.server.next_entity += 1;
+            advance_entity_id_counter(&mut self.server.next_entity);
             self.common
                 .persist
                 .uuids
                 .insert(self.server.next_entity, uuid);
-            self.common
-                .crystals
-                .push(Crystal::new(self.server.next_entity, at, true, time));
+            self.common.entities.crystals.push(Crystal::new(
+                self.server.next_entity,
+                at,
+                true,
+                time,
+            ));
             self.common
                 .world
                 .modified
@@ -1244,6 +1344,7 @@ impl crate::game::ServerGame<'_> {
         let spikes = sunrise_world::worldgen::end_spike::spikes_for_seed(self.common.level.seed);
         self.server.fight.alive_crystals = self
             .common
+            .entities
             .crystals
             .iter()
             .filter(|c| {
@@ -1267,11 +1368,17 @@ impl crate::game::ServerGame<'_> {
                     .default_state("minecraft:fire")
             })
             .flatten();
-        for i in 0..self.common.crystals.len() {
-            self.common.crystals[i].previous = self.common.crystals[i].position;
-            self.common.crystals[i].time += 1;
+        for i in 0..self.common.entities.crystals.len() {
+            crate::game::record_turn!(
+                self.common.dim,
+                self.common.entities.crystals[i].id,
+                "minecraft:end_crystal",
+                None
+            );
+            self.common.entities.crystals[i].previous = self.common.entities.crystals[i].position;
+            self.common.entities.crystals[i].time += 1;
             self.crystal_block_effects(i);
-            let p = self.common.crystals[i].position;
+            let p = self.common.entities.crystals[i].position;
             let b = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
             if let Some(fire) = fire
                 && self
@@ -1293,10 +1400,18 @@ impl crate::game::ServerGame<'_> {
         by: Option<FightWho>,
         damage: CrystalDamage,
     ) {
-        if index >= self.common.crystals.len() || self.common.crystals[index].invulnerable {
+        if index >= self.common.entities.crystals.len()
+            || self.common.entities.crystals[index].invulnerable
+        {
             return;
         }
-        let c = self.common.crystals.remove(index);
+        let c = self.common.entities.crystals.remove(index);
+        crate::game::record_departure!(
+            self.common.dim,
+            c.id,
+            "minecraft:end_crystal",
+            Some("killed")
+        );
         // Read before the blast, which can take other respawn crystals.
         let respawn_crystal = self.server.fight.respawn.is_some()
             && self
@@ -1363,7 +1478,7 @@ impl crate::game::ServerGame<'_> {
                 let peaceful = self.common.ui.difficulty == 0;
                 nearest_enemy(&self.fight_players(), peaceful, at, None, |_| true).map(|p| p.who)
             });
-            if let Some(d) = self.common.dragon.as_mut() {
+            if let Some(d) = self.common.entities.dragon.as_mut() {
                 if d.nearest_crystal == Some(index) {
                     d.nearest_crystal = None;
                     let hooks = DragonHitHooks::capture();
@@ -1401,7 +1516,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 let target =
                     player.and_then(|who| self.fight_players().into_iter().find(|p| p.who == who));
-                if let Some(d) = self.common.dragon.as_mut() {
+                if let Some(d) = self.common.entities.dragon.as_mut() {
                     strafe_after_crystal(d, target.as_ref());
                 }
             }
@@ -1448,7 +1563,7 @@ impl crate::game::ServerGame<'_> {
         if id >= SPECIAL
             && mod_api::__private::enabled_listened(mod_api::HookId::LivingDeath)
             && let Some(shot) = direct
-            && self.server.combat.0.attack().projectile != Some(shot.id as i32)
+            && self.server.combat.0.attack().projectile != Some(shot.core.id as i32)
         {
             let attack = self.projectile_attack(shot);
             self.with_attack(attack, hit)
@@ -1467,10 +1582,16 @@ impl crate::game::ServerGame<'_> {
         damage_type_override: Option<&str>,
         direct: Option<DirectHit<'_>>,
     ) -> Hurt {
-        if let Some(index) = self.common.crystals.iter().position(|c| c.id == id) {
+        if let Some(index) = self
+            .common
+            .entities
+            .crystals
+            .iter()
+            .position(|c| c.id == id)
+        {
             // EndCrystal.hurtServer: false while invulnerable and for fire
             // (its type is fire immune), else it blows up.
-            let crystal = &self.common.crystals[index];
+            let crystal = &self.common.entities.crystals[index];
             let crystal_id = crystal.id;
             let by_player = owner == Some(Who::Player);
             let creative = match owner {
@@ -1515,12 +1636,18 @@ impl crate::game::ServerGame<'_> {
             } else if vanilla {
                 return Hurt::Refused;
             }
-            let Some(index) = self.common.crystals.iter().position(|c| c.id == id) else {
+            let Some(index) = self
+                .common
+                .entities
+                .crystals
+                .iter()
+                .position(|c| c.id == id)
+            else {
                 return Hurt::Refused;
             };
             let by = by_player.then(|| guest.map_or_else(|| self.acting_player(), FightWho::Guest));
             // A listener may allow a hit on an otherwise invulnerable crystal.
-            self.common.crystals[index].invulnerable = false;
+            self.common.entities.crystals[index].invulnerable = false;
             self.destroy_crystal(index, by, CrystalDamage::Direct);
             Hurt::Landed { full: true }
         } else if id >= SPECIAL {
@@ -1608,10 +1735,10 @@ impl crate::game::ServerGame<'_> {
         let direct = match by {
             Some(Target::Projectile(p)) => self
                 .common
-                .creatures
+                .entities
                 .projectiles
                 .iter()
-                .find(|q| q.id == p)
+                .find(|q| q.core.id == p)
                 .map(|q| q.kind.clone()),
             Some(Target::Trident(_)) => Some(ProjectileKind::Trident),
             _ => None,
@@ -1622,7 +1749,13 @@ impl crate::game::ServerGame<'_> {
         let creative = self.creative_source_of(cause.or(by));
         let saved = self.saved_refuses_damage(id, ty, creative);
         let vanilla = saved || is_fire(kind);
-        if self.common.dragon.as_ref().is_none_or(|d| d.id != id) {
+        if self
+            .common
+            .entities
+            .dragon
+            .as_ref()
+            .is_none_or(|d| d.id != id)
+        {
             return false;
         }
         let hooks = DragonHitHooks::capture();
@@ -1654,7 +1787,7 @@ impl crate::game::ServerGame<'_> {
         // The world's tags, so a datapack type is classed as vanilla's are.
         let explosion = self.damage_in_tag(ty, "minecraft:is_explosion");
         let no_knockback = self.damage_in_tag(ty, "minecraft:no_knockback");
-        let reaches_base = self.common.dragon.as_ref().is_some_and(|d| {
+        let reaches_base = self.common.entities.dragon.as_ref().is_some_and(|d| {
             d.reaches_base_check(
                 BODY,
                 amount,
@@ -1686,7 +1819,7 @@ impl crate::game::ServerGame<'_> {
             // Before the hook, this command treated an otherwise valid fire
             // hit as accepted while the dragon's fire immunity absorbed it.
             if is_fire(kind) && !saved {
-                let Some(d) = self.common.dragon.as_mut().filter(|d| d.id == id) else {
+                let Some(d) = self.common.entities.dragon.as_mut().filter(|d| d.id == id) else {
                     return false;
                 };
                 let level = super::entity_server::damage_level_of!(
@@ -1711,7 +1844,7 @@ impl crate::game::ServerGame<'_> {
             }
             return false;
         }
-        let Some(d) = self.common.dragon.as_mut().filter(|d| d.id == id) else {
+        let Some(d) = self.common.entities.dragon.as_mut().filter(|d| d.id == id) else {
             return false;
         };
         let counts = player.is_some() || explosion;
@@ -1753,7 +1886,13 @@ impl crate::game::ServerGame<'_> {
         cause: Option<Target>,
         position: Option<[f64; 3]>,
     ) -> bool {
-        let Some(index) = self.common.crystals.iter().position(|c| c.id == id) else {
+        let Some(index) = self
+            .common
+            .entities
+            .crystals
+            .iter()
+            .position(|c| c.id == id)
+        else {
             return false;
         };
         let creative = cause
@@ -1761,7 +1900,8 @@ impl crate::game::ServerGame<'_> {
             .and_then(|t| self.for_player(t, |g| g.creative))
             .unwrap_or(false);
         let bypass = self.damage_in_tag(ty, "minecraft:bypasses_invulnerability") || creative;
-        let vanilla = (self.common.crystals[index].invulnerable && !bypass) || is_fire(kind);
+        let vanilla =
+            (self.common.entities.crystals[index].invulnerable && !bypass) || is_fire(kind);
         let entity_id = |target| match target {
             Some(Target::Player) => self.own_entity_id(),
             Some(Target::Guest(conn)) => self.command_guest(conn).map_or(0, |g| g.entity_id),
@@ -1782,7 +1922,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         // destroy_crystal keeps a crystal invulnerable to everything else.
-        self.common.crystals[index].invulnerable = false;
+        self.common.entities.crystals[index].invulnerable = false;
         let damage = if self.damage_in_tag(ty, "minecraft:is_explosion") {
             CrystalDamage::Explosion
         } else {
@@ -1831,7 +1971,7 @@ impl crate::game::ServerGame<'_> {
                 kind,
                 DragonHitOrigin {
                     direct: direct.map(|p| &p.kind),
-                    entity_id: direct.map(|p| p.id as i32),
+                    entity_id: direct.map(|p| p.core.id as i32),
                     from,
                     invulnerability_checked: false,
                     hook_source: None,
@@ -1842,7 +1982,7 @@ impl crate::game::ServerGame<'_> {
         };
         if hooks.death
             && let Some(shot) = direct
-            && self.server.combat.0.attack().projectile != Some(shot.id as i32)
+            && self.server.combat.0.attack().projectile != Some(shot.core.id as i32)
         {
             let attack = self.projectile_attack(shot);
             self.with_attack(attack, hit)
@@ -1854,11 +1994,12 @@ impl crate::game::ServerGame<'_> {
     /// read: its saved attributes over the type's default. 0 without a dragon.
     pub fn dragon_knockback_resistance(&self) -> f64 {
         self.common
+            .entities
             .dragon
             .as_ref()
             .and_then(|d| {
                 d.live.read(
-                    &self.common.motion.attributes,
+                    self.common.motion.attributes(),
                     "minecraft:ender_dragon",
                     "minecraft:knockback_resistance",
                     sunrise_world::attribute_map::ValueKind::Computed,
@@ -1909,11 +2050,12 @@ impl crate::game::ServerGame<'_> {
         if !origin.invulnerability_checked
             && self
                 .common
+                .entities
                 .dragon
                 .as_ref()
                 .is_some_and(|d| d.reaches_base_check(part, damage, counts, shrugs(origin.direct)))
         {
-            let Some(id) = self.common.dragon.as_ref().map(|d| d.id) else {
+            let Some(id) = self.common.entities.dragon.as_ref().map(|d| d.id) else {
                 return Hurt::Refused;
             };
             let attacker = by.map(|who| match who {
@@ -1955,7 +2097,7 @@ impl crate::game::ServerGame<'_> {
                 .or(origin.attack)
                 .unwrap_or_else(|| self.server.combat.0.attack());
             self.prepare_knockback_credit(
-                self.common.dragon.as_ref().map_or(0, |d| d.id) as i32,
+                self.common.entities.dragon.as_ref().map_or(0, |d| d.id) as i32,
                 None,
                 attack,
             )
@@ -1968,7 +2110,7 @@ impl crate::game::ServerGame<'_> {
         let dim = self.common.dim;
         let (id, join, DragonHurt { hurt, lethal }) = {
             let mut credit = plan.lend(&mut self.server.last_hurt_by_player);
-            let Some(d) = self.common.dragon.as_mut() else {
+            let Some(d) = self.common.entities.dragon.as_mut() else {
                 return Hurt::Refused;
             };
             let (id, join) = (d.id, d.join);
@@ -2006,6 +2148,7 @@ impl crate::game::ServerGame<'_> {
                 && !game.target_removed(&Target::Dragon(id))
                 && game
                     .common
+                    .entities
                     .dragon
                     .as_ref()
                     .is_some_and(|d| d.id == id && d.join == join)
@@ -2021,7 +2164,7 @@ impl crate::game::ServerGame<'_> {
                 // A death veto runs before the killing blow and kill credit; damage post runs last.
                 let apply_death = |game: &mut Self| -> Option<Option<u128>> {
                     if !same_dragon(game)
-                        || game.common.dragon.as_ref().is_none_or(|d| {
+                        || game.common.entities.dragon.as_ref().is_none_or(|d| {
                             d.alive()
                                 || d.death_canceled
                                 || d.phase.id() != lethal.phase_id
@@ -2030,7 +2173,7 @@ impl crate::game::ServerGame<'_> {
                     {
                         return None;
                     }
-                    if let Some(d) = game.common.dragon.as_mut() {
+                    if let Some(d) = game.common.entities.dragon.as_mut() {
                         apply_killing_blow(d);
                     }
                     game.server.fight.last_blow = Some((kind, by.is_some()));
@@ -2041,7 +2184,7 @@ impl crate::game::ServerGame<'_> {
                         let credited =
                             if game.dragon_death_canceled(id, &hook_source, weapon.as_ref()) {
                                 if same_dragon(game)
-                                    && let Some(d) = game.common.dragon.as_mut()
+                                    && let Some(d) = game.common.entities.dragon.as_mut()
                                 {
                                     d.death_canceled = !d.alive();
                                     if !d.death_canceled {
@@ -2080,7 +2223,7 @@ impl crate::game::ServerGame<'_> {
                     self.finish_damage_post(id as i32, "minecraft:ender_dragon", post);
                 }
                 if same_dragon(self)
-                    && let Some(d) = self.common.dragon.as_mut()
+                    && let Some(d) = self.common.entities.dragon.as_mut()
                     && d.phase.id() == lethal.phase_id
                 {
                     finish_sitting_damage(d, lethal.before_health);
@@ -2091,7 +2234,7 @@ impl crate::game::ServerGame<'_> {
         if revalidated && !same_dragon(self) {
             return hurt;
         }
-        let Some(d) = self.common.dragon.as_mut() else {
+        let Some(d) = self.common.entities.dragon.as_mut() else {
             return hurt;
         };
         if hurt == (Hurt::Landed { full: true }) {
@@ -2119,7 +2262,7 @@ impl crate::game::ServerGame<'_> {
     /// who hurt the dragon within the last 100 ticks. A guest's kill is
     /// theirs: their statistics, scores and advancements.
     fn credit_dragon_kill(&mut self, resolve_uuid: bool) -> Option<u128> {
-        let d = self.common.dragon.as_ref()?;
+        let d = self.common.entities.dragon.as_ref()?;
         let (who, _) = d.hurt_by_player.filter(|(_, hit)| d.ticks - hit <= 100)?;
         let view = sunrise_sim::advancements::EntityView {
             kind: "minecraft:ender_dragon".to_owned(),
@@ -2165,6 +2308,7 @@ impl crate::game::ServerGame<'_> {
                 attacker: by_player.then_some(Who::Player),
                 from: None,
                 direct: None,
+                direct_on_fire: false,
                 attacker_species: None,
             });
             // `damageSources().explosion(crystal, player)`: the crystal is the direct entity.
@@ -2182,7 +2326,7 @@ impl crate::game::ServerGame<'_> {
 
     /// The 24 nodes (`findClosestNode` builds them on first use).
     pub(in crate::game::server_side) fn dragon_nodes(&mut self) -> [[i32; 3]; 24] {
-        if let Some(n) = self.common.dragon.as_ref().and_then(|d| d.nodes) {
+        if let Some(n) = self.common.entities.dragon.as_ref().and_then(|d| d.nodes) {
             return n;
         }
         let mut nodes = [[0; 3]; 24];
@@ -2199,7 +2343,7 @@ impl crate::game::ServerGame<'_> {
             let y = (self.common.motion_blocking_no_leaves(x, z) + add).max(73);
             *node = [x, y, z];
         }
-        if let Some(d) = self.common.dragon.as_mut() {
+        if let Some(d) = self.common.entities.dragon.as_mut() {
             d.nodes = Some(nodes);
         }
         nodes
@@ -2246,7 +2390,7 @@ impl crate::game::ServerGame<'_> {
         }
         let c = p.0.next_pos();
         p.0.advance();
-        let d = self.common.dragon.as_mut()?;
+        let d = self.common.entities.dragon.as_mut()?;
         let y = loop {
             let y = f64::from(c[1]) + f64::from(d.random.next_float() * 20.0);
             if y >= f64::from(c[1]) {
@@ -2257,7 +2401,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// The holding-pattern style path step: around the outer or inner ring.
     pub(in crate::game::server_side) fn ring_path(&mut self, clockwise: &mut bool) -> Option<Path> {
-        let d = self.common.dragon.as_mut()?;
+        let d = self.common.entities.dragon.as_mut()?;
         let flip = d.random.next_int_bound(8).unwrap_or(1) == 0;
         let current = {
             let p = d.position;
@@ -2280,7 +2424,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// `DragonStrafePlayerPhase.setTarget`: a path to the player at `p`.
     pub(in crate::game::server_side) fn strafe_begin(&mut self, p: Vec3) {
-        let Some(d) = self.common.dragon.as_ref() else {
+        let Some(d) = self.common.entities.dragon.as_ref() else {
             return;
         };
         let dp = d.position;
@@ -2301,7 +2445,7 @@ impl crate::game::ServerGame<'_> {
                 path, target: t, ..
             },
             ..
-        }) = self.common.dragon.as_mut()
+        }) = self.common.entities.dragon.as_mut()
         {
             *path = boxed;
             *t = target;
@@ -2312,7 +2456,7 @@ impl crate::game::ServerGame<'_> {
         let players = self.fight_players();
         let peaceful = self.common.ui.difficulty == 0;
         // A crystal destroyed since: strafe the player it named.
-        if let Some(d) = self.common.dragon.as_mut()
+        if let Some(d) = self.common.entities.dragon.as_mut()
             && let Some(who) = d.strafe_request.take()
             && matches!(d.phase, Phase::Holding { .. })
         {
@@ -2328,7 +2472,7 @@ impl crate::game::ServerGame<'_> {
                 self.strafe_begin(t.position);
             }
         }
-        let Some(d) = self.common.dragon.as_ref() else {
+        let Some(d) = self.common.entities.dragon.as_ref() else {
             return;
         };
         let pos = d.position;
@@ -2358,7 +2502,7 @@ impl crate::game::ServerGame<'_> {
                     let mut chosen = false;
                     if done {
                         let crystals = self.server.fight.alive_crystals;
-                        let r = &mut self.common.dragon.as_mut().expect("dragon").random;
+                        let r = &mut self.common.entities.dragon.as_mut().expect("dragon").random;
                         if r.next_int_bound(crystals + 3).unwrap_or(1) == 0 {
                             next = Some(Phase::LandingApproach {
                                 path: None,
@@ -2369,7 +2513,8 @@ impl crate::game::ServerGame<'_> {
                             nearest_enemy(&players, peaceful, egg, None, |_| true)
                         {
                             let dist = nearest.position.distance_squared(egg_centre) / 512.0;
-                            let r = &mut self.common.dragon.as_mut().expect("dragon").random;
+                            let r =
+                                &mut self.common.entities.dragon.as_mut().expect("dragon").random;
                             if r.next_int_bound((dist + 2.0) as i32).unwrap_or(1) == 0
                                 || r.next_int_bound(crystals + 2).unwrap_or(1) == 0
                             {
@@ -2411,9 +2556,14 @@ impl crate::game::ServerGame<'_> {
                         target: None,
                         clockwise: false,
                     });
-                    self.common.dragon.as_mut().expect("dragon").phase = phase;
+                    self.common.entities.dragon.as_mut().expect("dragon").phase = phase;
                     if let Some(n) = next {
-                        self.common.dragon.as_mut().expect("dragon").set_phase(n);
+                        self.common
+                            .entities
+                            .dragon
+                            .as_mut()
+                            .expect("dragon")
+                            .set_phase(n);
                     }
                     return;
                 };
@@ -2443,7 +2593,7 @@ impl crate::game::ServerGame<'_> {
                 };
                 if sees {
                     *charge += 1;
-                    let d = self.common.dragon.as_ref().expect("dragon");
+                    let d = self.common.entities.dragon.as_ref().expect("dragon");
                     let r = f64::from(d.yaw * trig::DEG_TO_RAD);
                     let dir = vanilla_normalize(glam::DVec3::new(
                         f64::from(trig::sin(r)),
@@ -2507,7 +2657,12 @@ impl crate::game::ServerGame<'_> {
             Phase::Landing { target } => {
                 let t = *target.get_or_insert(podium);
                 if (t.x - pos.x).powi(2) + (t.y - pos.y).powi(2) + (t.z - pos.z).powi(2) < 1.0 {
-                    self.common.dragon.as_mut().expect("dragon").flame_count = 0;
+                    self.common
+                        .entities
+                        .dragon
+                        .as_mut()
+                        .expect("dragon")
+                        .flame_count = 0;
                     next = Some(Phase::Scanning { time: 0 });
                 }
             }
@@ -2559,7 +2714,7 @@ impl crate::game::ServerGame<'_> {
                     if *time > 25 {
                         next = Some(Phase::Attacking { ticks: 0 });
                     } else {
-                        let d = self.common.dragon.as_mut().expect("dragon");
+                        let d = self.common.entities.dragon.as_mut().expect("dragon");
                         let head = d.parts[0].0;
                         scanning_turn(&mut d.yaw, &mut d.yaw_accel, d.position, head, pp);
                     }
@@ -2590,7 +2745,12 @@ impl crate::game::ServerGame<'_> {
             Phase::Flaming { ticks } => {
                 *ticks += 1;
                 if *ticks >= 200 {
-                    let count = self.common.dragon.as_ref().map_or(0, |d| d.flame_count);
+                    let count = self
+                        .common
+                        .entities
+                        .dragon
+                        .as_ref()
+                        .map_or(0, |d| d.flame_count);
                     next = Some(if count >= 4 {
                         Phase::Takeoff {
                             first: true,
@@ -2601,7 +2761,7 @@ impl crate::game::ServerGame<'_> {
                         Phase::Scanning { time: 0 }
                     });
                 } else if *ticks == 10 {
-                    let d = self.common.dragon.as_ref().expect("dragon");
+                    let d = self.common.entities.dragon.as_ref().expect("dragon");
                     let head = d.parts[0].0;
                     let look = glam::DVec2::new(head.x - pos.x, head.z - pos.z).normalize_or_zero();
                     let (x, z) = (head.x + look.x * 2.5, head.z + look.y * 2.5);
@@ -2617,7 +2777,7 @@ impl crate::game::ServerGame<'_> {
                         y -= 1.0;
                     }
                     let id = self.take_entity_id();
-                    self.common.breath_clouds.push(Breath {
+                    self.common.entities.breath_clouds.push(Breath {
                         attachment_lifetime: Default::default(),
                         join: Default::default(),
                         id,
@@ -2666,7 +2826,7 @@ impl crate::game::ServerGame<'_> {
                     0.5,
                 ));
                 let dt = (t.x - pos.x).powi(2) + (t.y - pos.y).powi(2) + (t.z - pos.z).powi(2);
-                let d = self.common.dragon.as_mut().expect("dragon");
+                let d = self.common.entities.dragon.as_mut().expect("dragon");
                 d.health = if !(100.0..=22500.0).contains(&dt) {
                     0.0
                 } else {
@@ -2677,7 +2837,7 @@ impl crate::game::ServerGame<'_> {
                 target.get_or_insert(pos);
             }
         }
-        let d = self.common.dragon.as_mut().expect("dragon");
+        let d = self.common.entities.dragon.as_mut().expect("dragon");
         d.phase = phase;
         if let Some(n) = next {
             d.set_phase(n);
@@ -2689,7 +2849,7 @@ impl crate::game::ServerGame<'_> {
     /// The inherited LivingEntity.tick runs Mob.tickHeadTurn after aiStep.
     pub fn tick_dragon(&mut self) {
         self.dragon_ai_step();
-        if let Some(d) = self.common.dragon.as_mut() {
+        if let Some(d) = self.common.entities.dragon.as_mut() {
             let (dx, dz) = (d.position.x - d.previous.x, d.position.z - d.previous.z);
             // EnderDragon inherits Mob.getMaxHeadYRot (75 degrees).
             d.body_rotation.tick(
@@ -2707,6 +2867,7 @@ impl crate::game::ServerGame<'_> {
         // updateDragon runs when the fight dragon ticks or dies, but not with NoAI.
         let ticks = self
             .common
+            .entities
             .dragon
             .as_ref()
             .is_some_and(|d| !d.alive() || !d.no_ai);
@@ -2715,7 +2876,7 @@ impl crate::game::ServerGame<'_> {
         }
         // Entity.baseTick: the saved invulnerability window counts down
         // (#916), before the dragon's own borrow of the game.
-        if let Some(dragon) = self.common.dragon.as_ref() {
+        if let Some(dragon) = self.common.entities.dragon.as_ref() {
             let id = dragon.id;
             if !dragon.equipment.is_empty() {
                 self.tick_equipment_enchantments(super::commands::Target::Dragon(id), id);
@@ -2724,11 +2885,12 @@ impl crate::game::ServerGame<'_> {
         }
         let target_dead = self
             .common
+            .entities
             .dragon
             .as_ref()
             .and_then(|d| d.last_hurt_mob)
             .is_some_and(|(id, _)| !self.last_hurt_target_alive(id));
-        let Some(d) = self.common.dragon.as_mut() else {
+        let Some(d) = self.common.entities.dragon.as_mut() else {
             return;
         };
         d.previous = d.position;
@@ -2759,7 +2921,7 @@ impl crate::game::ServerGame<'_> {
             let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
             self.server_play_sound("minecraft:entity.ender_dragon.ambient", at, 5.0, pitch);
         }
-        let d = self.common.dragon.as_mut().expect("dragon");
+        let d = self.common.entities.dragon.as_mut().expect("dragon");
         // Flapping, growls and the flap sound.
         // Mth.cos(flapTime * 6.2831855F); flapSpeed's `(float) Math.pow(2.0, movement.y)`.
         let flap_was = trig::cos(f64::from(d.old_flap * std::f32::consts::TAU));
@@ -2779,7 +2941,7 @@ impl crate::game::ServerGame<'_> {
             let pitch = 0.8 + self.common.world.random.next_float() * 0.3;
             self.server_play_sound("minecraft:entity.ender_dragon.flap", at, 5.0, pitch);
         }
-        let d = self.common.dragon.as_mut().expect("dragon");
+        let d = self.common.entities.dragon.as_mut().expect("dragon");
         if !d.phase.sitting() {
             d.growl -= 1;
             if d.growl < 0 {
@@ -2790,7 +2952,7 @@ impl crate::game::ServerGame<'_> {
         }
         // checkCrystals: heal 1 every 10 ticks from the nearest crystal, found
         // among those touching the dragon's box grown by 32.
-        let d = self.common.dragon.as_mut().expect("dragon");
+        let d = self.common.entities.dragon.as_mut().expect("dragon");
         if d.nearest_crystal.is_some() && d.ticks % 10 == 0 && d.health < MAX_HEALTH {
             // LivingEntity.setHealth clamps to the maximum.
             d.health = (d.health + 1.0).min(MAX_HEALTH);
@@ -2798,9 +2960,14 @@ impl crate::game::ServerGame<'_> {
         if d.random.next_int_bound(10).unwrap_or(1) == 0 {
             let p = d.position;
             let nearest = self.common.nearest_crystal_to(p);
-            self.common.dragon.as_mut().expect("dragon").nearest_crystal = nearest;
+            self.common
+                .entities
+                .dragon
+                .as_mut()
+                .expect("dragon")
+                .nearest_crystal = nearest;
         }
-        let d = self.common.dragon.as_mut().expect("dragon");
+        let d = self.common.entities.dragon.as_mut().expect("dragon");
         d.yaw = wrap(d.yaw);
         // EnderDragon.aiStep with isNoAi: the flap stops half way, and nothing
         // else moves it (no flight history, phase, steering or parts).
@@ -2811,7 +2978,7 @@ impl crate::game::ServerGame<'_> {
         d.record();
         self.tick_phase();
         // Steering towards the phase's fly target.
-        let Some(d) = self.common.dragon.as_mut() else {
+        let Some(d) = self.common.entities.dragon.as_mut() else {
             return;
         };
         if let Some(t) = d.phase.target() {
@@ -2890,7 +3057,7 @@ impl crate::game::ServerGame<'_> {
         self.common.place_dragon_parts();
         self.dragon_contacts();
         // The chunks the dragon passes through re-save their entity lists.
-        if let Some(d) = self.common.dragon.as_ref() {
+        if let Some(d) = self.common.entities.dragon.as_ref() {
             for p in [d.previous, d.position] {
                 self.common
                     .world
@@ -2901,7 +3068,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// Wing knockback, head and neck damage, and breaking blocks in the way.
     pub(in crate::game::server_side) fn dragon_contacts(&mut self) {
-        let Some(d) = self.common.dragon.as_ref() else {
+        let Some(d) = self.common.entities.dragon.as_ref() else {
             return;
         };
         let sitting = d.phase.sitting();
@@ -2944,7 +3111,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         // EnderDragon.aiStep queries living entities, not only players.
-        if let Some(d) = self.common.dragon.as_ref() {
+        if let Some(d) = self.common.entities.dragon.as_ref() {
             let frame = sunrise_gameplay::dragon_contacts::Frame {
                 dragon_id: d.id,
                 origin: d.position,
@@ -2960,6 +3127,7 @@ impl crate::game::ServerGame<'_> {
             // Keep team lookup in Game (including tamed pets' owner teams).
             let allowed: Vec<bool> = self
                 .common
+                .entities
                 .mobs
                 .iter()
                 .map(|m| {
@@ -2973,7 +3141,7 @@ impl crate::game::ServerGame<'_> {
             // part's list in turn, so Thorns' level and dragon draws follow it.
             for part in 0..4 {
                 for (index, &allowed) in allowed.iter().enumerate() {
-                    let id = self.common.mobs[index].id;
+                    let id = self.common.entities.mobs[index].core.id;
                     let plan = self.prepare_knockback_credit(
                         id as i32,
                         Some(Who::Mob(frame.dragon_id)),
@@ -2987,7 +3155,7 @@ impl crate::game::ServerGame<'_> {
                             &mut credit,
                             None
                         ),
-                        &mut self.common.mobs[index],
+                        &mut self.common.entities.mobs[index],
                         &frame,
                         allowed,
                         part,
@@ -3010,6 +3178,7 @@ impl crate::game::ServerGame<'_> {
     pub fn dragon_silent(&self) -> bool {
         let raw = self
             .common
+            .entities
             .dragon
             .as_ref()
             .filter(|d| d.id != 0)
@@ -3070,16 +3239,17 @@ impl crate::game::ServerGame<'_> {
             .map(|p| (p.bounds, p.position))
             .chain(
                 self.common
+                    .entities
                     .mobs
                     .iter()
                     .filter(|m| m.alive())
-                    .map(|m| (m.bounds(), m.position)),
+                    .map(|m| (m.bounds(), m.core.position)),
             )
             .collect();
         let id = self.take_entity_id();
         let feet = [next.x, next.y - 0.5, next.z];
         let at = fireball_cloud_origin(feet, &snap_targets);
-        self.common.breath_clouds.push(Breath {
+        self.common.entities.breath_clouds.push(Breath {
             attachment_lifetime: Default::default(),
             join: Default::default(),
             id,
@@ -3112,6 +3282,7 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn end_dragon_flame(&mut self) {
         if self
             .common
+            .entities
             .dragon
             .as_mut()
             .is_some_and(|d| std::mem::take(&mut d.flame_ended))
@@ -3129,12 +3300,18 @@ impl crate::game::ServerGame<'_> {
         // AreaEffectCloud.serverTick: every living entity, the mobs that
         // instant damage can affect (`canBeAffected`) too; only while a
         // breath cloud is there (lingering potions' clouds tick elsewhere).
-        let no_breath = self.common.breath_clouds.iter().all(|c| c.potion.is_some());
+        let no_breath = self
+            .common
+            .entities
+            .breath_clouds
+            .iter()
+            .all(|c| c.potion.is_some());
         let mobs: Vec<(u32, Aabb, Vec3)> = if no_breath {
             Vec::new()
         } else {
             let tags = &self.items().entity_type_tags;
             self.common
+                .entities
                 .mobs
                 .iter()
                 .filter(|m| {
@@ -3146,7 +3323,7 @@ impl crate::game::ServerGame<'_> {
                             "instant_damage",
                         )
                 })
-                .map(|m| (m.id, m.bounds(), m.position))
+                .map(|m| (m.core.id, m.bounds(), m.core.position))
                 .collect()
         };
         let mut harmed: Vec<(FightWho, f32)> = Vec::new();
@@ -3154,57 +3331,70 @@ impl crate::game::ServerGame<'_> {
         let mut harmed_mobs: Vec<(u32, i32, [f64; 3], u32)> = Vec::new();
         let ticking = self.entity_ticking_area();
         let through = self.server.ticked_entities_through;
-        let mut clouds = self.common.breath_clouds.lift();
-        #[cfg(any(test, feature = "test-support"))]
-        crate::game::server_side::entity_server::taken_pass_tests::after_take(self);
-        clouds.retain_mut(|c| {
-            // Lingering potions' clouds tick with the potions.
-            if c.potion.is_some() {
-                return true;
-            }
-            if c.id > through || !ticking(c.at[0].floor() as i32, c.at[2].floor() as i32) {
-                return true;
-            }
-            self.cloud_fluid_step(c);
-            c.age += 1;
-            if breath_expired(c.age, c.duration) {
-                return self.forget_expired_cloud(c.id);
-            }
-            if !c.from_dragon && c.age >= BREATH_WAIT {
-                // DragonFireball's cloud: radius per tick (7 - 3) / duration.
-                c.radius += (7.0 - 3.0) / c.duration as f32;
-            }
-            let r = c.radius;
-            for _ in 0..((std::f32::consts::PI * r * r) as i32).min(40) {
-                let _a = self.common.world.random.next_float() * std::f32::consts::TAU;
-                let _d = self.common.world.random.next_float().sqrt() * r;
-            }
-            // AreaEffectCloud: after its wait, each entity every 20 ticks.
-            // Instant damage I from the flame cloud, II from a fireball's,
-            // both at the cloud's 0.5 scale.
-            let amount = harm_amount(u32::from(!c.from_dragon));
-            let inside = players
-                .iter()
-                .filter(|p| cloud_hits(c.at, r, p.bounds, p.position))
-                .map(|p| Victim::Player(p.who))
-                .chain(
-                    mobs.iter()
-                        .filter(|m| cloud_hits(c.at, r, m.1, m.2))
-                        .map(|m| Victim::Mob(m.0)),
-                );
-            for victim in breath_victims(c.age, &mut c.victims, inside) {
-                match victim {
-                    Victim::Player(who) => harmed.push((who, amount)),
-                    Victim::Mob(id) => {
-                        harmed_mobs.push((id, i32::from(!c.from_dragon), c.at, c.id));
+        self.with_lifted_breath_clouds(
+            sunrise_sim::join_seq::RestoreOrder::SpawnsFirst,
+            |game, clouds| {
+                #[cfg(any(test, feature = "test-support"))]
+                crate::game::server_side::entity_server::taken_pass_tests::after_take(game);
+                #[cfg(feature = "state-digest")]
+                let dim = game.common.dim;
+                clouds.retain_mut(|c| {
+                    // Lingering potions' clouds tick with the potions.
+                    if c.potion.is_some() {
+                        return true;
                     }
-                }
-            }
-            true
-        });
-        self.common
-            .breath_clouds
-            .restore(clouds, sunrise_sim::join_seq::RestoreOrder::SpawnsFirst);
+                    if c.id > through || !ticking(c.at[0].floor() as i32, c.at[2].floor() as i32) {
+                        return true;
+                    }
+                    crate::game::record_turn!(dim, c.id, "minecraft:area_effect_cloud", None);
+                    game.cloud_fluid_step(c);
+                    c.age += 1;
+                    if breath_expired(c.age, c.duration) {
+                        let keep = game.forget_expired_cloud(c.id);
+                        if !keep {
+                            crate::game::record_departure!(
+                                dim,
+                                c.id,
+                                "minecraft:area_effect_cloud",
+                                Some("discarded")
+                            );
+                        }
+                        return keep;
+                    }
+                    if !c.from_dragon && c.age >= BREATH_WAIT {
+                        // DragonFireball's cloud: radius per tick (7 - 3) / duration.
+                        c.radius += (7.0 - 3.0) / c.duration as f32;
+                    }
+                    let r = c.radius;
+                    for _ in 0..((std::f32::consts::PI * r * r) as i32).min(40) {
+                        let _a = game.common.world.random.next_float() * std::f32::consts::TAU;
+                        let _d = game.common.world.random.next_float().sqrt() * r;
+                    }
+                    // AreaEffectCloud: after its wait, each entity every 20 ticks.
+                    // Instant damage I from the flame cloud, II from a fireball's,
+                    // both at the cloud's 0.5 scale.
+                    let amount = harm_amount(u32::from(!c.from_dragon));
+                    let inside = players
+                        .iter()
+                        .filter(|p| cloud_hits(c.at, r, p.bounds, p.position))
+                        .map(|p| Victim::Player(p.who))
+                        .chain(
+                            mobs.iter()
+                                .filter(|m| cloud_hits(c.at, r, m.1, m.2))
+                                .map(|m| Victim::Mob(m.0)),
+                        );
+                    for victim in breath_victims(c.age, &mut c.victims, inside) {
+                        match victim {
+                            Victim::Player(who) => harmed.push((who, amount)),
+                            Victim::Mob(id) => {
+                                harmed_mobs.push((id, i32::from(!c.from_dragon), c.at, c.id));
+                            }
+                        }
+                    }
+                    true
+                });
+            },
+        );
         for (who, amount) in harmed {
             self.as_fight_player(who, |g| {
                 g.dragon_hurts_player("minecraft:indirect_magic", amount);
@@ -3233,12 +3423,18 @@ impl crate::game::ServerGame<'_> {
         if hurts {
             let origin = self
                 .common
+                .entities
                 .dragon
                 .as_ref()
                 .map(|d| [d.position.x, d.position.y, d.position.z]);
             let blocking = self.player_blocking(origin, "minecraft:mob_attack", false);
             let attack = self.current_attack();
-            let causing = self.common.dragon.as_ref().map_or(0, |d| d.id as i32);
+            let causing = self
+                .common
+                .entities
+                .dragon
+                .as_ref()
+                .map_or(0, |d| d.id as i32);
             if let Some(id) = self
                 .common
                 .health_resources
@@ -3250,7 +3446,7 @@ impl crate::game::ServerGame<'_> {
                 self.server.combat.0.forget_noted(outcome.canceled);
                 self.after_block(
                     outcome,
-                    (self.common.dragon.as_ref().map(|d| d.id), false),
+                    (self.common.entities.dragon.as_ref().map(|d| d.id), false),
                     HurtSource {
                         damage_type: "minecraft:mob_attack",
                         causing,
@@ -3273,7 +3469,7 @@ impl crate::game::ServerGame<'_> {
         self.finish_guest_damage();
         if !sitting
             && !hurt_lately
-            && let Some(id) = self.common.dragon.as_ref().map(|d| d.id)
+            && let Some(id) = self.common.entities.dragon.as_ref().map(|d| d.id)
         {
             self.thorns(id);
         }
@@ -3287,7 +3483,7 @@ impl crate::game::ServerGame<'_> {
         // EnderDragon.hurt(List) runs effects even when hurtServer refused.
         // The breath cloud's indirect magic never runs them.
         if damage_type == "minecraft:mob_attack"
-            && let Some(id) = self.common.dragon.as_ref().map(|d| d.id)
+            && let Some(id) = self.common.entities.dragon.as_ref().map(|d| d.id)
         {
             self.thorns(id);
         }
@@ -3295,39 +3491,13 @@ impl crate::game::ServerGame<'_> {
     /// The causing entity of the dragon's next `damage_type` damage, for the
     /// death message.
     pub(in crate::game::server_side) fn note_dragon_attacker(&mut self, damage_type: &str) {
-        if let Some(id) = self.common.dragon.as_ref().map(|d| d.id) {
+        if let Some(id) = self.common.entities.dragon.as_ref().map(|d| d.id) {
             let name = Text::translate("entity.minecraft.ender_dragon", &[]);
             self.note_named_attacker(damage_type, id, name);
         } else if damage_type == "minecraft:indirect_magic" {
             let name = Text::translate("entity.minecraft.area_effect_cloud", &[]);
             self.note_direct_entity(damage_type, name);
         }
-    }
-    /// The dragon fight's bar for a player at `at`
-    /// (`EnderDragonFight.dragonEvent`, visible while the fight is not won
-    /// and the player is alive within 192 blocks of (0, 128, 0)).
-    pub(in crate::game::server_side) fn dragon_boss_progress(
-        &self,
-        at: [f64; 3],
-        alive: bool,
-    ) -> Option<f32> {
-        if !self.dimension_type().has_ender_dragon_fight
-            || !alive
-            || !self.server.fight.loaded
-            || self.server.fight.killed
-        {
-            return None;
-        }
-        let near = at[0].powi(2) + (at[1] - 128.0).powi(2) + at[2].powi(2) <= 192.0 * 192.0;
-        if !near {
-            return None;
-        }
-        Some(
-            self.common
-                .dragon
-                .as_ref()
-                .map_or(1.0, |d| (d.health / MAX_HEALTH).clamp(0.0, 1.0)),
-        )
     }
 }
 
@@ -3336,7 +3506,7 @@ impl crate::game::ServerGame<'_> {
         self.load_fight();
         // spawnExitPortal runs from scanState and the dragon's death, both
         // only with players in the fight.
-        self.server.fight.loaded && self.server.fight.players
+        self.server.fight.loaded && self.server.fight.arena_watched()
     }
     pub(in crate::game::server_side) fn exit_portal(&self) -> Option<[i32; 3]> {
         self.server.fight.exit_portal
@@ -3366,7 +3536,7 @@ impl crate::game::ServerGame<'_> {
         rocket_id: u32,
         owner: Option<Who>,
     ) {
-        let Some(d) = self.common.dragon.as_ref() else {
+        let Some(d) = self.common.entities.dragon.as_ref() else {
             return;
         };
         let p = d.position;
@@ -3458,6 +3628,7 @@ impl crate::game::ServerGame<'_> {
         };
         let crystals: Vec<Vec3> = self
             .common
+            .entities
             .crystals
             .iter()
             .filter(|c| in_reach(c.position) && self.server.combat.0.visits(c.id))
@@ -3467,10 +3638,16 @@ impl crate::game::ServerGame<'_> {
         let by = self.server.fight.blast_by;
         for at in crystals {
             // Look up the current index after each removal.
-            if let Some(i) = self.common.crystals.iter().position(|c| c.position == at) {
-                let id = self.common.crystals[i].id;
+            if let Some(i) = self
+                .common
+                .entities
+                .crystals
+                .iter()
+                .position(|c| c.position == at)
+            {
+                let id = self.common.entities.crystals[i].id;
                 let causing = self.blast_attacker().map_or(0, |(id, _)| id as i32);
-                let vanilla = self.common.crystals[i].invulnerable
+                let vanilla = self.common.entities.crystals[i].invulnerable
                     && !self.creative_damage_source_id(causing);
                 let source = HurtSource {
                     damage_type,
@@ -3483,12 +3660,13 @@ impl crate::game::ServerGame<'_> {
                 {
                     continue;
                 }
-                self.common.crystals[i].invulnerable = false;
+                self.common.entities.crystals[i].invulnerable = false;
                 self.destroy_crystal(i, by, CrystalDamage::Explosion);
             }
         }
         let Some(d) = self
             .common
+            .entities
             .dragon
             .as_ref()
             .filter(|d| self.server.combat.0.visits(d.id))
@@ -3530,6 +3708,7 @@ impl crate::game::ServerGame<'_> {
         }
         let Some((id, mut push)) = self
             .common
+            .entities
             .dragon
             .as_ref()
             .and_then(|d| Some((d.id, d.explosion_knockback(center, radius, exposure)?)))
@@ -3537,7 +3716,7 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         self.native_explosion_knockback(self.common.dim.id(), center, blocks, Some(id), &mut push);
-        if let Some(d) = self.common.dragon.as_mut() {
+        if let Some(d) = self.common.entities.dragon.as_mut() {
             d.velocity = Vec3::new(
                 d.velocity.x + push[0],
                 d.velocity.y + push[1],
@@ -3553,23 +3732,18 @@ impl crate::game::ServerGame<'_> {
     /// attribute instances.
     pub fn lan_dragon_state(&self) -> Option<sunrise_sim::lan::entity::EntityState> {
         use sunrise_protocol::entity_data::{Value, serializer};
-        let d = self.common.dragon.as_ref().filter(|d| d.id != 0)?;
+        let d = self.common.entities.dragon.as_ref().filter(|d| d.id != 0)?;
         let mut meta = Vec::new();
         let health = d.health.max(0.0);
         if health != 1.0 {
             meta.push((9, serializer::FLOAT, Value::Float(health)));
         }
-        // Mob.DATA_MOB_FLAGS_ID: aggressive is 4.
-        if d.aggressive {
-            meta.push((15, serializer::BYTE, Value::Byte(4)));
-        }
+        // Mob.DATA_MOB_FLAGS_ID: NoAI bit 0, LeftHanded bit 1, aggressive bit 2,
+        // in one entry (two pushes on index 15 would overwrite each other).
+        meta.extend(sunrise_gameplay_common::game::dragon_common::mob_flags_meta(d));
         let phase = d.phase.id();
         if phase != 10 {
             meta.push((16, serializer::INT, Value::Int(phase)));
-        }
-        // Mob.DATA_MOB_FLAGS_ID: NoAI is its first bit.
-        if d.no_ai {
-            meta.push((15, serializer::BYTE, Value::Byte(1)));
         }
         Some(sunrise_sim::lan::entity::EntityState {
             id: d.id as i32,
@@ -3616,7 +3790,7 @@ impl crate::game::ServerGame<'_> {
     /// The dragon and fight for `sunrise-ctl status`.
     pub(in crate::game) fn dragon_status(&self) -> serde_json::Value {
         serde_json::json!({
-            "dragon": self.dragon.as_ref().map(|d| serde_json::json!({
+            "dragon": self.entities.dragon.as_ref().map(|d| serde_json::json!({
                 "id": d.id,
                 "position": [d.position.x, d.position.y, d.position.z],
                 "health": d.health,
@@ -3631,10 +3805,10 @@ impl crate::game::ServerGame<'_> {
                     _ => serde_json::Value::Null,
                 },
             })),
-            "players": self.server.fight.players,
-            "crystals": self.crystals.len(),
+            "players": self.server.fight.arena_watched(),
+            "crystals": self.entities.crystals.len(),
             // The tracked id (0 until tracked) and position of each crystal.
-            "crystal_list": self.crystals.iter().map(|c| serde_json::json!({
+            "crystal_list": self.entities.crystals.iter().map(|c| serde_json::json!({
                 "id": c.id,
                 "position": [c.position.x, c.position.y, c.position.z],
             })).collect::<Vec<_>>(),
@@ -3669,8 +3843,9 @@ impl crate::game::ServerGame<'_> {
         let time = Crystal::start_time(at, drawn, self.common.clock.still());
         // EndCrystal's constructor takes an id from the entity counter, so
         // the crystal is an entity a command can name (`@e[type=end_crystal]`).
-        self.server.next_entity += 1;
+        advance_entity_id_counter(&mut self.server.next_entity);
         self.common
+            .entities
             .crystals
             .push(Crystal::new(self.server.next_entity, at, false, time));
         // EndCrystalItem.useOn: ENTITY_PLACE at the block above, by the player.
@@ -3693,8 +3868,14 @@ impl crate::game::ServerGame<'_> {
     /// `EndCrystal.kill` (`/kill`): the crystal is removed, without a blast
     /// (`Entity.kill` does not hurt it).
     pub(in crate::game::server_side) fn kill_crystal(&mut self, id: u32) {
-        if let Some(i) = self.common.crystals.iter().position(|c| c.id == id) {
-            let c = self.common.crystals[i].clone();
+        if let Some(i) = self
+            .common
+            .entities
+            .crystals
+            .iter()
+            .position(|c| c.id == id)
+        {
+            let c = self.common.entities.crystals[i].clone();
             let respawn = self.server.fight.respawn.is_some()
                 && self
                     .server
@@ -3703,7 +3884,25 @@ impl crate::game::ServerGame<'_> {
                     .iter()
                     .any(|p| p.distance_squared(c.position) < 0.01);
             self.crystal_destroyed(i, &c, None, respawn);
-            self.common.crystals.retain(|crystal| crystal.id != id);
+            #[cfg(feature = "state-digest")]
+            if self
+                .common
+                .entities
+                .crystals
+                .iter()
+                .any(|crystal| crystal.id == id)
+            {
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    "minecraft:end_crystal",
+                    Some("killed")
+                );
+            }
+            self.common
+                .entities
+                .crystals
+                .retain(|crystal| crystal.id != id);
             self.entity_killed_event([c.position.x, c.position.y, c.position.z], false);
         }
     }
@@ -3719,18 +3918,26 @@ impl crate::game::ServerGame<'_> {
             .iter()
             .any(|p| !p.spectator && touches(p.bounds.min_position(), p.bounds.max_position()));
         player
-            || self.common.crystals.iter().any(|c| {
+            || self.common.entities.crystals.iter().any(|c| {
                 touches(
                     Vec3::new(c.position.x - 1.0, c.position.y, c.position.z - 1.0),
                     Vec3::new(c.position.x + 1.0, c.position.y + 2.0, c.position.z + 1.0),
                 )
             })
-            || self.common.mobs.iter().any(|m| {
+            || self.common.entities.mobs.iter().any(|m| {
                 let w = f64::from(m.width()) / 2.0;
                 let h = f64::from(m.height());
                 touches(
-                    Vec3::new(m.position.x - w, m.position.y, m.position.z - w),
-                    Vec3::new(m.position.x + w, m.position.y + h, m.position.z + w),
+                    Vec3::new(
+                        m.core.position.x - w,
+                        m.core.position.y,
+                        m.core.position.z - w,
+                    ),
+                    Vec3::new(
+                        m.core.position.x + w,
+                        m.core.position.y + h,
+                        m.core.position.z + w,
+                    ),
                 )
             })
     }
@@ -3757,6 +3964,7 @@ impl crate::game::ServerGame<'_> {
             let lo = Vec3::new(f64::from(cell[0]), f64::from(cell[1]), f64::from(cell[2]));
             let hits: Vec<Vec3> = self
                 .common
+                .entities
                 .crystals
                 .iter()
                 .filter(|c| {
@@ -3803,7 +4011,7 @@ impl crate::game::ServerGame<'_> {
     }
     pub(in crate::game::server_side) fn respawn_beams(&mut self, target: Option<[i32; 3]>) {
         let list = self.server.fight.respawn_crystals.clone();
-        for c in &mut self.common.crystals {
+        for c in &mut self.common.entities.crystals {
             if list.iter().any(|p| p.distance_squared(c.position) < 0.01) {
                 c.beam = target;
             }
@@ -3821,6 +4029,7 @@ impl crate::game::ServerGame<'_> {
         };
         let alive = self.server.fight.respawn_crystals.iter().any(|p| {
             self.common
+                .entities
                 .crystals
                 .iter()
                 .any(|c| p.distance_squared(c.position) < 0.01)
@@ -3966,13 +4175,13 @@ impl crate::game::ServerGame<'_> {
         }
         let at = Vec3::new(f64::from(cx) + 0.5, f64::from(h + 1), f64::from(cz) + 0.5);
         self.common
+            .entities
             .crystals
             .retain(|c| c.position.distance_squared(at) > 0.01);
         let (drawn, _) = Crystal::own_draws();
         let time = Crystal::start_time(at, drawn, self.common.clock.still());
-        self.server.next_entity += 1;
-        let crystal_id = self.server.next_entity;
-        self.common.crystals.push(Crystal {
+        let crystal_id = commit_next_entity_id(&mut self.server.next_entity);
+        self.common.entities.crystals.push(Crystal {
             beam: Some([0, 128, 0]),
             invulnerable: true,
             ..Crystal::new(crystal_id, at, true, time)
@@ -4002,7 +4211,7 @@ impl crate::game::ServerGame<'_> {
     /// `resetSpikeCrystals`: spike crystals lose their beams and protection.
     pub(in crate::game::server_side) fn reset_spike_crystals(&mut self) {
         let spikes = sunrise_world::worldgen::end_spike::spikes_for_seed(self.common.level.seed);
-        for c in &mut self.common.crystals {
+        for c in &mut self.common.entities.crystals {
             let on_spike = spikes.iter().any(|s| {
                 (c.position.x - f64::from(s.center_x) - 0.5).abs() <= f64::from(s.radius)
                     && (c.position.z - f64::from(s.center_z) - 0.5).abs() <= f64::from(s.radius)
@@ -4024,22 +4233,28 @@ impl crate::game::ServerGame<'_> {
         dragon.body_yaw = 0.0;
         dragon.head_yaw = 0.0;
         dragon.join = sunrise_sim::join_seq::JoinSeq::next();
-        dragon.id = self.server.next_entity + 1;
+        dragon.id = candidate_entity_id(self.server.next_entity);
         dragon.phase = Phase::Holding {
             path: None,
             target: None,
             clockwise: false,
         };
-        self.server.next_entity += 9;
+        commit_dragon_and_part_ids(&mut self.server.next_entity);
         let id = dragon.id;
-        assert!(self.dragon.install(dragon).is_ok());
+        assert!(self.entities.dragon.install(dragon).is_ok());
         self.server.fight.dragon_uuid = Some(self.uuid_for(id));
         self.server.fight.dirty = true;
     }
     /// `EnderDragonFight.findOrCreateDragon`: the End's dragon becomes the
     /// fight's, or a new one is made.
     pub(in crate::game::server_side) fn find_or_create_dragon(&mut self) {
-        match self.common.dragon.as_ref().map(|d| (d.id, d.alive())) {
+        match self
+            .common
+            .entities
+            .dragon
+            .as_ref()
+            .map(|d| (d.id, d.alive()))
+        {
             None => self.create_new_dragon(),
             Some((id, true)) => {
                 self.server.fight.dragon_uuid = Some(self.uuid_for(id));
@@ -4060,6 +4275,7 @@ impl crate::game::ServerGame<'_> {
         self.server.fight.previously_killed = active;
         match self
             .common
+            .entities
             .dragon
             .as_ref()
             .filter(|d| d.alive())
@@ -4070,6 +4286,12 @@ impl crate::game::ServerGame<'_> {
                 self.server.fight.dragon_uuid = Some(self.uuid_for(id));
                 self.server.fight.killed = false;
                 if !active {
+                    crate::game::record_departure!(
+                        self.common.dim,
+                        id,
+                        "minecraft:ender_dragon",
+                        Some("discarded")
+                    );
                     self.discard_resident_dragon();
                     self.server.fight.dragon_uuid = None;
                 }
@@ -4086,7 +4308,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         match (
-            self.common.dragon.as_ref().map(|d| d.id),
+            self.common.entities.dragon.as_ref().map(|d| d.id),
             self.server.fight.dragon_uuid,
         ) {
             (Some(id), Some(uuid)) if id != 0 => self.uuid_for(id) == uuid,
@@ -4105,11 +4327,18 @@ impl crate::game::ServerGame<'_> {
         for p in list {
             if let Some(i) = self
                 .common
+                .entities
                 .crystals
                 .iter()
                 .position(|c| c.position.distance_squared(p) < 0.01)
             {
-                let c = self.common.crystals.remove(i);
+                let c = self.common.entities.crystals.remove(i);
+                crate::game::record_departure!(
+                    self.common.dim,
+                    c.id,
+                    "minecraft:end_crystal",
+                    Some("killed")
+                );
                 self.common.world.modified.insert((
                     c.position.x.floor() as i32 >> 4,
                     c.position.z.floor() as i32 >> 4,
@@ -4133,15 +4362,16 @@ impl crate::game::ServerGame<'_> {
         // setRespawnStage(END): the new dragon is summoned for every player
         // of the fight (the boss bar's players: alive within 192 blocks).
         self.create_new_dragon();
-        let view = self
-            .common
-            .dragon
-            .as_ref()
-            .map(|d| sunrise_sim::advancements::EntityView {
-                kind: "minecraft:ender_dragon".to_owned(),
-                position: [d.position.x, d.position.y, d.position.z],
-                ..Default::default()
-            });
+        let view =
+            self.common
+                .entities
+                .dragon
+                .as_ref()
+                .map(|d| sunrise_sim::advancements::EntityView {
+                    kind: "minecraft:ender_dragon".to_owned(),
+                    position: [d.position.x, d.position.y, d.position.z],
+                    ..Default::default()
+                });
         if let Some(view) = view {
             self.for_each_player(|g| {
                 let near = g.player.as_ref().is_some_and(|p| {
@@ -4192,7 +4422,7 @@ impl crate::game::ServerGame<'_> {
         site: SpawnSite,
         fixed_yaw: Option<f32>,
     ) -> Option<u32> {
-        if self.common.dragon.is_some() {
+        if self.common.entities.dragon.is_some() {
             return None;
         }
         let position = Vec3::new(at[0], at[1], at[2]);
@@ -4216,22 +4446,22 @@ impl crate::game::ServerGame<'_> {
         if finalized.veto_admission {
             return None;
         }
+        let mut left_handed = false;
         if !finalized.skip_initialization {
             // Mob.finalizeSpawn (EnderDragon keeps it): the follow range's
-            // triangle and left-handed roll, neither of which changes how the dragon flies.
-            let _ = self
-                .common
-                .world
-                .random
-                .triangle(0.0, 0.114_850_000_000_000_01);
-            let _ = self.common.world.random.next_float();
+            // triangle, then `setLeftHanded(nextFloat() < 0.05)`, from the
+            // level's random. Neither changes how the dragon flies.
+            left_handed = sunrise_gameplay_common::game::dragon_common::finalize_spawn_left_handed(
+                &mut self.common.world.random,
+            );
         }
         // The dragon's own random (`Entity.random`), not the level's.
         let seed = random_source::unique_seed();
         let mut dragon = Dragon::new(position, yaw, seed);
+        dragon.left_handed = left_handed;
         dragon.join = sunrise_sim::join_seq::JoinSeq::next();
-        dragon.id = self.server.next_entity + 1;
-        self.server.next_entity += 9;
+        dragon.id = candidate_entity_id(self.server.next_entity);
+        commit_dragon_and_part_ids(&mut self.server.next_entity);
         let id = dragon.id;
         // Finalization listeners can install another dragon after the initial
         // refusal check. Keep the constructor's existing replacement order.
@@ -4284,7 +4514,7 @@ pub(in crate::game::server_side) fn scanning_turn(
 impl crate::game::ServerGame<'_> {
     /// `Mob.playAmbientSound` when EntityType.spawn places a dragon.
     pub(in crate::game::server_side) fn dragon_spawn_ambient(&mut self, id: u32) -> bool {
-        let Some(d) = self.common.dragon.as_mut().filter(|d| d.id == id) else {
+        let Some(d) = self.common.entities.dragon.as_mut().filter(|d| d.id == id) else {
             return false;
         };
         let at = [d.position.x, d.position.y, d.position.z];
@@ -4324,14 +4554,14 @@ impl crate::game::ServerGame<'_> {
             10.0,
             1.0,
         );
-        let owner = self.common.dragon.as_ref().map(|d| Who::Mob(d.id));
+        let owner = self.common.entities.dragon.as_ref().map(|d| Who::Mob(d.id));
         let mut p = sunrise_sim::projectiles::Projectile::new(
             sunrise_sim::projectiles::ProjectileKind::DragonFireball,
             at,
             owner,
         );
         p.acceleration = 0.1;
-        p.velocity = Vec3::new(n.x * 0.1, n.y * 0.1, n.z * 0.1);
+        p.core.velocity = Vec3::new(n.x * 0.1, n.y * 0.1, n.z * 0.1);
         self.add_fresh_projectile(p);
     }
 }
@@ -4355,16 +4585,21 @@ use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
 use sunrise_gameplay_common::game::scoreboard_common::CommonGameExt1 as _;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod tests {
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::HIT;
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::dragon_as;
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::flying;
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::hooks;
 
+    #[cfg(test)]
     pub fn player(who: FightWho, x: f64, creative: bool, spectator: bool) -> FightPlayer {
         let position = Vec3::new(x, 64.0, 0.0);
         FightPlayer {
@@ -4377,13 +4612,17 @@ pub(in crate::game) mod tests {
         }
     }
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::player_box;
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::dragon;
 
+    #[cfg(test)]
     use sunrise_gameplay_common::game::server_side::dragon::tests::seen;
 
     use super::*;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::dragon_common::{dragon_part_index, dragon_part_wire_id};
 
     /// The pinned vanilla 26.3 side is `VanillaTurnOracle`'s `dragon.txt`
@@ -5250,13 +5489,17 @@ pub(in crate::game) mod tests {
         let melee = source(DamageKind::PlayerAttack, Some(12), None);
         assert_eq!(melee, ("minecraft:player_attack", 12, 12));
         let mut arrow = Projectile::new(ProjectileKind::Trident, Vec3::ZERO, None);
-        arrow.id = 37;
-        let shot = source(DamageKind::Arrow, Some(12), Some(arrow.id as i32));
+        arrow.core.id = 37;
+        let shot = source(DamageKind::Arrow, Some(12), Some(arrow.core.id as i32));
         assert_eq!(shot, ("minecraft:arrow", 12, 37));
-        let skull = source(DamageKind::WitherSkull, Some(12), Some(arrow.id as i32));
+        let skull = source(
+            DamageKind::WitherSkull,
+            Some(12),
+            Some(arrow.core.id as i32),
+        );
         assert_eq!(skull, ("minecraft:wither_skull", 12, 37));
         // DamageSources.magic(): an ownerless skull names no direct entity.
-        let magic = source(DamageKind::Magic, None, Some(arrow.id as i32));
+        let magic = source(DamageKind::Magic, None, Some(arrow.core.id as i32));
         assert_eq!(magic, ("minecraft:magic", 0, 0));
         let blast = source(DamageKind::Explosion, Some(12), None);
         assert_eq!(blast, ("minecraft:player_explosion", 12, 0));
@@ -5407,5 +5650,59 @@ pub(in crate::game) mod tests {
         // Past 1.0 or NaN, `Math.acos` is NaN and the gate refuses, as vanilla's does.
         assert!(strafe_angle(f32::from_bits(0x3f80_0001)).is_nan());
         assert!(strafe_angle(f32::NAN).is_nan());
+    }
+
+    /// Driven by `tools/test_dragon_spawn_parity.py`: summons each case's
+    /// dragon through the game's own spawn path and reports the
+    /// `LeftHanded` flag and the level random's next draw, the same two
+    /// values `VanillaFinalizeSpawnOracle` reads from vanilla 26.3.
+    #[test]
+    #[ignore]
+    fn dragon_spawn_parity_fixture() {
+        run_dragon_spawn_parity_fixture();
+    }
+
+    pub(in crate::game) fn run_dragon_spawn_parity_fixture() {
+        use sunrise_core::random::RandomSource as _;
+        use sunrise_gameplay_common::game::creatures::SpawnSite;
+        use sunrise_sim::mobs::spawn_rules::Reason;
+
+        let cases = std::env::var("SUNRISE_DRAGON_SPAWN_CASES").expect("harness cases path");
+        let output = std::env::var("SUNRISE_DRAGON_SPAWN_OUTPUT").expect("harness output path");
+        let cases = std::fs::read_to_string(cases).expect("harness cases file");
+        let mut lines = Vec::new();
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            for case in cases.lines().filter(|line| !line.trim().is_empty()) {
+                let name = case.split_whitespace().next().expect("a case name");
+                let seed = case
+                    .split_whitespace()
+                    .find_map(|token| token.strip_prefix("seed="))
+                    .expect("a seed")
+                    .parse::<i64>()
+                    .expect("a numeric seed");
+                game.common.entities.dragon.discard();
+                game.common.world.random.set_seed(seed);
+                // Command summoning fixes the yaw at zero, as vanilla's
+                // SummonCommand does, so finalization is the first draw.
+                let id = game
+                    .spawn_mob_spawned(
+                        "minecraft:ender_dragon",
+                        [8.5, 100.0, 8.5],
+                        SpawnSite::Finalizing(Reason::Command),
+                    )
+                    .expect("a summoned dragon");
+                let left_handed = game
+                    .common
+                    .entities
+                    .dragon
+                    .as_ref()
+                    .expect("the spawned dragon")
+                    .left_handed;
+                let next = game.common.world.random.next_long();
+                game.native_joins_flush(false, id);
+                lines.push(format!("{name} lh={left_handed} next={next}"));
+            }
+        });
+        std::fs::write(output, lines.join("\n") + "\n").expect("harness output file");
     }
 }

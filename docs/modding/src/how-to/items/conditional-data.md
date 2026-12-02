@@ -7,7 +7,7 @@ instruments, damage types, advancements, other supported synchronized vanilla re
 [mod-declared datapack registries](../content-mods.md), even if their entries are never sent to clients.
 Every condition must hold; a false condition omits the file. Mods can also
 [register custom conditions](#registering-custom-conditions) for this same evaluator.
-Register one handler per id using the read-only `RegistrationContext`. A handler
+Register one handler per id through `Registrar` in `Hooks::register`. A handler
 reads the condition's JSON from a borrowed raw value and validates its own
 arguments. Invalid mod input must return `ConditionError`, never panic.
 
@@ -37,6 +37,36 @@ all be enabled. `registered` and `tag_empty` take a `registry` (default `minecra
 Within a supplied view, an absent registry has no entries or tags: `registered` is false and `tag_empty`
 is true, with no diagnostic. That is different from a loader that cannot supply the context at all:
 a check that reaches an unavailable context reports a load error.
+
+## Fabric's `fabric:load_conditions`
+
+A Java jar's data files (the passive pack layers of [Java jars](../content-mods.md#java-jars-as-external-assets))
+may be guarded by Fabric API's key instead. The same readers evaluate it, at the top of a file only: tags
+ignore it, and a loot pool's or data-map value's own key is NeoForge's alone. Its value is one condition
+object, or a list that must all hold, each named by `condition`:
+
+- `fabric:true`, `fabric:false`; `fabric:not` (`value`); `fabric:and` / `fabric:or` (`values`).
+- `fabric:all_mods_loaded` / `fabric:any_mods_loaded` (`values`, mod IDs read as `neoforge:mod_loaded` reads them).
+- `fabric:registry_contains` and `fabric:tags_populated`: a `registry` (`minecraft:item` when it is missing or
+  not a valid ID) and `values`. Every entry must be registered, read as `neoforge:registered` reads it, or
+  every tag bound by this load. A bound tag counts even when it holds nothing, for example one whose entries
+  are all optional and absent; `neoforge:tag_empty` calls that tag empty.
+- `fabric:features_enabled` (`features`): every flag enabled; an unknown flag fails the test. Sunrise answers
+  from the vanilla feature flag set in worldgen/registry codecs (matching NeoForge's
+  `ResourceManagerRegistryLoadTask`) and from the world's enabled flags in downstream loaders such as
+  recipes. Fabric reads a flag set captured at its last data reload instead: none during the first world's
+  registry load (the test fails there), an older one later.
+- Any other ID goes to the handler registered under it, which reads the object without `condition`.
+
+Sunrise loads a file that has both keys only when both hold. That is Sunrise's own rule: NeoForge reads
+only its key and Fabric only its own, so neither loader defines the pair. Unlike NeoForge's key, a Fabric
+key that does not decode (an unknown ID or a malformed node) is logged once per load candidate and the
+file loads, as Fabric API does. Fabric's `fabric:overlays` pack metadata is not read.
+
+One known difference: while vanilla loads the dynamic registries together (worldgen, damage types), each
+co-loaded registry's tag lookup is a registration getter in which every tag is present, so on Fabric a
+`fabric:tags_populated` naming a tag of one of those registries always holds there. Sunrise answers from the
+tags that load has bound, so such a tag that no file defines does not count.
 
 ## Registry conditions
 
@@ -89,16 +119,15 @@ their old snapshot.
 ## Registering custom conditions
 
 Implement `LoadCondition` as a handler that reads the condition's JSON, then
-register it from `Hooks::register_load_conditions` using its `RegistrationContext` and
-`event.conditions.register(Identifier::parse("testmod:flag").unwrap(), Flag)`.
-Registration happens once per mod load, with one handler per id and a read-only
-`RegistrationContext`. Any mod may register an unused ID in any namespace:
-mod B can register `a:x` while mod A registers `a:y`. Built-in IDs such as
-`neoforge:always`, `neoforge:never` and `neoforge:mod_loaded` cannot be replaced.
-A duplicate ID names both mods in the error. A completed listener's registration error
-refuses admission even if the listener ignores it. A
-[failed registration callback](../../concepts/load-phases.md#registration-and-setup) publishes
-neither handlers nor preparation errors; later listeners can still register those IDs.
+register it from `Hooks::register` via
+`r.register_load_condition("testmod:flag", Flag)`.
+Registration happens once at startup, with one handler per id. Any mod may register an
+unused ID in any namespace: mod B can register `a:x` while mod A registers `a:y`.
+Built-in `neoforge:*` and `fabric:*` IDs (such as `neoforge:always`, `neoforge:never`,
+`neoforge:mod_loaded`, and `fabric:all_mods_loaded`) cannot be replaced.
+A duplicate ID names both mods and refuses startup. A
+[failed registration callback](../../concepts/load-phases.md#registration-and-setup) rolls back
+its registrations; later mods can still register those IDs.
 
 ```rust,ignore
 struct Flag;

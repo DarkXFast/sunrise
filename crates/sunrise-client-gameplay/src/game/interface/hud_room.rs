@@ -1,28 +1,13 @@
-//! The HUD's `Room` this frame (`docs/ui-kit.md`): what vanilla's HUD shows that Sunrise's own
-//! overlays keep clear of. `hud` empties it each frame and `hud_layers` fills it in before the
-//! world's HUD draws, into `ui.room`; the controller notice and radial menu read it. With it, the frame's `motion::Clock` (`hud_clock`), and whether an
-//! overlay holds the view (`overlay_holds_view`), which what vanilla draws there gives way to.
+//! The HUD's `Room` this frame (`docs/ui-kit.md`): what vanilla's HUD shows that overlays keep
+//! clear of. `hud` empties it each frame and `hud_layers` fills it in before the world's HUD
+//! draws, into `ui.room`.
 use crate::game::ClientGame;
-use sunrise_client::hud::HudVertex;
-use sunrise_client::hud_kit::motion::Clock;
 use sunrise_client::hud_kit::room::{Keep, Room};
 use sunrise_client::{boss_overlay, hud_layout, hud_overlays};
 
 impl ClientGame<'_> {
-    /// The HUD's clock this frame (`hud_kit::motion`): still, so overlays show their motion
-    /// settled, while the game is paused, frame-stepped (`SUNRISE_STILL`, a screenshot
-    /// sequence) or a repro recording or replay runs.
-    pub(in crate::game::client_side) fn hud_clock(&self) -> Clock {
-        let still = self.common.pause
-            || self.common.clock.still()
-            || self.client.screenshot_sequence.0.is_some()
-            || self.client.repro.0.recording_active()
-            || self.client.repro.0.replaying();
-        Clock::new(std::time::Instant::now(), still)
-    }
-
     /// What the HUD shows on a `w` x `h` GUI px view this frame, as keep-outs: the boss bars
-    /// while the HUD shows (`show_hud`: not F1, not Replay Studio), as wide as the bar or its
+    /// while the HUD shows (`show_hud`: not F1), as wide as the bar or its
     /// widest name.
     pub(in crate::game::client_side) fn hud_room(&self, w: f32, h: f32, show_hud: bool) -> Room {
         let mut room = Room::new(w, h);
@@ -52,10 +37,9 @@ impl ClientGame<'_> {
         room
     }
 
-    /// Reserve the highest painted status row, vanilla or replaced, down to the bottom
-    /// of the view. Measure only the installed body's paint, not the surrounding hook draws.
-    pub fn keep_status_rows(&mut self, vertices: &[HudVertex], w: f32, h: f32) {
-        let top = vertices.iter().map(|v| v.pos[1]).fold(h, f32::min);
+    /// Reserve from the visible top of a status layer's body, vanilla or replaced, down to
+    /// the bottom of the view. Surrounding hook draws do not count.
+    pub fn keep_status_rows(&mut self, top: f32, w: f32, h: f32) {
         if top < self.client.chat_ui.room.bottom() {
             let half = hud_overlays::HOTBAR_HALF_WIDTH;
             self.client.chat_ui.room.add(
@@ -70,11 +54,10 @@ impl ClientGame<'_> {
         }
     }
 
-    /// An overlay holds the middle of the view (the radial menu, once it shows: a quick tap of
-    /// its opener draws nothing, so nothing blinks). The 2D and F3 crosshairs, the chat's lines,
+    /// An overlay holds the middle of the view. The 2D and F3 crosshairs, the chat's lines,
     /// the toasts and the first-person hands give way to it.
     pub(in crate::game::client_side) fn overlay_holds_view(&self) -> bool {
-        self.pad_radial_shown()
+        false
     }
 
     /// The hands drawn in first person this frame: none while an overlay holds the view, as the
