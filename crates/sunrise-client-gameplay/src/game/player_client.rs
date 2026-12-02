@@ -92,6 +92,11 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(in crate::game) fn client_apply_equipment(&mut self) {
+        // `LivingEntity.tick` runs `detectEquipmentUpdates` only on a server: a connected
+        // client's attributes are the ones `UpdateAttributes` sends, never its items' own.
+        if self.client.remote.is_some() {
+            return;
+        }
         let mut applied = std::mem::take(&mut self.client.predicted_equipment_modifiers);
         let ran = self.apply_equipment_modifiers_with(&mut applied);
         self.client.predicted_equipment_modifiers = applied;

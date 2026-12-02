@@ -16,7 +16,9 @@ impl crate::game::ClientGame<'_> {
         }
     }
     /// The old player goes (`handleRespawn`, `handleLogin`): after a respawn its attributes are
-    /// kept for the next one; a login starts from nothing.
+    /// kept for the next one; a login starts from nothing. Either way what the server sends
+    /// for the new player before its position waits for it, as vanilla's `LocalPlayer` exists
+    /// from the packet on.
     pub fn drop_remote_player(&mut self) {
         let respawn = &mut self.client.respawn_attributes;
         match (respawn.keep_modifiers.take(), self.common.player.as_ref()) {
@@ -34,7 +36,13 @@ impl crate::game::ClientGame<'_> {
             // A second respawn before the position: the first one's attributes are still the
             // ones to carry.
             (Some(_), None) => {}
-            (None, _) => respawn.carried = None,
+            (None, _) => {
+                respawn.carried = Some(Carried {
+                    keep_modifiers: false,
+                    instances: Vec::new(),
+                    early: Vec::new(),
+                });
+            }
         }
         self.common.equipment = Default::default();
         self.remove_local_player_body();
