@@ -47,10 +47,11 @@ ALWAYS_RECORDED_OPS = frozenset({
 def writes_record(op):
     """Whether the producers write a record for `op`: the same `record` gate they use, or none."""
     name = op['op']
-    if name == 'cmd':
-        return op.get('record') is not False
-    if name in ('tick', 'random_tick'):
-        return op.get('record') is True
+    if name in ('cmd', 'tick', 'random_tick'):
+        record = op.get('record', name == 'cmd')
+        if not isinstance(record, bool):
+            raise ValueError(f'{name}: `record` must be a boolean, got {record!r}')
+        return record
     return name in ALWAYS_RECORDED_OPS
 
 

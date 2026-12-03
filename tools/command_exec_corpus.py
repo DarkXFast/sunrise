@@ -542,29 +542,22 @@ def player_state():
 
 
 def random_tick_kernel():
-    """A sampled single-position `ServerLevel.tickChunk` kernel: the gated block
-    step, then the fluid step on the original state. Scheduling, selection and
-    precipitation are out of scope, so the fixture seeds the level random itself.
-    """
+    """A sampled single-position tickChunk kernel: block step, then the original state's fluid step."""
     return [
         *setup('/gamerule random_tick_speed 0',
                '/fill 0 208 0 8 212 8 minecraft:air',
                '/setblock 1 208 1 minecraft:farmland[moisture=7]',
                '/setblock 1 209 1 minecraft:wheat[age=0]'),
-        # A seeded block transition: wheat draws on the level random and reaches
-        # its last age within the 4096-tick bound.
+        # A seeded block transition: wheat draws on the level random and matures within 4096 ticks.
         {'op': 'sync_randoms', 'uniquifier': 7963, 'entity_id': 7_963_000, 'level_seed': 7963},
         cmd('/execute if block 1 209 1 minecraft:wheat[age=0]', expect_result=1),
         {'op': 'random_tick', 'pos': [1, 209, 1], 'n': 4096, 'record': True},
         cmd('/execute if block 1 209 1 minecraft:wheat[age=7]', expect_result=1),
-        # An ineligible block state: stone is not randomly ticking, so the kernel
-        # leaves it alone.
+        # An ineligible block state: stone is not randomly ticking, so the kernel leaves it alone.
         cmd('/setblock 3 209 3 minecraft:stone', False),
         {'op': 'random_tick', 'pos': [3, 209, 3], 'n': 64, 'record': True},
         cmd('/execute if block 3 209 3 minecraft:stone', expect_result=1),
-        # The block step (LiquidBlock.randomTick) and the separate fluid step both
-        # run LavaFluid.randomTick: one sampled tick draws twice and sets two
-        # fires here, where a single call would set only (6, 210, 4).
+        # Block step and separate fluid step both run LavaFluid.randomTick: two draws, two fires.
         *setup('/fill 4 209 4 6 209 6 minecraft:oak_planks',
                '/setblock 5 209 5 minecraft:lava',
                '/fill 4 210 4 6 211 6 minecraft:air'),
@@ -575,6 +568,22 @@ def random_tick_kernel():
         {'op': 'random_tick', 'pos': [5, 209, 5], 'n': 1, 'record': True},
         cmd('/execute if block 6 210 4 minecraft:fire', expect_result=1),
         cmd('/execute if block 4 210 4 minecraft:fire', expect_result=1),
+        # The owner's level is the tick's level: the same pair ticks the Nether, not the Overworld.
+        *setup('/execute in minecraft:the_nether run tp @s 8.5 230 8.5'),
+        {'op': 'settle'},
+        *setup('/fill 4 209 4 6 209 6 minecraft:oak_planks',
+               '/setblock 5 209 5 minecraft:lava',
+               '/fill 4 210 4 6 211 6 minecraft:air'),
+        {'op': 'sync_randoms', 'uniquifier': 7965, 'entity_id': 7_965_000, 'level_seed': 3},
+        cmd('/execute if block 5 209 5 minecraft:lava', expect_result=1),
+        cmd('/execute unless block 4 210 4 minecraft:fire', expect_result=1),
+        cmd('/execute unless block 6 210 4 minecraft:fire', expect_result=1),
+        {'op': 'random_tick', 'pos': [5, 209, 5], 'n': 1, 'record': True},
+        cmd('/execute if block 6 210 4 minecraft:fire', expect_result=1),
+        cmd('/execute if block 4 210 4 minecraft:fire', expect_result=1),
+        *setup('/fill 4 209 4 6 211 6 minecraft:air',
+               '/execute in minecraft:overworld run tp @s 8.5 230 8.5'),
+        {'op': 'settle'},
         *setup('/fill 0 208 0 8 212 8 minecraft:air',
                '/gamerule random_tick_speed 3'),
     ]

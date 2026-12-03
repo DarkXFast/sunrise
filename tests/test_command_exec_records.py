@@ -16,6 +16,12 @@ class RecordPredicateTests(unittest.TestCase):
         self.assertFalse(writes_record({'op': 'tick', 'n': 1}))
         self.assertTrue(writes_record({'op': 'tick', 'n': 1, 'record': True}))
 
+    def test_non_boolean_record_is_rejected(self):
+        for name in ('cmd', 'tick', 'random_tick'):
+            for value in ('true', 1, None):
+                with self.assertRaises(ValueError):
+                    writes_record({'op': name, 'record': value})
+
     def test_unconditional_ops_ignore_the_record_flag(self):
         for name in ALWAYS_RECORDED_OPS:
             self.assertTrue(writes_record({'op': name, 'record': False}), name)

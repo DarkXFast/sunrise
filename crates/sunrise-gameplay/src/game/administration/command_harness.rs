@@ -50,8 +50,7 @@ pub fn spans(text: &Text) -> Value {
     Value::Array(out.into_iter().map(|(t, s)| json!([t, s])).collect())
 }
 
-/// A one-position op's `pos`: three integers inside the level bounds (x and z
-/// within ±30_000_000, y within -2032..=2031), never a silent default.
+/// A one-position op's `pos`: three in-range integers, never a silent default.
 fn op_pos(op: &Value) -> Result<[i32; 3]> {
     let axes = op
         .get("pos")
@@ -73,8 +72,7 @@ fn op_pos(op: &Value) -> Result<[i32; 3]> {
     Ok(out)
 }
 
-/// A repeat op's `n`: default 1, else an integer in 0..=4096 (the same bound
-/// both sides enforce).
+/// A repeat op's `n`: default 1, else an integer in 0..=4096 (the same bound both sides).
 fn op_repeat(op: &Value) -> Result<u32> {
     let Some(value) = op.get("n") else {
         return Ok(1);
@@ -84,6 +82,15 @@ fn op_repeat(op: &Value) -> Result<u32> {
         return Err("op: `n` outside 0..=4096".into());
     }
     Ok(n as u32)
+}
+
+/// A boolean op field: absent means `default`; anything but a JSON boolean is an error.
+fn op_flag(op: &Value, key: &str, default: bool) -> Result<bool> {
+    match op.get(key) {
+        None => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(format!("op: `{key}` must be a boolean").into()),
+    }
 }
 
 impl ServerGame<'_> {
@@ -1428,13 +1435,17 @@ impl ServerGame<'_> {
                     let [x, y, z] = op_pos(&op)?;
                     let at = sunrise_core::position::BlockPos::new(x, y, z);
                     let n = op_repeat(&op)?;
-                    for _ in 0..n {
-                        self.with_level_access(false, |b, level, ticks| {
-                            b.random_tick(level, ticks, at)
-                        });
-                    }
+                    let record = op_flag(&op, "record", false)?;
+                    self.harness_owner(|g| {
+                        for _ in 0..n {
+                            g.with_level_access(false, |b, level, ticks| {
+                                b.random_tick(level, ticks, at)
+                            });
+                        }
+                        Ok(())
+                    })?;
                     self.server_process_level_events()?;
-                    if op["record"].as_bool() == Some(true) {
+                    if record {
                         let record = json!({
                             "cmd": format!("#random_tick {x} {y} {z} {n}"),
                             "messages": [],
@@ -1593,7 +1604,7 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 #[cfg(test)]
 mod tests {
-    use super::{op_pos, op_repeat};
+    use super::{op_flag, op_pos, op_repeat};
     use serde_json::json;
 
     #[test]
@@ -1614,6 +1625,20 @@ mod tests {
             json!({"pos": [0, -2033, 0]}),
         ] {
             assert!(op_pos(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn flags_must_be_json_booleans() {
+        assert!(!op_flag(&json!({}), "record", false).unwrap());
+        assert!(op_flag(&json!({"record": true}), "record", false).unwrap());
+        assert!(!op_flag(&json!({"record": false}), "record", true).unwrap());
+        for bad in [
+            json!({"record": "true"}),
+            json!({"record": 1}),
+            json!({"record": null}),
+        ] {
+            assert!(op_flag(&bad, "record", false).is_err(), "{bad}");
         }
     }
 

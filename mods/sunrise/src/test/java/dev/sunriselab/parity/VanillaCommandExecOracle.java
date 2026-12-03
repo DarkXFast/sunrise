@@ -1295,13 +1295,15 @@ public final class VanillaCommandExecOracle {
                         // A sampled single-position tickChunk kernel: no scheduling, selection or precipitation.
                         var at = validatedPos(op);
                         int n = repeat(op);
+                        boolean emitRecord = booleanField(op, "record", false);
+                        var tickLevel = player.level();
                         for (int i = 0; i < n; i++) {
-                            var state = level.getBlockState(at);
-                            if (state.isRandomlyTicking()) state.randomTick(level, at, level.getRandom());
+                            var state = tickLevel.getBlockState(at);
+                            if (state.isRandomlyTicking()) state.randomTick(tickLevel, at, tickLevel.getRandom());
                             var fluid = state.getFluidState();
-                            if (fluid.isRandomlyTicking()) fluid.randomTick(level, at, level.getRandom());
+                            if (fluid.isRandomlyTicking()) fluid.randomTick(tickLevel, at, tickLevel.getRandom());
                         }
-                        if (op.has("record") && op.get("record").getAsBoolean()) {
+                        if (emitRecord) {
                             JsonObject record = new JsonObject();
                             record.addProperty("cmd", "#random_tick " + at.getX() + " " + at.getY() + " " + at.getZ() + " " + n);
                             record.add("messages", new JsonArray());
@@ -1433,6 +1435,15 @@ public final class VanillaCommandExecOracle {
                 || c[1] < -2032 || c[1] > 2031)
                 throw new IllegalArgumentException("op: `pos` outside level bounds");
             return new BlockPos(c[0], c[1], c[2]);
+        }
+
+        /** A boolean op field: absent means `fallback`; anything but a JSON boolean is an error. */
+        static boolean booleanField(JsonObject op, String key, boolean fallback) {
+            if (!op.has(key)) return fallback;
+            JsonElement e = op.get(key);
+            if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isBoolean())
+                throw new IllegalArgumentException("op: `" + key + "` must be a boolean");
+            return e.getAsBoolean();
         }
 
         /** A repeat op's `n`: default 1, else an integer in 0..=4096 (the same bound both sides enforce). */
