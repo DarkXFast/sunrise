@@ -447,76 +447,6 @@ impl ServerGame<'_> {
         if let Some(index) = self
             .common
             .entities
-            .dropped
-            .iter()
-            .position(|item| item.core.id == id)
-        {
-            return Some(
-                self.common
-                    .entities
-                    .dropped
-                    .update(index, |item| effect(&mut item.random)),
-            );
-        }
-        if let Some(index) = self
-            .common
-            .entities
-            .projectiles
-            .iter()
-            .position(|shot| shot.core.id == id)
-        {
-            return Some(
-                self.common
-                    .entities
-                    .projectiles
-                    .update(index, |shot| effect(&mut shot.random.0)),
-            );
-        }
-        if let Some(index) = self
-            .common
-            .entities
-            .tridents
-            .iter()
-            .position(|trident| trident.core.id == id)
-        {
-            return Some(
-                self.common
-                    .entities
-                    .tridents
-                    .update(index, |trident| effect(&mut trident.random)),
-            );
-        }
-        if let Some(index) = self
-            .common
-            .entities
-            .rockets
-            .iter()
-            .position(|rocket| rocket.core.id == id)
-        {
-            return Some(
-                self.common
-                    .entities
-                    .rockets
-                    .update(index, |rocket| effect(&mut rocket.random)),
-            );
-        }
-        if let Some(index) = self
-            .common
-            .entities
-            .item_frames
-            .iter()
-            .position(|frame| frame.id == id)
-        {
-            return Some(
-                self.common
-                    .entities
-                    .item_frames
-                    .update(index, |frame| effect(&mut frame.random)),
-            );
-        }
-        if let Some(index) = self
-            .common
-            .entities
             .boats
             .iter()
             .position(|boat| boat.core.id == id)
@@ -541,8 +471,10 @@ impl ServerGame<'_> {
                 .update(index, |cart| effect(&mut cart.random)),
         )
     }
-    /// A copy of `Entity.getRandom` for the body that the damage effect is about, its own
-    /// stream left where it is: what [`Self::with_damage_victim_random`] would draw from.
+    /// A copy of `Entity.getRandom` for a read-only mod API query (`modify_knockback`), leaving
+    /// the entity's own stream untouched. Covers every entity family Sunrise keeps a per-entity
+    /// `Entity.random` for without broadening the live combat lookup in
+    /// [`Self::with_damage_victim_random`].
     pub(in crate::game) fn damage_victim_random_copy(&self, id: u32) -> Option<LegacyRandom> {
         fn copy(random: &LegacyRandom) -> LegacyRandom {
             random.clone()
