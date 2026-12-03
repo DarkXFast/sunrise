@@ -50,6 +50,42 @@ pub fn spans(text: &Text) -> Value {
     Value::Array(out.into_iter().map(|(t, s)| json!([t, s])).collect())
 }
 
+/// A one-position op's `pos`: three integers inside the level bounds (x and z
+/// within ±30_000_000, y within -2032..=2031), never a silent default.
+fn op_pos(op: &Value) -> Result<[i32; 3]> {
+    let axes = op
+        .get("pos")
+        .and_then(Value::as_array)
+        .filter(|axes| axes.len() == 3)
+        .ok_or("op: `pos` must be three integers")?;
+    let mut out = [0; 3];
+    for (slot, axis) in out.iter_mut().zip(axes) {
+        let value = axis.as_i64().ok_or("op: `pos` must be three integers")?;
+        *slot = i32::try_from(value).map_err(|_| "op: `pos` coordinate out of range")?;
+    }
+    let [x, y, z] = out;
+    if !(-30_000_000..=30_000_000).contains(&x)
+        || !(-30_000_000..=30_000_000).contains(&z)
+        || !(-2032..=2031).contains(&y)
+    {
+        return Err("op: `pos` outside level bounds".into());
+    }
+    Ok(out)
+}
+
+/// A repeat op's `n`: default 1, else an integer in 0..=4096 (the same bound
+/// both sides enforce).
+fn op_repeat(op: &Value) -> Result<u32> {
+    let Some(value) = op.get("n") else {
+        return Ok(1);
+    };
+    let n = value.as_i64().ok_or("op: `n` must be an integer")?;
+    if !(0..=4096).contains(&n) {
+        return Err("op: `n` outside 0..=4096".into());
+    }
+    Ok(n as u32)
+}
+
 impl ServerGame<'_> {
     /// The owner's authoritative body and level, using the same swaps as a
     /// server command. Always put them back, also when a script operation fails.
@@ -1388,22 +1424,19 @@ impl ServerGame<'_> {
                     })?;
                 }
                 "random_tick" => {
-                    // Random-tick one position N times through the real
-                    // Behaviours::random_tick path (block then fluid), with the
-                    // level's seeded random after a sync_randoms step.
-                    let [x, y, z] =
-                        std::array::from_fn(|i| op["pos"][i].as_i64().unwrap_or(0) as i32);
+                    // A sampled single-position tickChunk kernel: no scheduling, selection or precipitation.
+                    let [x, y, z] = op_pos(&op)?;
                     let at = sunrise_core::position::BlockPos::new(x, y, z);
-                    let n = op["n"].as_u64().unwrap_or(1);
+                    let n = op_repeat(&op)?;
                     for _ in 0..n {
                         self.with_level_access(false, |b, level, ticks| {
                             b.random_tick(level, ticks, at)
                         });
                     }
-                    let _ = self.server_process_level_events();
+                    self.server_process_level_events()?;
                     if op["record"].as_bool() == Some(true) {
                         let record = json!({
-                            "cmd": "#random_tick",
+                            "cmd": format!("#random_tick {x} {y} {z} {n}"),
                             "messages": [],
                             "results": [],
                         });
@@ -1557,3 +1590,45 @@ use sunrise_gameplay_common::game::GameGameExt1 as _;
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::{op_pos, op_repeat};
+    use serde_json::json;
+
+    #[test]
+    fn positions_are_validated_not_defaulted() {
+        assert_eq!(
+            op_pos(&json!({"pos": [1, -2032, -30_000_000]})).unwrap(),
+            [1, -2032, -30_000_000]
+        );
+        for bad in [
+            json!({}),
+            json!({"pos": [1, 2]}),
+            json!({"pos": [1, 2, 3, 4]}),
+            json!({"pos": [1.5, 2, 3]}),
+            json!({"pos": ["1", 2, 3]}),
+            json!({"pos": [1, 2, null]}),
+            json!({"pos": [30_000_001, 0, 0]}),
+            json!({"pos": [0, 2032, 0]}),
+            json!({"pos": [0, -2033, 0]}),
+        ] {
+            assert!(op_pos(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn repeat_counts_are_bounded() {
+        assert_eq!(op_repeat(&json!({})).unwrap(), 1);
+        assert_eq!(op_repeat(&json!({"n": 0})).unwrap(), 0);
+        assert_eq!(op_repeat(&json!({"n": 4096})).unwrap(), 4096);
+        for bad in [
+            json!({"n": -1}),
+            json!({"n": 4097}),
+            json!({"n": 1.5}),
+            json!({"n": "4"}),
+        ] {
+            assert!(op_repeat(&bad).is_err(), "{bad}");
+        }
+    }
+}

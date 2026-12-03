@@ -541,6 +541,45 @@ def player_state():
     ]
 
 
+def random_tick_kernel():
+    """A sampled single-position `ServerLevel.tickChunk` kernel: the gated block
+    step, then the fluid step on the original state. Scheduling, selection and
+    precipitation are out of scope, so the fixture seeds the level random itself.
+    """
+    return [
+        *setup('/gamerule random_tick_speed 0',
+               '/fill 0 208 0 8 212 8 minecraft:air',
+               '/setblock 1 208 1 minecraft:farmland[moisture=7]',
+               '/setblock 1 209 1 minecraft:wheat[age=0]'),
+        # A seeded block transition: wheat draws on the level random and reaches
+        # its last age within the 4096-tick bound.
+        {'op': 'sync_randoms', 'uniquifier': 7963, 'entity_id': 7_963_000, 'level_seed': 7963},
+        cmd('/execute if block 1 209 1 minecraft:wheat[age=0]', expect_result=1),
+        {'op': 'random_tick', 'pos': [1, 209, 1], 'n': 4096, 'record': True},
+        cmd('/execute if block 1 209 1 minecraft:wheat[age=7]', expect_result=1),
+        # An ineligible block state: stone is not randomly ticking, so the kernel
+        # leaves it alone.
+        cmd('/setblock 3 209 3 minecraft:stone', False),
+        {'op': 'random_tick', 'pos': [3, 209, 3], 'n': 64, 'record': True},
+        cmd('/execute if block 3 209 3 minecraft:stone', expect_result=1),
+        # The block step (LiquidBlock.randomTick) and the separate fluid step both
+        # run LavaFluid.randomTick: one sampled tick draws twice and sets two
+        # fires here, where a single call would set only (6, 210, 4).
+        *setup('/fill 4 209 4 6 209 6 minecraft:oak_planks',
+               '/setblock 5 209 5 minecraft:lava',
+               '/fill 4 210 4 6 211 6 minecraft:air'),
+        {'op': 'sync_randoms', 'uniquifier': 7964, 'entity_id': 7_964_000, 'level_seed': 3},
+        cmd('/execute if block 5 209 5 minecraft:lava', expect_result=1),
+        cmd('/execute unless block 4 210 4 minecraft:fire', expect_result=1),
+        cmd('/execute unless block 6 210 4 minecraft:fire', expect_result=1),
+        {'op': 'random_tick', 'pos': [5, 209, 5], 'n': 1, 'record': True},
+        cmd('/execute if block 6 210 4 minecraft:fire', expect_result=1),
+        cmd('/execute if block 4 210 4 minecraft:fire', expect_result=1),
+        *setup('/fill 0 208 0 8 212 8 minecraft:air',
+               '/gamerule random_tick_speed 3'),
+    ]
+
+
 def world_blocks():
     return [
         cmd('/setblock 2 205 2 minecraft:stone'),
@@ -9539,6 +9578,7 @@ def groups():
         ('item equipment slot access', item_equipment_slot_access()),
         ('experience level boundaries', experience_level_boundaries()),
         ('blocks and border', world_blocks()),
+        ('random tick kernel', random_tick_kernel()),
         ('setblock destroy air', setblock_destroy_air()),
         ('block predicate NBT', block_predicate_nbt()),
         ('forceload query order', forceload_query_order()),
