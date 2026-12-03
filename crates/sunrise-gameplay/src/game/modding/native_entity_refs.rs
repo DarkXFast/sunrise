@@ -851,6 +851,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         let face = face.normal();
+        let tool = super::brush_server::BrushTool::Explicit(tool);
         match player {
             Some(player) => {
                 if !self.native_entity_here(player.entity()) {

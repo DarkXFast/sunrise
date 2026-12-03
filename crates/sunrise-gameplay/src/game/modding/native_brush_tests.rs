@@ -209,7 +209,7 @@ fn brushing_through_handle_accepts_a_player_and_detached_tool() {
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO));
         crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
         let level = game.level(game.dim.id()).unwrap();
-        let player = game.native_acting_player().unwrap();
+        let player = game.server_player(123).unwrap();
         let brush_key = mod_api::__private::item_key("minecraft:brush").unwrap();
         // Count 2 exceeds brush's resident stack limit of 1, proving detached `#[read_stack]`.
         let detached = mod_api::ItemStack::new(brush_key, 2).unwrap();
@@ -235,6 +235,301 @@ fn brushing_through_handle_accepts_a_player_and_detached_tool() {
             assert_eq!(done, stroke == 10, "playerless stroke {stroke}");
         }
         assert_eq!(block_name(game, pos2), "minecraft:sand");
+    });
+}
+
+/// Put a suspicious sand at `pos` backed by loot table `table`, with its chunk loaded.
+fn suspicious_sand_loot(game: &mut crate::game::ServerGame<'_>, pos: [i32; 3], table: &str) {
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    let state = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:suspicious_sand")
+        .unwrap();
+    game.world.set(pos[0], pos[1], pos[2], state).unwrap();
+    game.world.block_entities.insert(
+        (pos[0], pos[1], pos[2]),
+        BlockEntity::Brushable(Box::new(Brushable {
+            loot_table: Some(sunrise_core::nbt::Tag::String(table.into())),
+            ..Default::default()
+        })),
+    );
+}
+
+fn api_brush_with_stage(stage: &str) -> mod_api::ItemStack {
+    use sunrise_core::nbt::{JavaString, Tag};
+    let brush_key = mod_api::__private::item_key("minecraft:brush").unwrap();
+    let mut stack = mod_api::ItemStack::new(brush_key, 1).unwrap();
+    stack
+        .set_components(
+            [(
+                JavaString::from("minecraft:custom_data"),
+                Tag::compound([("stage", Tag::String(stage.into()))]),
+            )]
+            .into_iter()
+            .collect(),
+        )
+        .unwrap();
+    stack
+}
+
+fn custom_stage(tag: Option<&sunrise_core::nbt::Tag>) -> Option<String> {
+    match tag {
+        Some(sunrise_core::nbt::Tag::Compound(map)) => match map.get(&"stage".into()) {
+            Some(sunrise_core::nbt::Tag::String(stage)) => Some(stage.to_string_lossy()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn engine_stack_stage(stack: &sunrise_items::items::ItemStack) -> Option<String> {
+    custom_stage(stack.data().and_then(|d| d.other("minecraft:custom_data")))
+}
+
+fn api_stack_stage(stack: &mod_api::ItemStack) -> Option<String> {
+    custom_stage(
+        stack
+            .components()
+            .and_then(|c| c.as_nbt().get(&"minecraft:custom_data".into())),
+    )
+}
+
+/// Ordinary brushing must read the live held slot right when rolling loot and completing drops
+/// (so components mutated during `living_entity_use_item_tick` while keeping the use active are
+/// observed instead of a stale pre-hook clone), whereas `LevelRef::brush_block` preserves the
+/// explicit caller-provided tool (including `None` for an empty hand) instead of reading the
+/// player's held slot.
+#[test]
+#[ignore = "daily"]
+fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_explicit_tool() {
+    use mod_api::{
+        Flow, Hand, Hooks, HostSide, LivingEntityUseItemTickEvent, LootDropsEvent, ModEntry, Mods,
+    };
+    use std::sync::Mutex;
+    use sunrise_core::geometry::Vec3;
+    use sunrise_gameplay_common::game::Hit;
+    use sunrise_sim::motion::PlayerMotion;
+    use sunrise_world::loot::{LootData, PackOverlay};
+
+    type DropToolLog = Arc<Mutex<Vec<([i32; 3], Option<String>)>>>;
+
+    struct BrushHookMod {
+        drop_tools: DropToolLog,
+    }
+
+    #[mod_api::__subscriptions]
+    impl Hooks for BrushHookMod {
+        fn living_entity_use_item_tick(
+            &self,
+            host: HostSide,
+            event: &mut LivingEntityUseItemTickEvent<'_>,
+        ) -> Flow {
+            if let HostSide::Server(host) = host {
+                // `USE_DURATION == 200`: tick 4 (`duration == 196`, `elapsed == 5`) runs stroke 1
+                // and unpacks the loot table; tick 94 (`duration == 106`, `elapsed == 95`) runs
+                // stroke 10 and completes brushing (`loot_drops`). Mutate held components on each
+                // stroke tick while keeping the item a brush so the use stays active.
+                let next_stage = match event.duration {
+                    196 => Some("after_tick"),
+                    106 => Some("after_complete_tick"),
+                    _ => None,
+                };
+                if let Some(stage) = next_stage {
+                    let id = u32::try_from(event.entity.expect("player entity id")).unwrap();
+                    let entity = host.entity(id).unwrap();
+                    let living = host.living(entity).unwrap();
+                    let updated = api_brush_with_stage(stage);
+                    assert!(
+                        living
+                            .set_hand_item(host, event.hand, Some(updated))
+                            .unwrap()
+                    );
+                }
+            }
+            Flow::Continue
+        }
+
+        fn loot_drops(&self, _: &mut dyn mod_api::ServerHost, event: &mut LootDropsEvent<'_, '_>) {
+            if let Some((pos, _)) = event.context.block {
+                let stage = event.context.tool.and_then(api_stack_stage);
+                self.drop_tools.lock().unwrap().push((pos, stage));
+            }
+        }
+    }
+
+    let drop_tools: DropToolLog = Arc::new(Mutex::new(Vec::new()));
+    let mods: Mods = vec![ModEntry::new(
+        "brush_hook",
+        Box::new(BrushHookMod {
+            drop_tools: drop_tools.clone(),
+        }),
+    )]
+    .into();
+
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let files = [(
+                "loot_table/test:brush_tool_stage".into(),
+                vec![
+                    br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:gold_nugget","modifier":{"type":"minecraft:copy_components","source":"tool","include":["minecraft:custom_data"]}}]}]}"#
+                        .to_vec(),
+                ],
+            )];
+            let loot = LootData::load(
+                &game.options.resources,
+                &PackOverlay::new(&files),
+                game.res.item_defaults(),
+            )
+            .unwrap();
+            game.server.server_loot.0.set(Some(Arc::new(loot)));
+
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO));
+            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
+            let level = game.level(game.dim.id()).unwrap();
+            let player = game.server_player(123).unwrap();
+            let living = game.living(player.entity()).unwrap();
+
+            // 1. Ordinary brushing: held brush starts with `stage = "before"`, mutated in
+            // `living_entity_use_item_tick` to `"after_tick"` on stroke 1 and to
+            // `"after_complete_tick"` on stroke 10 while keeping the use active.
+            let pos1 = [0, 64, 0];
+            suspicious_sand_loot(game, pos1, "test:brush_tool_stage");
+            {
+                let host: &mut dyn mod_api::ServerHost = game;
+                assert!(
+                    living
+                        .set_hand_item(host, Hand::Main, Some(api_brush_with_stage("before")))
+                        .unwrap()
+                );
+            }
+            game.server_set_acting_use(true);
+            game.server.forced_hit = Some(Hit {
+                pos: pos1,
+                face: [0, 1, 0],
+                point: [0.5, 65.0, 0.5],
+                inside: false,
+            });
+            game.world.game_time = 100;
+            assert!(game.living_start_using_item(living, Hand::Main));
+
+            for _ in 0..=4 {
+                game.world.game_time += 1;
+                game.tick_using_server();
+            }
+            assert!(
+                game.using.is_some(),
+                "component mutation during use_item_tick keeps brushing active"
+            );
+            assert_eq!(dusted(game, pos1), Some(1));
+            let unpacked = match game.world.block_entities.get(&(pos1[0], pos1[1], pos1[2])) {
+                Some(BlockEntity::Brushable(b)) => {
+                    assert!(b.loot_table.is_none(), "stroke 1 unpacked the loot table");
+                    b.item.as_ref().expect("stroke 1 populated the item")
+                }
+                _ => panic!("brushable block entity missing after stroke 1"),
+            };
+            assert_eq!(&*unpacked.item, "minecraft:gold_nugget");
+            assert_eq!(
+                engine_stack_stage(unpacked).as_deref(),
+                Some("after_tick"),
+                "ordinary brushing loot roll must see post-hook held components"
+            );
+
+            for _ in 5..=94 {
+                game.world.game_time += 1;
+                game.tick_using_server();
+            }
+            assert_eq!(block_name(game, pos1), "minecraft:sand");
+            assert!(
+                game.entities.dropped.iter().any(|drop| {
+                    &*drop.stack.item == "minecraft:gold_nugget"
+                        && engine_stack_stage(&drop.stack).as_deref() == Some("after_tick")
+                }),
+                "completed brush drops the post-hook rolled item"
+            );
+            assert_eq!(
+                drop_tools.lock().unwrap().as_slice(),
+                &[(pos1, Some("after_complete_tick".to_owned()))],
+                "ordinary brushing completion drops must also see post-hook held components"
+            );
+
+            game.server.forced_hit = None;
+            game.server_set_acting_use(false);
+            game.stop_active_item_use();
+
+            // 2. `LevelRef::brush_block`: preserves the explicit tool (and `None` for an empty
+            // hand) instead of reading the player's held slot.
+            {
+                let host: &mut dyn mod_api::ServerHost = game;
+                assert!(
+                    living
+                        .set_hand_item(host, Hand::Main, Some(api_brush_with_stage("held")))
+                        .unwrap()
+                );
+            }
+            let pos2 = [2, 64, 0];
+            suspicious_sand_loot(game, pos2, "test:brush_tool_stage");
+            let explicit_tool = api_brush_with_stage("explicit");
+            game.entities.dropped.clear();
+            drop_tools.lock().unwrap().clear();
+            let mut time = game.world.game_time;
+            for stroke in 1..=10 {
+                time += 10;
+                game.world.game_time = time;
+                let host: &mut dyn mod_api::ServerHost = game;
+                let done = level.brush_block(
+                    host,
+                    pos2,
+                    Direction::Up,
+                    Some(player),
+                    Some(&explicit_tool),
+                );
+                assert_eq!(done, stroke == 10, "explicit tool stroke {stroke}");
+            }
+            assert_eq!(block_name(game, pos2), "minecraft:sand");
+            assert!(
+                game.entities.dropped.iter().any(|drop| {
+                    &*drop.stack.item == "minecraft:gold_nugget"
+                        && engine_stack_stage(&drop.stack).as_deref() == Some("explicit")
+                }),
+                "LevelRef::brush_block must roll loot with its explicit tool, not the held slot"
+            );
+            assert_eq!(
+                drop_tools.lock().unwrap().as_slice(),
+                &[(pos2, Some("explicit".to_owned()))],
+                "LevelRef::brush_block completion drops must pass the explicit tool"
+            );
+
+            // Explicit `None` means an empty hand even while the player holds a tagged brush.
+            let pos3 = [4, 64, 0];
+            suspicious_sand_loot(game, pos3, "test:brush_tool_stage");
+            game.entities.dropped.clear();
+            drop_tools.lock().unwrap().clear();
+            for stroke in 1..=10 {
+                time += 10;
+                game.world.game_time = time;
+                let host: &mut dyn mod_api::ServerHost = game;
+                let done = level.brush_block(host, pos3, Direction::Up, Some(player), None);
+                assert_eq!(done, stroke == 10, "empty hand stroke {stroke}");
+            }
+            assert_eq!(block_name(game, pos3), "minecraft:sand");
+            assert!(
+                game.entities.dropped.iter().any(|drop| {
+                    &*drop.stack.item == "minecraft:gold_nugget"
+                        && engine_stack_stage(&drop.stack).is_none()
+                }),
+                "LevelRef::brush_block with tool None must not read the player's held slot"
+            );
+            assert_eq!(
+                drop_tools.lock().unwrap().as_slice(),
+                &[(pos3, None)],
+                "LevelRef::brush_block with tool None passes None to loot_drops"
+            );
+        });
     });
 }
 
