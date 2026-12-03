@@ -4025,6 +4025,11 @@ use self::item_abilities::ItemAbilitiesGameExt1 as _;
 use self::transactions::entities::EntityRemovalGameExt as _;
 
 pub trait GameGameExt3<'__sg>: crate::game::SideGame<'__sg> {
+    /// Whether a known-present resident row in `dimension` is still visible (not hidden by an
+    /// absent guest body, removal mark, or pending transaction removal). Callers must have
+    /// confirmed the row still exists — either via its container or residency table before calling
+    /// this, or by re-locating the row after a mod callback where `Entity.kill` removes a
+    /// non-living row immediately without leaving a deferred removal mark.
     fn resident_source_target_visible(
         &self,
         dimension: mod_api::DimensionKey,
@@ -4038,28 +4043,6 @@ pub trait GameGameExt3<'__sg>: crate::game::SideGame<'__sg> {
         if player
             .and_then(|conn| self.command_guest(conn))
             .is_some_and(|guest| !guest.body_present())
-        {
-            return false;
-        }
-        // `Entity.isRemoved` from the level that holds the body: a mod's `kill`
-        // takes the row out at once and leaves no removal mark, so the marks below
-        // alone would still read it as live long after the callback. A row no level
-        // holds is gone whatever its marks say. Players and hooks are their own
-        // residents and are never removed this way.
-        if self.is_logical_server()
-            && !matches!(
-                target,
-                commands_common::Target::Player
-                    | commands_common::Target::Guest(_)
-                    | commands_common::Target::Hook(_)
-            )
-            && let Some(id) =
-                <Self::State as side_ops::world::SideOps>::side_resident_target_id(self, target)
-            && !matches!(
-                <Self::State as side_ops::world::SideOps>::side_server_resident_entity(self, id),
-                sunrise_sim::join_seq::residency::table::EntityLookup::Found { location, value }
-                    if location.owner.dimension == dimension && value == target
-            )
         {
             return false;
         }
