@@ -2125,6 +2125,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn the_runtime_is_every_shared_library_the_package_records_plus_the_toolchains() {
         let scratch = tempfile::tempdir().unwrap();
         let game = scratch.path();
@@ -2168,6 +2169,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn runtime_files_returns_flat_libraries_and_builtin_packages_separately() {
         let scratch = tempfile::tempdir().unwrap();
         let game = scratch.path();
@@ -2269,6 +2271,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn native_build_refuses_an_internals_catalog_from_another_build() {
         let scratch = tempfile::tempdir().unwrap();
         let package = Package::at(scratch.path());
@@ -2677,9 +2680,10 @@ mod tests {
     }
 
     /// The fallback itself: a gcc that has the DLL names the folder, a gcc that does not prints its
-    /// name, and a gcc that fails is not a location either.
+    /// name, and a gcc that fails is not a location either. Starts a process, so it is a daily test.
     #[cfg(unix)]
     #[test]
+    #[ignore = "daily"]
     fn a_library_gcc_has_is_found_through_it_and_a_missing_one_is_not() {
         use std::os::unix::fs::PermissionsExt;
         let scratch = tempfile::tempdir().unwrap();
