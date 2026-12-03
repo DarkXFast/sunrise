@@ -1,6 +1,5 @@
-# The MinGW runtime lookup reads a gcc's answer through a child process; every test that reaches
-# `runtime_files` may start one, so the daily run holds them (CONTRIBUTING.md "CI tiers").
-sunrise-native-build prebuilt::tests::a_library_gcc_has_is_found_through_it_and_a_missing_one_is_not lib daily child-process
+# The MinGW runtime lookup starts gcc, so every test that may reach it stays on the daily run.
+sunrise-native-build prebuilt::tests::a_compilers_answer_and_its_folder_place_both_runtime_libraries lib daily child-process
 sunrise-native-build prebuilt::tests::native_build_refuses_an_internals_catalog_from_another_build lib daily child-process
 sunrise-native-build prebuilt::tests::runtime_files_returns_flat_libraries_and_builtin_packages_separately lib daily child-process
 sunrise-native-build prebuilt::tests::the_runtime_is_every_shared_library_the_package_records_plus_the_toolchains lib daily child-process
