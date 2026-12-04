@@ -1145,9 +1145,9 @@ impl ClientGame<'_> {
             let camera = CameraEntity {
                 position: [d.position.x, d.position.y, d.position.z],
                 previous: [d.previous.x, d.previous.y, d.previous.z],
-                x_rot: 0.0,
+                x_rot: d.pitch,
                 y_rot: d.yaw,
-                x_rot_o: 0.0,
+                x_rot_o: d.pitch,
                 y_rot_o: d.previous_yaw,
                 eye_height: self.common.type_eye_height("minecraft:ender_dragon") as f32 * scale,
                 living: Some(LivingCamera {

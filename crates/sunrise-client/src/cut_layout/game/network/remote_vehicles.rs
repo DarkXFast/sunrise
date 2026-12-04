@@ -150,9 +150,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// A mount whose yaw, body, head and previous head all differ, so only
-    /// the view vanilla reads (`getViewYRot(0)` = `yHeadRotO`, `getViewXRot(0)`
-    /// = `xRotO`) passes; the previous pitch is past 90 so the clamp shows.
+    /// A mount whose angles all differ, so only its view (`yHeadRotO`, `xRotO` past 90) passes.
     fn distinct_mount_view(game: &mut sunrise_client_gameplay::game::ClientGame<'_>, id: u32) {
         let m = game
             .common
@@ -300,6 +298,141 @@ pub(crate) mod tests {
                     (-170.5, 90.0)
                 );
                 assert_eq!(interaction.previous.x, interaction_previous_x);
+            });
+        });
+    }
+
+    /// `AbstractHorse.addPassenger` on riders the camera reads from their own body, not their
+    /// tracked copy: the dragon's live pose and an arrow's angles turn too.
+    #[test]
+    #[ignore = "daily"]
+    fn a_rider_whose_camera_reads_its_own_body_turns_with_it() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(client, "DragonRider").unwrap();
+                game.client.remote.as_mut().unwrap().entity_id = 7;
+                game.client.remote.as_mut().unwrap().logged_in = true;
+                game.spawn_entity(8, "minecraft:horse", [0.5, 64.0, 2.5], [0.0; 3]);
+                game.spawn_entity(9, "minecraft:ender_dragon", [0.5, 65.0, 2.5], [40.0; 3]);
+                game.spawn_entity(10, "minecraft:arrow", [0.5, 65.0, 2.5], [40.0; 3]);
+                assert!(game.spawn_remote_projectile(
+                    "minecraft:arrow",
+                    &play::AddEntity {
+                        id: 10,
+                        uuid: 10,
+                        kind: 0,
+                        position: [0.5, 65.0, 2.5],
+                        velocity: [0.0; 3],
+                        pitch: 0,
+                        yaw: 0,
+                        head_yaw: 0,
+                        data: 0,
+                    },
+                    (40.0, 20.0),
+                ));
+                distinct_mount_view(game, 8);
+                game.remote_set_passengers(8, vec![9, 10]);
+                let dragon = game.common.entities.dragon.as_ref().unwrap();
+                assert_eq!(
+                    (dragon.yaw, dragon.previous_yaw, dragon.pitch),
+                    (-170.5, -170.5, 90.0)
+                );
+                let arrow = game
+                    .common
+                    .entities
+                    .projectiles
+                    .iter()
+                    .find(|p| p.core.id == 10)
+                    .unwrap();
+                assert_eq!(
+                    (
+                        arrow.yaw,
+                        arrow.previous_yaw,
+                        arrow.pitch,
+                        arrow.previous_pitch
+                    ),
+                    (-170.5, -170.5, 90.0, 90.0)
+                );
+                for id in [9, 10] {
+                    game.remote_set_camera(id);
+                    let camera = game.camera_subject().unwrap().camera;
+                    assert_eq!(
+                        (camera.y_rot, camera.y_rot_o, camera.x_rot, camera.x_rot_o),
+                        (-170.5, -170.5, 90.0, 90.0),
+                        "{id}"
+                    );
+                }
+            });
+        });
+    }
+
+    /// `Entity.setXRot` discards a pitch that is not finite, so a position sync carrying one
+    /// leaves the horse's own pitch; the rider snaps to that, and its yaw to the sync's.
+    #[test]
+    #[ignore = "daily"]
+    fn a_non_finite_mount_pitch_is_not_passed_to_the_rider() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(client, "NaNRider").unwrap();
+                game.client.remote.as_mut().unwrap().entity_id = 7;
+                game.client.remote.as_mut().unwrap().logged_in = true;
+                game.spawn_entity(8, "minecraft:horse", [0.5, 64.0, 2.5], [0.0; 3]);
+                game.spawn_entity(9, "minecraft:zombie", [0.5, 65.0, 2.5], [0.0; 3]);
+                distinct_mount_view(game, 8);
+                game.handle_packet(play::Clientbound::EntityPositionSync(
+                    play::EntityPositionSync {
+                        id: 8,
+                        path: play::PositionPath::Linear([0.5, 64.0, 2.5]),
+                        yaw: 60.0,
+                        pitch: f32::NAN,
+                        on_ground: false,
+                    },
+                ))
+                .unwrap();
+                let mount = game
+                    .common
+                    .entities
+                    .mobs
+                    .iter_mut()
+                    .find(|m| m.core.id == 8)
+                    .unwrap();
+                assert_eq!((mount.yaw, mount.head_pitch), (60.0, 5.0));
+                (mount.head_yaw, mount.previous_head_yaw) = (60.0, 60.0);
+                (game.yaw, game.pitch) = (0.0, 25.0);
+                game.remote_set_passengers(8, vec![7, 9]);
+                assert_eq!((game.yaw, game.pitch), (60.0, 5.0));
+                // `setOldRot` keeps a non-finite old pitch, so the view can still carry one:
+                // `absSnapRotationTo` then keeps each rider's own pitch.
+                let mount = game
+                    .common
+                    .entities
+                    .mobs
+                    .iter_mut()
+                    .find(|m| m.core.id == 8)
+                    .unwrap();
+                mount.previous_head_pitch = f32::NAN;
+                game.pitch = 25.0;
+                game.remote_set_passengers(8, vec![7, 9]);
+                assert_eq!((game.yaw, game.pitch), (60.0, 25.0));
+                assert_eq!(game.client.rope_rot_old, (60.0, 25.0));
+                let rider = game
+                    .common
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| m.core.id == 9)
+                    .unwrap();
+                assert_eq!(
+                    (
+                        rider.yaw,
+                        rider.previous_yaw,
+                        rider.head_pitch,
+                        rider.previous_head_pitch
+                    ),
+                    (60.0, 60.0, 5.0, 5.0)
+                );
             });
         });
     }
