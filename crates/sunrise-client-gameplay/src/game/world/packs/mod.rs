@@ -529,10 +529,7 @@ impl crate::game::ClientGame<'_> {
         let Some(reload) = self.client.pack_reload.0.as_mut() else {
             return;
         };
-        // A player's own reload waits for its overlay's fade-in, until the
-        // deadline whether or not frames come. A server's keeps vanilla's gate
-        // in `PackReload`, so the server hears the client loaded when vanilla
-        // says so.
+        // A server's reload keeps vanilla's gate in `PackReload` so its reply keeps vanilla's timing.
         if reload.kind() == ReloadKind::Selection
             && let Some(overlay) = &self.client.reload_overlay
             && !overlay.fade_in_done(Instant::now(), reload.started.elapsed())
@@ -1043,8 +1040,7 @@ pub struct PackReload {
     /// How long after `started` the reload may be applied.
     pub hold: Duration,
 }
-/// `LoadingOverlay` over a pack reload, from its first frame until it has
-/// faded out (`Minecraft.setOverlay(null)`).
+/// `LoadingOverlay` over a pack reload, until it has faded out (`Minecraft.setOverlay(null)`).
 #[derive(Default)]
 #[cfg(feature = "client")]
 pub struct ReloadOverlay {
@@ -1065,8 +1061,7 @@ impl ReloadOverlay {
             None => fade_out,
         })
     }
-    /// Whether the fade-in has been drawn, or the reload has waited `OVERLAY_FADE_IN_DEADLINE`
-    /// for a first frame (a hidden or stalled window may never draw one).
+    /// Whether the fade-in was drawn or `waited` reached the deadline (a hidden window may never draw).
     pub(in crate::game) fn fade_in_done(&self, now: Instant, waited: Duration) -> bool {
         if waited >= OVERLAY_FADE_IN_DEADLINE {
             return true;
@@ -1079,8 +1074,7 @@ impl ReloadOverlay {
 }
 /// The longest a player's reload waits for its overlay's fade-in to be drawn.
 pub const OVERLAY_FADE_IN_DEADLINE: Duration = Duration::from_millis(1000);
-/// `LoadingOverlay.isReadyToFadeOut`'s one-second gate, kept for a server's
-/// reload so the server gets its reply when vanilla's client would send it.
+/// `LoadingOverlay.isReadyToFadeOut`'s gate, kept for a server's reload so its reply keeps vanilla's timing.
 pub const OVERLAY_HOLD: Duration = Duration::from_millis(1000);
 #[cfg(feature = "client")]
 impl PackReload {
@@ -1187,3 +1181,6 @@ mod overlay_gate_tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "client"))]
+mod reload_overlay_deadline_tests;
