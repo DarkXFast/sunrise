@@ -119,9 +119,6 @@ pub use client_side::client_item_extensions;
 pub use client_side::client_reload;
 #[cfg(feature = "client")]
 pub(in crate::game) use client_side::hotbar_items;
-#[cfg(feature = "client")]
-#[allow(unused_imports)]
-pub(in crate::game) use client_side::passenger_rotation_fixture;
 pub(in crate::game) use client_side::stock_layer_mask;
 #[path = "game/client_side.rs"]
 pub mod client_side;
