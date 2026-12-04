@@ -723,6 +723,9 @@ impl crate::game::ServerGame<'_> {
         };
         self.common.entities.boats.update(i, |b| {
             b.previous = old;
+            // `vehicle.move` recorded the accepted move for the boat's next
+            // `applyEffectsFromBlocks`, which sweeps it.
+            b.record_move(old, wanted, resolved);
             b.core.velocity = target.subtract(old);
             b.core.position = target;
             b.previous_yaw = b.yaw;

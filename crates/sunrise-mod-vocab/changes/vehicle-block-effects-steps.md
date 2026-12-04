@@ -8,14 +8,14 @@ Removed. A `[[native.mixin]]` on one of them no longer resolves:
 - `sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::water_reaches`. A boat's water comes from the pass's walk now (`vehicle_inside_steps`).
 
 Changed signatures:
-- `boat_fire_passes(&mut self, i: usize) -> bool` is now `boat_fire_passes(&mut self, i: usize, moves: [sunrise_sim::entities::Movement; 2]) -> bool`. The two moves come from the new `boat_pass_moves`.
+- `boat_fire_passes(&mut self, i: usize) -> bool` is now `boat_fire_passes(&mut self, i: usize, moves: [Vec<sunrise_sim::entities::Movement>; 2]) -> bool`. Each pass's moves come from the new `boat_pass_moves`, which for a boat a guest drives sweeps the moves its packets recorded.
 - `cart_block_effects(&mut self, c: &mut Minecart)` is now `cart_block_effects(&mut self, c: &mut Minecart, old: Vec3)`, where `old` is the `oldPosition` a `NewMinecartBehavior` pass sweeps from.
 
-New targets: `boat_pass_moves`, `boat_lava_pass`, `cart_fire_pass`, `cart_in_lava` (the end-of-tick lava check), `vehicle_inside_steps`, `queue_vehicle_lava_hurts`, `queue_vehicle_tick_lava_hurt`, `burn_sound` and `extinguish_sound_at` on `ServerGame`. A vehicle's burn and extinguish sounds now draw their pitch from the vehicle's own random, as vanilla's do. A minecart's lava hurts still land after its tick (#7643), so their pitches come after the tick's other draws from that random (an extinguish sound, a furnace's smoke, a TNT explosion), where vanilla draws them first.
+New targets: `boat_pass_moves`, `boat_lava_pass`, `cart_fire_pass`, `cart_in_lava` (the end-of-tick lava check), `queue_vehicle_lava_hurts`, `queue_vehicle_tick_lava_hurt`, `burn_sound` and `extinguish_sound_at` on `ServerGame`. A vehicle's burn and extinguish sounds now draw their pitch from the vehicle's own random, as vanilla's do. The boat this game's own player rides now meets lava too; `boat_fire_passes` used to skip it. A minecart's lava hurts still land after its tick (#7643), so their pitches come after the tick's other draws from that random (an extinguish sound, a furnace's smoke, a TNT explosion), where vanilla draws them first.
 
 `vehicle_contact_hurt` still runs for every block-contact hurt (`EntityWrite::Hurt`) a vehicle's tick queues. A vehicle's lava hurt goes through the private `vehicle_block_hurt` instead, which adds the burn sound. To observe or cancel lava damage on a boat or minecart, use the `vehicle_damage` hook, or `entity_invulnerability_check` to refuse it.
 
 Public Rust items of the gameplay crates that changed with it (not `mod_api`):
-- New fields: `Boat::recorded_move`, `Minecart::fire_ticks` (saved as `Fire`), `Minecart::recorded_moves`, and `OrbLavaEffects::silent`, a callback asked only after a lava hurt went through.
+- New fields: `Boat::recorded_moves` (with `Boat::record_move`, which a guest's accepted vehicle packet calls too), `Minecart::fire_ticks` (saved as `Fire`), `Minecart::recorded_moves`, and `OrbLavaEffects::silent`, a callback asked only after a lava hurt went through.
 - `ExperienceOrb::move_before_fall` takes `refuses_burn: bool` after `server`. `ExperienceOrb::apply_lava_contact_damage` takes `(&BlockRegistry, &FluidResources)` where it took `&FluidResources`.
 - New in `sunrise_sim::entities`: `Movement`, `walk_inside_blocks`, `lava_contacts`, `lava_contacts_along`, `fluid_contacts_along`, `touches_fluid`, `LavaCell` (with `at` and `contacts`) and `ExperienceOrb::in_lava_for_base_tick`.

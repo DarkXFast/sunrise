@@ -365,7 +365,7 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 
     fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
         b.previous = b.core.position;
-        b.recorded_move = None;
+        b.recorded_moves.clear();
         b.previous_yaw = b.yaw;
         // Entity.commonTick: the client's interpolation, before the boat ticks.
         if controlled {
@@ -545,16 +545,7 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 b.core.position.y + moved.y,
                 b.core.position.z + moved.z,
             );
-            // `Entity.move` records the move unless it was blocked outright.
-            if moved.length_squared() > 1.0e-7
-                || movement.length_squared() - moved.length_squared() < 1.0e-7
-            {
-                b.recorded_move = Some(sunrise_sim::entities::Movement {
-                    from,
-                    to: b.core.position,
-                    wanted: Some(movement),
-                });
-            }
+            b.record_move(from, movement, moved);
             let side = game_side!(self, self.side_game_side_fields());
             let motion = sunrise_sim::motion::BodyMotion {
                 world: &self.world,
@@ -748,10 +739,10 @@ pub struct Boat {
     pub wood: Arc<str>,
     pub(in crate::game) type_names: [Arc<str>; 2],
     pub previous: Vec3,
-    /// The move this tick's `Entity.move` recorded (`Entity.movementThisTick`)
-    /// for the first `applyEffectsFromBlocks` to sweep; None when the tick
-    /// recorded none (a move blocked outright, or none made).
-    pub recorded_move: Option<sunrise_sim::entities::Movement>,
+    /// The moves `Entity.move` recorded since the last `applyEffectsFromBlocks`
+    /// (`Entity.movementThisTick`), which its first pass sweeps: the boat's own
+    /// move in its tick, or each accepted move of its driver's packets.
+    pub recorded_moves: Vec<sunrise_sim::entities::Movement>,
     pub yaw: f32,
     pub previous_yaw: f32,
     pub delta_rotation: f32,
@@ -900,6 +891,29 @@ pub(in crate::game) fn put_ticks_frozen(map: &mut sunrise_core::nbt::Compound, t
 pub const WIDTH: f64 = 1.375;
 pub const HEIGHT: f64 = 0.5625;
 impl Boat {
+    /// `Entity.move`'s recording of a move from `from` that asked for `wanted`
+    /// and went `moved`, unless it was blocked outright. Past 100 moves
+    /// (`addMovementThisTick`), the first two are joined into one.
+    pub fn record_move(&mut self, from: Vec3, wanted: Vec3, moved: Vec3) {
+        if moved.length_squared() <= 1.0e-7
+            && wanted.length_squared() - moved.length_squared() >= 1.0e-7
+        {
+            return;
+        }
+        if self.recorded_moves.len() >= 100 {
+            let second = self.recorded_moves.remove(1);
+            self.recorded_moves[0] = sunrise_sim::entities::Movement {
+                from: self.recorded_moves[0].from,
+                to: second.to,
+                wanted: None,
+            };
+        }
+        self.recorded_moves.push(sunrise_sim::entities::Movement {
+            from,
+            to: from.add_vector(moved),
+            wanted: Some(wanted),
+        });
+    }
     pub(in crate::game) fn apply_step_writes(
         &mut self,
         velocity: Vec3,
@@ -946,7 +960,7 @@ impl Boat {
             wood,
             type_names,
             previous: position,
-            recorded_move: None,
+            recorded_moves: Vec::new(),
             yaw,
             previous_yaw: yaw,
             delta_rotation: 0.0,

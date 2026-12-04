@@ -37,6 +37,52 @@ fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
     });
 }
 
+/// Host a LAN game with one loaded guest (connection 1) that drives `boat`.
+fn drive(game: &mut ServerGame<'_>, boat: u32) {
+    use crate::game::server_side::lan::LanSettings;
+    use sunrise_gameplay_common::game::server_side::native_item_places::tests::guest;
+    use sunrise_sim::lan::{NetConfig, hub::HubConfig};
+    game.lan_host(
+        LanSettings {
+            port: 0,
+            guest_commands: false,
+            force_game_mode: false,
+        },
+        NetConfig {
+            listen: false,
+            announce: false,
+            ..NetConfig::lan(0, String::new(), 1)
+        },
+        HubConfig {
+            default_game_mode: 0,
+            guest_commands: false,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 2,
+            simulation_distance: 2,
+            dimension: game.dim.id().to_owned(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 1,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        },
+    )
+    .unwrap();
+    let at = game.entities.boats[0].core.position;
+    let mut driver = guest(1);
+    driver.entity_id = 10_001;
+    driver.dimension = game.dim.id().to_owned();
+    driver.position = [at.x, at.y, at.z];
+    driver.previous_position = driver.position;
+    driver.loaded = true;
+    driver.loading = false;
+    driver.load_timeout = 0;
+    (driver.vehicle, driver.vehicle_order) = (Some(boat), 1);
+    game.server.lan.as_mut().unwrap().hub.guests.push(driver);
+}
+
 /// Summon `kind` at `y` in the middle of the cauldron's cell.
 fn summon(game: &mut ServerGame<'_>, kind: &str, y: f64, nbt: &str) {
     let [x, _, z] = CAULDRON.map(f64::from);
@@ -175,6 +221,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "invulnerable_minecart",
             "rising_boat",
             "rising_invulnerable_boat",
+            "driven_boat_leaving_the_cauldron",
+            "ridden_boat",
             "rising_minecart",
             "rising_new_minecart",
             "silent_orb",
@@ -325,6 +373,46 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     boat.core.position
                 );
                 assert_eq!(boat.fire_ticks, 300);
+            }
+            // A guest's packet lifts the boat it drives out of the cauldron
+            // between two ticks. `handleMoveVehicle`'s `vehicle.move`
+            // recorded that move, so the boat's first `applyEffectsFromBlocks`
+            // sweeps it from inside the cauldron: lit, and one hurt. The
+            // second looks only where the boat is (`commonTick` set its
+            // `oldPosition` there), clear of the cauldron.
+            "driven_boat_leaving_the_cauldron" => {
+                summon(game, "minecraft:oak_boat", 64.5, "{NoGravity:1b}");
+                let boat = game.entities.boats[0].core.id;
+                drive(game, boat);
+                let at = game.entities.boats[0].core.position;
+                game.guest_move_vehicle(
+                    1,
+                    &sunrise_protocol::packets::play::MoveVehicleRequest {
+                        position: [at.x, 65.2, at.z],
+                        yaw: 0.0,
+                        pitch: 0.0,
+                        on_ground: false,
+                    },
+                );
+                let b = &game.entities.boats[0];
+                assert!(b.bounds().min_position().y > 65.0, "{:?}", b.core.position);
+                assert_eq!(burns(game, |game| game.tick_boats()), 1);
+                let b = &game.entities.boats[0];
+                assert_eq!(b.fire_ticks, 300);
+            }
+            // The boat this game's own player rides meets the lava like any
+            // other: its two passes break it and put the player off.
+            "ridden_boat" => {
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                let boat = &game.entities.boats[0];
+                let (id, at) = (boat.core.id, boat.core.position);
+                let mut player = sunrise_sim::motion::PlayerMotion::new(game.motion, at);
+                player.entity_id = 511;
+                game.common.player = Some(player);
+                game.common.riding = Some(id);
+                assert_eq!(burns(game, |game| game.tick_boats()), 2);
+                assert!(game.entities.boats.is_empty(), "the lava breaks the boat");
+                assert_eq!(game.common.riding, None);
             }
             // `OldMinecartBehavior`'s `applyEffectsFromBlocks`
             // (`AbstractMinecart.applyEffectsFromBlocks`) only looks at the cart's

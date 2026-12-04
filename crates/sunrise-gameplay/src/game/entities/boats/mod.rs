@@ -433,7 +433,7 @@ impl crate::game::ServerGame<'_> {
         burn && self.burn_boat(i, 1.0, "minecraft:on_fire")
     }
     /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the
-    /// `moves` of [`Self::boat_pass_moves`]. Each pass walks its move
+    /// `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves
     /// ([`Self::vehicle_inside_steps`]) and applies each step in
     /// `InsideBlockEffectType` order: powder snow freezes the boat (FREEZE),
     /// lava and fire thaw it (CLEAR_FREEZE), fire lights it
@@ -446,16 +446,16 @@ impl crate::game::ServerGame<'_> {
     /// or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire()
     /// || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the
     /// boat's own random). Rain and the sound come after `applyAndClear`, so
-    /// they follow a pass that broke the boat too. The boat the local player
-    /// rides meets no lava here. True when the lava or the fire broke it.
+    /// they follow a pass that broke the boat too. The boat this game's own
+    /// player rides meets lava like any other. True when the lava or the fire
+    /// broke it.
     pub(in crate::game::server_side) fn boat_fire_passes(
         &mut self,
         i: usize,
-        moves: [sunrise_sim::entities::Movement; 2],
+        moves: [Vec<sunrise_sim::entities::Movement>; 2],
     ) -> bool {
         let b = &self.common.entities.boats[i];
         let (at, top) = (b.core.position, b.bounds().max_position().y);
-        let with_lava = Some(b.core.id) != self.common.riding;
         let rain = self.in_rain(at, top);
         let griefing = self
             .common
@@ -466,10 +466,10 @@ impl crate::game::ServerGame<'_> {
             let b = &self.common.entities.boats[i];
             let (before, was_freezing) = (b.fire_ticks, b.ticks_frozen > 0);
             let steps = self.vehicle_inside_steps(
-                &[movement],
+                &movement,
                 |p| b.bounds_at(p),
                 b.fall_distance,
-                with_lava,
+                true,
                 true,
             );
             // `applyAndClear` stopped at the broken boat, but the rest of
@@ -593,29 +593,43 @@ impl crate::game::ServerGame<'_> {
         }
     }
     /// The moves the two `applyEffectsFromBlocks` in `AbstractBoat.tick`
-    /// walk. The first sweeps the move the tick recorded, axis by axis, or
-    /// with none recorded the line from where the tick started
-    /// (`oldPosition`) to where it ended; that empties `movementThisTick`, so
-    /// the second sweeps that straight line. The client that drives a
-    /// `driven` boat moved it with its packets, whose moves are not kept
-    /// here: both passes look at its box where it is.
+    /// walk. The first takes the moves recorded since the last one
+    /// (`movementThisTick`: the boat's own move in its tick, or each accepted
+    /// move of a `driven` boat's packets), and a last one to where the boat
+    /// is when it is elsewhere; with none recorded, the line from where the
+    /// tick started (`oldPosition`) to where it is. That empties
+    /// `movementThisTick`, so the second sweeps that straight line. A driven
+    /// boat doesn't move in its tick: `commonTick` set its `oldPosition` where
+    /// the packets left it, so its straight line stays there.
     pub(in crate::game::server_side) fn boat_pass_moves(
-        &self,
+        &mut self,
         i: usize,
         driven: bool,
-    ) -> [sunrise_sim::entities::Movement; 2] {
-        let b = &self.common.entities.boats[i];
-        let to = b.core.position;
-        let from = if driven { to } else { b.previous };
-        let straight = sunrise_sim::entities::Movement {
+    ) -> [Vec<sunrise_sim::entities::Movement>; 2] {
+        use sunrise_sim::entities::Movement;
+        let (recorded, to, previous) = self.common.entities.boats.update(i, |b| {
+            let recorded = std::mem::take(&mut b.recorded_moves);
+            (recorded, b.core.position, b.previous)
+        });
+        let from = if driven { to } else { previous };
+        let straight = Movement {
             from,
             to,
             wanted: None,
         };
-        [
-            b.recorded_move.filter(|_| !driven).unwrap_or(straight),
-            straight,
-        ]
+        let mut first = recorded;
+        match first.last() {
+            None => first.push(straight),
+            Some(last) if last.to.distance_squared(to) > 9.999_999_4e-11 => {
+                first.push(Movement {
+                    from: last.to,
+                    to,
+                    wanted: None,
+                });
+            }
+            Some(_) => {}
+        }
+        [first, vec![straight]]
     }
     /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
     /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
