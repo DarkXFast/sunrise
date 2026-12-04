@@ -1710,6 +1710,56 @@ fn a_beacons_levels_are_never_loaded() {
     let saved = save(&recomputed, &BlockEntity::Beacon(restarted));
     assert_eq!(saved.get("Levels"), Some(&Tag::Int(0)));
 }
+/// `LecternBlockEntity.setBook` sets page 0, saved as it is; only a load clamps it into the book.
+#[test]
+fn a_blank_book_put_on_a_lectern_saves_page_0_until_it_reloads() {
+    let (_, biomes) = loot_tests::fixture();
+    let registry = BlockRegistry::from_nbt(&Tag::compound([
+        ("DataVersion", Tag::Int(DATA_VERSION)),
+        (
+            "states",
+            Tag::List(vec![
+                Tag::compound([("id", string("minecraft:air"))]),
+                Tag::compound([("id", string("minecraft:lectern"))]),
+            ]),
+        ),
+        (
+            "defaults",
+            Tag::compound([
+                ("minecraft:air", Tag::Int(0)),
+                ("minecraft:lectern", Tag::Int(1)),
+            ]),
+        ),
+    ]))
+    .unwrap();
+    let pos = (1, 64, 2);
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set(pos.0, pos.1, pos.2, 1);
+    let book = Some(crate::items::ItemStack::new("minecraft:writable_book", 1));
+    let lectern = crate::containers::Lectern { book, page: 0 };
+    let lectern = crate::containers::BlockEntity::Lectern(lectern);
+    chunk.block_entities.push((pos, lectern));
+    let lectern_of = |saved: &Tag| match saved.get("block_entities") {
+        Some(Tag::List(entities)) => entities[0].clone(),
+        _ => panic!("no block entities"),
+    };
+    let saved = encode(&chunk, &registry, &biomes, &Default::default());
+    let first = lectern_of(&saved.tag);
+    assert!(first.get("Book").is_some());
+    assert_eq!(
+        first.get("Page"),
+        Some(&Tag::Int(0)),
+        "the page `setBook` set"
+    );
+    let reloaded = decode(&saved, &registry, &biomes).unwrap();
+    let again = lectern_of(&encode(&reloaded, &registry, &biomes, &Default::default()).tag);
+    assert!(again.get("Book").is_some());
+    assert_eq!(
+        again.get("Page"),
+        Some(&Tag::Int(-1)),
+        "a book with no pages loads as -1"
+    );
+}
 #[test]
 fn a_chest_loot_table_takes_precedence_over_saved_items() {
     let mut saved = sunrise_core::nbt::parse_snbt(
