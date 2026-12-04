@@ -1,7 +1,4 @@
-//! The reload overlay's gates through the window's pack pump (`tick_server_packs`, which `idle`
-//! runs between frames) when no overlay frame is ever drawn: a player's reload applies at
-//! `OVERLAY_FADE_IN_DEADLINE` and lets the server's queued pack start, a server's reload applies
-//! and reports after `OVERLAY_HOLD`, and the overlay drawn late still fades in first.
+//! Reload overlay deadline and fade-in gates through the window pack pump.
 use super::{OVERLAY_FADE_IN_DEADLINE, OVERLAY_HOLD, ReloadKind};
 use crate::game::ClientGame;
 use crate::game::native_entity_refs::tests::with_client_game;
@@ -50,8 +47,7 @@ fn reload_kind(game: &ClientGame<'_>) -> Option<ReloadKind> {
         .map(|reload| reload.kind())
 }
 
-/// The first overlay frame, drawn only now, is the fade-in's first even though the reload has
-/// already been applied, and its fade-out waits for the whole fade-in.
+/// Checks that a late first frame starts at fade-in and clamps fade-out past it.
 fn assert_late_first_frame_fades_in(game: &mut ClientGame<'_>) {
     let overlay = game.client.reload_overlay.as_ref().unwrap();
     assert_eq!(overlay.fade_in, None, "no frame was drawn");
@@ -68,20 +64,43 @@ fn assert_late_first_frame_fades_in(game: &mut ClientGame<'_>) {
 #[test]
 #[ignore = "daily"]
 fn a_players_reload_with_no_frames_applies_at_the_deadline_and_still_fades_in() {
+    assert_eq!(OVERLAY_FADE_IN_DEADLINE, Duration::from_secs(1));
     with_client_game(|game| {
         game.spawn_pack_reload(ReloadKind::Selection).unwrap();
         wait_for_worker(game);
-        started_ago(game, OVERLAY_FADE_IN_DEADLINE - Duration::from_millis(200));
+        started_ago(game, Duration::from_millis(800));
         game.tick_server_packs();
         assert_eq!(
             reload_kind(game),
             Some(ReloadKind::Selection),
             "waits for a frame"
         );
-        started_ago(game, OVERLAY_FADE_IN_DEADLINE);
+        started_ago(game, Duration::from_secs(1));
         game.tick_server_packs();
         assert_eq!(reload_kind(game), None, "applied at the deadline");
         assert_late_first_frame_fades_in(game);
+
+        // Pre-deadline first extraction holds for fade-in, then applies without waiting a second.
+        game.client.reload_overlay = None;
+        game.spawn_pack_reload(ReloadKind::Selection).unwrap();
+        wait_for_worker(game);
+        started_ago(game, Duration::from_millis(200));
+        let (_, fade) = game.reload_overlay_frame().unwrap();
+        assert_eq!(fade, FIRST_FADE_IN_FRAME);
+        game.tick_server_packs();
+        assert_eq!(
+            reload_kind(game),
+            Some(ReloadKind::Selection),
+            "holds while fade-in is in progress"
+        );
+        game.client.reload_overlay.as_mut().unwrap().fade_in =
+            Some(Instant::now() - OVERLAY_FADE_IN);
+        game.tick_server_packs();
+        assert_eq!(
+            reload_kind(game),
+            None,
+            "applies once fade-in finishes before the deadline"
+        );
     });
 }
 
@@ -138,7 +157,7 @@ fn a_players_stalled_reload_releases_the_servers_pack_which_replies_before_a_fra
         assert_eq!(
             reload_kind(game),
             Some(ReloadKind::Server),
-            "vanilla's gate holds"
+            "sunrise's worker-relative gate holds"
         );
         started_ago(game, OVERLAY_HOLD);
         game.tick_server_packs();

@@ -529,7 +529,7 @@ impl crate::game::ClientGame<'_> {
         let Some(reload) = self.client.pack_reload.0.as_mut() else {
             return;
         };
-        // A server's reload keeps vanilla's gate in `PackReload` so its reply keeps vanilla's timing.
+        // A server's reload keeps Sunrise's worker-relative hold in `PackReload`.
         if reload.kind() == ReloadKind::Selection
             && let Some(overlay) = &self.client.reload_overlay
             && !overlay.fade_in_done(Instant::now(), reload.started.elapsed())
@@ -1074,7 +1074,7 @@ impl ReloadOverlay {
 }
 /// The longest a player's reload waits for its overlay's fade-in to be drawn.
 pub const OVERLAY_FADE_IN_DEADLINE: Duration = Duration::from_millis(1000);
-/// `LoadingOverlay.isReadyToFadeOut`'s gate, kept for a server's reload so its reply keeps vanilla's timing.
+/// Worker-relative minimum hold kept for server reloads.
 pub const OVERLAY_HOLD: Duration = Duration::from_millis(1000);
 #[cfg(feature = "client")]
 impl PackReload {
