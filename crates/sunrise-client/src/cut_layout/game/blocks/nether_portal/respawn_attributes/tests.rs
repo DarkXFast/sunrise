@@ -192,6 +192,53 @@ fn a_second_respawn_before_the_position_drops_the_modifiers_it_does_not_keep() {
     });
 }
 
+/// A respawn that drops the modifiers stays base-only when a later respawn keeps them.
+#[test]
+#[ignore = "daily"]
+fn a_modifier_dropped_by_a_respawn_does_not_come_back_with_a_later_keep() {
+    with_game_role_client(prepared_root(&[]), ExecutionRole::Client, |game| {
+        let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
+        game.connect_local(pipe, "Steve").unwrap();
+        game.handle_packet(login()).unwrap();
+        game.handle_packet(position(1)).unwrap();
+        let armor = game.motion.attributes().id("minecraft:armor").unwrap();
+        let armor_update = AttributeSnapshot {
+            attribute: armor.registry_id(),
+            base: 5.0,
+            modifiers: vec![AttributeModifier {
+                id: "test:pre".into(),
+                amount: 3.0,
+                operation: 0,
+            }],
+        };
+        game.handle_packet(C::UpdateAttributes(play::UpdateAttributes {
+            id: 7,
+            values: vec![armor_update],
+        }))
+        .unwrap();
+        let read = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>| {
+            game.player
+                .as_mut()
+                .unwrap()
+                .attribute("minecraft:armor")
+                .unwrap()
+        };
+        assert_eq!(read(game), 8.0);
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: spawn("minecraft:overworld"),
+            keep: 0,
+        }))
+        .unwrap();
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: spawn("minecraft:the_end"),
+            keep: 3,
+        }))
+        .unwrap();
+        game.handle_packet(position(2)).unwrap();
+        assert_eq!(read(game), 5.0);
+    });
+}
+
 /// After a login, attributes sent before the position hold; a held sword leaves the sent speed.
 #[test]
 #[ignore = "daily"]

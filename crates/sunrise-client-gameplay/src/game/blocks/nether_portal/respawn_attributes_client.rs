@@ -22,6 +22,7 @@ impl crate::game::ClientGame<'_> {
             (Some(keep_modifiers), Some(old)) => {
                 respawn.carried = Some(Carried {
                     keep_modifiers,
+                    modifiers_lost: !keep_modifiers,
                     instances: old
                         .attributes
                         .instances()
@@ -33,7 +34,8 @@ impl crate::game::ClientGame<'_> {
             // A second respawn before the position: it trims the carry the first one left.
             (Some(keep_modifiers), None) => {
                 if let Some(carried) = respawn.carried.as_mut() {
-                    carried.keep_modifiers = keep_modifiers;
+                    carried.modifiers_lost |= !keep_modifiers;
+                    carried.keep_modifiers = keep_modifiers && !carried.modifiers_lost;
                     if !keep_modifiers {
                         for snapshot in carried.early.iter_mut().flatten() {
                             snapshot.modifiers.clear();
@@ -44,6 +46,7 @@ impl crate::game::ClientGame<'_> {
             (None, _) => {
                 respawn.carried = Some(Carried {
                     keep_modifiers: false,
+                    modifiers_lost: false,
                     instances: Vec::new(),
                     early: Vec::new(),
                 });
