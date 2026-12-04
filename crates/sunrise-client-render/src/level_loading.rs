@@ -342,8 +342,7 @@ fn fill_corners(batch: &mut HudBatch, atlas: &HudAtlas, [x0, y0, x1, y1]: [i32; 
     batch.fill(atlas, left as f32, top as f32, w, h, color);
 }
 
-/// How far `LoadingOverlay` has faded: the background's alpha, the logo's
-/// opacity, and the bar's, which is gone once the bar's fade-out ends.
+/// How far `LoadingOverlay` has faded: background alpha, logo opacity, and the bar's (`None` once faded).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayFade {
     pub background: u8,
@@ -357,7 +356,7 @@ impl OverlayFade {
         logo: 1.0,
         bar: Some(1.0),
     };
-    /// Fades in, then its bar out, then itself; `None` once gone.
+    /// `fade_in` since the first frame, `fade_out` since the visual fade-out began (when the reload was applied); `None` once gone.
     pub fn at(fade_in: Duration, fade_out: Option<Duration>) -> Option<Self> {
         let bar_out = fade_out.map_or(-1.0, |at| {
             at.as_secs_f32() / OVERLAY_BAR_FADE_OUT.as_secs_f32()
