@@ -1,9 +1,5 @@
-//! What a client's new player takes from the old one when a `ClientboundRespawnPacket`
-//! replaces it (`ClientPacketListener.handleRespawn`): `AttributeMap.assignAllValues` when the
-//! packet keeps the attribute modifiers (a level change, through a portal or not: the worn
-//! armour's among them), `assignBaseValues` after a death; after a `ClientboundLoginPacket` it
-//! takes nothing. The new player is made once its position arrives, so what the server sends
-//! for it in between waits here, as vanilla's new `LocalPlayer` already holds it.
+//! What a client's new player takes from the old one at `handleRespawn`: all attributes when the
+//! packet keeps modifiers, bases otherwise. The server's attributes sent before its position wait here.
 use sunrise_protocol::packets::play::AttributeSnapshot;
 use sunrise_world::attributes::Instance;
 
