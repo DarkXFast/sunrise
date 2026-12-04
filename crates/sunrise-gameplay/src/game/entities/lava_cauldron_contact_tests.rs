@@ -239,6 +239,29 @@ impl mod_api::Hooks for CancelEntityMoves {
     }
 }
 
+/// A mod that kills every birch boat at the first `block_destroy` game event it hears.
+struct KillBirchBoatsOnBlockDestroy;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for KillBirchBoatsOnBlockDestroy {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        let heard: &str = event.event;
+        if heard == "minecraft:block_destroy"
+            && !BIRCH_BOATS_KILLED.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            assert!(
+                host.commands()
+                    .run_command("kill @e[type=minecraft:birch_boat]")
+            );
+        }
+        mod_api::Flow::Continue
+    }
+}
+
 /// Summon a birch boat away from the cauldron, for [`KillBirchBoats`] to kill.
 fn summon_birch_boat(game: &mut ServerGame<'_>) {
     let [x, _, z] = CAULDRON.map(f64::from);
@@ -376,6 +399,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "later_boat_after_a_hook_removes_two_before_it",
             "burning_boat_spared_after_a_hook_removes_an_earlier_one",
             "driven_burning_boat_spared_after_a_hook_removes_an_earlier_one",
+            "burning_boat_put_out_after_a_melt_hook_removes_an_earlier_one",
             "driven_boat_full_log_blocked_move",
             "driven_boat_full_log_cancelled_move",
             "ridden_boat",
@@ -617,6 +641,25 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 let b = &game.entities.boats[0];
                 assert_eq!((b.core.id, b.damage, b.fire_ticks), (boat, 0.0, 19));
                 assert_eq!(b.core.position.x, from);
+            }
+            // The burning boat melts powder snow; a hook kills the earlier boat; the snow still puts it out.
+            "burning_boat_put_out_after_a_melt_hook_removes_an_earlier_one" => {
+                host_lan(game);
+                summon_birch_boat(game);
+                replace_cauldron(game, "minecraft:powder_snow");
+                summon(game, "minecraft:oak_boat", 64.0, "{Fire:100s,Invulnerable:1b,NoGravity:1b}");
+                let oak = game.entities.boats[1].core.id;
+                let put_out = heard(game, "minecraft:entity.generic.extinguish_fire", |game| {
+                    game.tick_boats()
+                });
+                assert!(BIRCH_BOATS_KILLED.load(std::sync::atomic::Ordering::SeqCst));
+                assert_eq!(game.entities.boats.len(), 1);
+                let b = &game.entities.boats[0];
+                assert_eq!((b.core.id, b.fire_ticks), (oak, 0));
+                assert_eq!(put_out, 1);
+                let [x, y, z] = CAULDRON;
+                let state = game.world.block(x, y, z);
+                assert_eq!(&*game.res.facts().get(state).name, "minecraft:air");
             }
             // A move `vehicle.move` made, put back: logged (the first two merge at cap), dropped.
             "driven_boat_full_log_blocked_move" => {
@@ -938,6 +981,13 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "kill_birch_boats",
             Box::new(KillBirchBoats { cancel }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, run);
+    } else if case == "burning_boat_put_out_after_a_melt_hook_removes_an_earlier_one" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "kill_birch_boats_on_block_destroy",
+            Box::new(KillBirchBoatsOnBlockDestroy),
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);

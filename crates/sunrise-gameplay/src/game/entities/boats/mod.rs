@@ -585,10 +585,15 @@ impl crate::game::ServerGame<'_> {
                 return PassEnd::Gone;
             };
             i = at;
-            if griefing && self.common.entities.boats[i].fire_ticks > 0 {
+            if griefing && self.common.entities.boats[i].fire_ticks > 0 && !step.snow.is_empty() {
                 for &cell in &step.snow {
                     self.powder_snow_melt(cell);
                 }
+                // The melt's level and game events run hooks, which may have removed boats.
+                let Some(at) = self.common.entities.boats.locate(join) else {
+                    return PassEnd::Gone;
+                };
+                i = at;
             }
             if step.extinguishes() {
                 // clearFire
