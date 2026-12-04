@@ -79,6 +79,7 @@ impl crate::game::ClientGame<'_> {
         self.client.packet_holds.borrow_mut().clear();
         self.client.native_client_commands.pending_commands.clear();
         self.client.native_client_commands.pending_chats.clear();
+        self.client.respawn_attributes = Default::default();
         if let Some(mut r) = self.client.remote.take() {
             r.session.disconnect();
             self.clear_spectated_entity_post_effect();
