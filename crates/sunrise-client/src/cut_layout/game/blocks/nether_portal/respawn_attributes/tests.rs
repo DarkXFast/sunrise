@@ -268,7 +268,6 @@ fn a_replaced_session_does_not_take_a_pending_respawns_attributes() {
         }))
         .unwrap();
         game.init_remote_for_replay().unwrap();
-        game.handle_packet(login()).unwrap();
         game.handle_packet(position(2)).unwrap();
         let player = game.player.as_mut().unwrap();
         assert_eq!(player.attribute("minecraft:armor").unwrap(), 0.0);
