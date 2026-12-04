@@ -367,6 +367,47 @@ pub(crate) mod tests {
         });
     }
 
+    /// `AbstractHorse.addPassenger` on hanging riders (`/ride`): their camera reads the rotation
+    /// `setDirection` gave them, which the snap turns, not their facing.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hanging_rider_turns_with_its_horse() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(client, "FrameRider").unwrap();
+                game.client.remote.as_mut().unwrap().entity_id = 7;
+                game.client.remote.as_mut().unwrap().logged_in = true;
+                game.spawn_entity(8, "minecraft:horse", [0.5, 64.0, 2.5], [0.0; 3]);
+                for (id, kind) in [(9, "minecraft:item_frame"), (10, "minecraft:painting")] {
+                    game.spawn_entity(id, kind, [0.5, 65.0, 2.5], [40.0, 20.0, 0.0]);
+                    // Direction 4: west, 90 degrees.
+                    assert!(game.spawn_remote_object(
+                        id,
+                        kind,
+                        [0.5, 65.0, 2.5],
+                        [40.0, 20.0, 0.0],
+                        4
+                    ));
+                }
+                game.remote_set_camera(9);
+                let camera = game.camera_subject().unwrap().camera;
+                assert_eq!((camera.y_rot, camera.x_rot), (90.0, 0.0));
+                distinct_mount_view(game, 8);
+                game.remote_set_passengers(8, vec![9, 10]);
+                for id in [9, 10] {
+                    game.remote_set_camera(id);
+                    let camera = game.camera_subject().unwrap().camera;
+                    assert_eq!(
+                        (camera.y_rot, camera.y_rot_o, camera.x_rot, camera.x_rot_o),
+                        (-170.5, -170.5, 90.0, 90.0),
+                        "{id}"
+                    );
+                }
+            });
+        });
+    }
+
     /// `Entity.setXRot` discards a pitch that is not finite, so a position sync carrying one
     /// leaves the horse's own pitch; the rider snaps to that, and its yaw to the sync's.
     #[test]

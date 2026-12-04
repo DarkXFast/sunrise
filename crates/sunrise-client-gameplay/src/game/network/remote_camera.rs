@@ -7,7 +7,6 @@
 
 use crate::game::ClientGame;
 use crate::game::client_side::remote_client::Remote;
-#[cfg(test)]
 use crate::game::client_side::remote_client::Tracked;
 #[cfg(test)]
 use std::collections::HashMap;
@@ -344,6 +343,15 @@ pub(in crate::game::client_side) fn interaction_camera_entity(
         eye_height: i.eye_height(),
         living: None,
         mount: None,
+    }
+}
+
+/// A hanging entity's rotation is `setDirection`'s until a rotation packet or a vehicle's
+/// `absSnapRotationTo` turns it; its tracked copy follows all three.
+fn turn_as_tracked(camera: &mut CameraEntity, tracked: Option<&Tracked>) {
+    if let Some(t) = tracked {
+        (camera.y_rot, camera.x_rot) = (t.yaw, t.pitch);
+        (camera.y_rot_o, camera.x_rot_o) = (t.previous_yaw, t.previous_pitch);
     }
 }
 
@@ -1313,11 +1321,13 @@ impl ClientGame<'_> {
             };
             let mut camera = frame_camera_entity(f);
             camera.mount = mount;
+            turn_as_tracked(&mut camera, remote.entities.get(&id));
             return Some(non_living_subject(camera, EntityContextKind::Other, kind));
         }
         if let Some(p) = self.common.entities.paintings.iter().find(|p| p.id == uid) {
             let mut camera = painting_camera_entity(p);
             camera.mount = mount;
+            turn_as_tracked(&mut camera, remote.entities.get(&id));
             return Some(non_living_subject(
                 camera,
                 EntityContextKind::Other,
