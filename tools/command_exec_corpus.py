@@ -581,6 +581,17 @@ def random_tick_kernel():
         {'op': 'random_tick', 'pos': [5, 209, 5], 'n': 1, 'record': True},
         cmd('/execute if block 6 210 4 minecraft:fire', expect_result=1),
         cmd('/execute if block 4 210 4 minecraft:fire', expect_result=1),
+        # The queued push is the owner's level's: dry farmland pushes its stand up in the Nether.
+        *setup('/setblock 9 209 9 minecraft:farmland[moisture=0]',
+               '/fill 8 210 8 10 210 10 minecraft:air',
+               '/summon minecraft:armor_stand 9.5 209.9375 9.5 '
+               '{UUID:[I;7963,0,0,1],NoGravity:1b}'),
+        cmd('/execute if block 9 209 9 minecraft:farmland[moisture=0]', expect_result=1),
+        {'op': 'random_tick', 'pos': [9, 209, 9], 'n': 1, 'record': True},
+        cmd('/execute if block 9 209 9 minecraft:dirt', expect_result=1),
+        cmd('/data get entity 00001f1b-0000-0000-0000-000000000001 Pos[1]'),
+        *setup('/kill @e[type=minecraft:armor_stand,x=8,y=209,z=8,dx=2,dy=4,dz=2]',
+               '/fill 8 209 8 10 210 10 minecraft:air'),
         *setup('/fill 4 209 4 6 211 6 minecraft:air',
                '/execute in minecraft:overworld run tp @s 8.5 230 8.5'),
         {'op': 'settle'},

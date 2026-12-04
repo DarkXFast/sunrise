@@ -56,8 +56,7 @@ def writes_record(op):
 
 
 def records(ops):
-    """The ops whose producers write a record, in order. The one expected-record
-    list for every mode: the differential comparator and the reference-only path."""
+    """The ops whose producers write a record, the one expected-record list for every mode."""
     return [op for op in ops if writes_record(op)]
 
 

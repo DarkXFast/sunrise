@@ -1293,10 +1293,10 @@ public final class VanillaCommandExecOracle {
                     }
                     case "random_tick" -> {
                         // A sampled single-position tickChunk kernel: no scheduling, selection or precipitation.
-                        var at = validatedPos(op);
+                        var tickLevel = player.level();
+                        var at = validatedPos(op, tickLevel);
                         int n = repeat(op);
                         boolean emitRecord = booleanField(op, "record", false);
-                        var tickLevel = player.level();
                         for (int i = 0; i < n; i++) {
                             var state = tickLevel.getBlockState(at);
                             if (state.isRandomlyTicking()) state.randomTick(tickLevel, at, tickLevel.getRandom());
@@ -1415,8 +1415,8 @@ public final class VanillaCommandExecOracle {
             } catch(ReflectiveOperationException error) {throw new IllegalStateException(error);}
         }
 
-        /** A one-position op's `pos`: three integers inside the level bounds (x and z within ±30_000_000, y within -2032..=2031). */
-        static BlockPos validatedPos(JsonObject op) {
+        /** A one-position op's `pos`: inside the level's build height, the half-open ±30,000,000 bounds and a loaded chunk. */
+        static BlockPos validatedPos(JsonObject op, net.minecraft.server.level.ServerLevel level) {
             JsonArray p = op.has("pos") && op.get("pos").isJsonArray() ? op.getAsJsonArray("pos") : null;
             if (p == null || p.size() != 3)
                 throw new IllegalArgumentException("op: `pos` must be three integers");
@@ -1431,10 +1431,14 @@ public final class VanillaCommandExecOracle {
                     throw new IllegalArgumentException("op: `pos` coordinate out of range", error);
                 }
             }
-            if (Math.abs((long) c[0]) > 30_000_000L || Math.abs((long) c[2]) > 30_000_000L
-                || c[1] < -2032 || c[1] > 2031)
+            if (c[0] < -30_000_000 || c[0] >= 30_000_000 || c[2] < -30_000_000 || c[2] >= 30_000_000)
                 throw new IllegalArgumentException("op: `pos` outside level bounds");
-            return new BlockPos(c[0], c[1], c[2]);
+            if (c[1] < level.getMinY() || c[1] >= level.getMaxY())
+                throw new IllegalArgumentException("op: `pos` outside level build height");
+            var at = new BlockPos(c[0], c[1], c[2]);
+            if (!level.hasChunkAt(at))
+                throw new IllegalStateException("op: `pos` is in an unloaded chunk");
+            return at;
         }
 
         /** A boolean op field: absent means `fallback`; anything but a JSON boolean is an error. */
