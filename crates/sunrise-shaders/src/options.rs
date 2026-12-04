@@ -653,25 +653,30 @@ fn strip_bom(mut text: String) -> String {
     text
 }
 
-/// The texts of the pack's sources and of the files they include, as `read` reads them.
+#[doc = "The texts of the pack's sources and of the non-source files they transitively include, as `read` reads them."]
 fn option_texts(pack: &Pack, read: fn(&Pack, &str) -> Option<String>) -> Vec<String> {
     let paths = pack.all_files();
-    let mut included = BTreeSet::new();
+    let known: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut pending = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut texts = Vec::new();
     for path in paths.iter().filter(|path| source(path)) {
+        seen.insert(path.clone());
         let Some(text) = read(pack, path) else {
             continue;
         };
-        included.extend(crate::include_targets(path, &text));
+        pending.extend(crate::include_targets(path, &text));
         texts.push(strip_bom(text));
     }
-    for path in paths
-        .iter()
-        .filter(|path| !source(path) && included.contains(*path))
-    {
-        if let Some(text) = read(pack, path) {
-            texts.push(strip_bom(text));
+    while let Some(path) = pending.pop_first() {
+        if !seen.insert(path.clone()) || !known.contains(path.as_str()) {
+            continue;
         }
+        let Some(text) = read(pack, &path) else {
+            continue;
+        };
+        pending.extend(crate::include_targets(&path, &text));
+        texts.push(strip_bom(text));
     }
     texts
 }
@@ -680,18 +685,24 @@ fn source(path: &str) -> bool {
     SOURCES.contains(&path.rsplit_once('.').map_or("", |(_, extension)| extension))
 }
 
-/// The option source files and the files they include, borrowed from already-decoded sources.
+#[doc = "The option source files and the non-source files they transitively include, borrowed from already-decoded sources."]
 fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<&str> {
-    let mut included = BTreeSet::new();
+    let mut pending = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut texts = Vec::new();
     for (path, text) in files.iter().filter(|(path, _)| source(path)) {
-        included.extend(crate::include_targets(path, text));
+        seen.insert(path.clone());
+        pending.extend(crate::include_targets(path, text));
         texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
     }
-    for (_, text) in files
-        .iter()
-        .filter(|(path, _)| !source(path) && included.contains(*path))
-    {
+    while let Some(path) = pending.pop_first() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(text) = files.get(&path) else {
+            continue;
+        };
+        pending.extend(crate::include_targets(&path, text));
         texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
     }
     texts
@@ -1781,7 +1792,7 @@ mod tests {
     #[test]
     fn included_non_source_options_drive_defaults_properties_and_program_gates() {
         let vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
-        let fsh = "#version 150\n#include \\\n  \"sub/settings.cfg\" // active settings\nout vec4 col;\n\
+        let fsh = "#version 150\n   \\\n#include \\\n  \"sub/settings.cfg\" // active settings\nout vec4 col;\n\
                    void main() {\n#ifdef USE_BLOOM\ncol = vec4(float(LEVEL));\n#elif defined(DECOY_SWITCH)\ncol = vec4(0.5);\n#else\ncol = vec4(0.0);\n#endif\n#ifdef DECOY_SWITCH\ncol.a = 0.0;\n#endif\n}\n";
         let bytes = crate::pack::tests::zip(&[
             (
@@ -1790,7 +1801,11 @@ mod tests {
             ),
             (
                 "shaders/sub/settings.cfg",
-                "\u{feff}#define USE_BLOOM\n#define LEVEL 2 // [1 2]\n",
+                "\u{feff}#include \"nested.cfg\"\n",
+            ),
+            (
+                "shaders/sub/nested.cfg",
+                "#define USE_BLOOM\n#define LEVEL 2 // [1 2]\n",
             ),
             ("shaders/composite.vsh", vsh),
             ("shaders/composite.fsh", fsh),

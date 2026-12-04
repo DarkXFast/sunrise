@@ -301,55 +301,73 @@ struct Scan<'n> {
     found: Option<(usize, u32)>,
 }
 
-#[doc = "The pack-relative targets of `#include` directives in `text`, resolved as [`preprocess`] resolves them while streaming lines without copying the file."]
+const MAX_INCLUDE_DIRECTIVE_BYTES: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IncludeLineState {
+    LeadingWhitespace,
+    DirectivePrefix,
+    Include,
+    Skip,
+}
+
+#[doc = "The pack-relative targets of `#include` directives in `text`, resolved as [`preprocess`] resolves them while streaming lines in bounded memory."]
 pub fn include_targets(from_file: &str, text: &str) -> Vec<String> {
     if !text.contains("include") && !text.contains('\\') {
         return Vec::new();
     }
     let mut targets = Vec::new();
-    let mut lines = text.split('\n').map(|line| line.trim_end_matches('\r'));
-    let (mut in_block, mut in_line, mut continued_non_directive) = (false, false, false);
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .peekable();
+    let (mut in_block, mut in_line) = (false, false);
+    let mut state = IncludeLineState::LeadingWhitespace;
     let mut scratch = String::new();
     while let Some(raw) = lines.next() {
+        let has_next = lines.peek().is_some();
         if in_line {
             in_line = raw.ends_with('\\');
-            continue;
-        }
-        if continued_non_directive {
-            continued_non_directive = scan_line_comments(raw, &mut in_block, &mut in_line, None);
-            continue;
-        }
-        let bytes = raw.as_bytes();
-        let has_hash = bytes.contains(&b'#');
-        if !has_hash {
-            if in_block || bytes.contains(&b'/') {
-                continued_non_directive =
-                    scan_line_comments(raw, &mut in_block, &mut in_line, None);
-            } else {
-                continued_non_directive = bytes.last() == Some(&b'\\');
-            }
-            continue;
-        }
-        let has_slash = bytes.contains(&b'/');
-        let ends_bs = bytes.last() == Some(&b'\\');
-        if !in_block && !has_slash && !ends_bs {
-            if let Some(target) = parse_include_directive(from_file, raw) {
+            if state == IncludeLineState::Include
+                && let Some(target) = parse_include_directive(from_file, &scratch)
+            {
                 targets.push(target);
             }
+            state = IncludeLineState::LeadingWhitespace;
+            scratch.clear();
             continue;
         }
-        scratch.clear();
-        let mut continued =
-            scan_line_comments(raw, &mut in_block, &mut in_line, Some(&mut scratch));
-        while continued {
-            scratch.pop();
-            let Some(next) = lines.next() else {
-                break;
-            };
-            continued = scan_line_comments(next, &mut in_block, &mut in_line, Some(&mut scratch));
+        if state == IncludeLineState::LeadingWhitespace && !in_block {
+            let bytes = raw.as_bytes();
+            let has_slash = bytes.contains(&b'/');
+            let ends_bs = bytes.last() == Some(&b'\\');
+            if !has_slash && !ends_bs {
+                if bytes.contains(&b'#')
+                    && let Some(target) = parse_include_directive(from_file, raw)
+                {
+                    targets.push(target);
+                }
+                continue;
+            }
         }
-        if let Some(target) = parse_include_directive(from_file, &scratch) {
-            targets.push(target);
+        let continued = scan_line_for_include(
+            raw,
+            has_next,
+            &mut in_block,
+            &mut in_line,
+            &mut state,
+            &mut scratch,
+        );
+        if !continued {
+            if matches!(
+                state,
+                IncludeLineState::DirectivePrefix | IncludeLineState::Include
+            ) && let Some(target) = parse_include_directive(from_file, &scratch)
+            {
+                targets.push(target);
+            }
+            state = IncludeLineState::LeadingWhitespace;
+            scratch.clear();
         }
     }
     targets
@@ -365,75 +383,137 @@ fn parse_include_directive(from_file: &str, line: &str) -> Option<String> {
     resolve(from_file, target)
 }
 
-fn scan_line_comments(
+fn push_include_chunk(chunk: &str, state: &mut IncludeLineState, scratch: &mut String) {
+    if chunk.is_empty() || *state == IncludeLineState::Skip {
+        return;
+    }
+    let rest = if *state == IncludeLineState::LeadingWhitespace {
+        let trimmed = chunk.trim_start();
+        if trimmed.is_empty() {
+            return;
+        }
+        if !trimmed.starts_with('#') {
+            *state = IncludeLineState::Skip;
+            return;
+        }
+        *state = IncludeLineState::DirectivePrefix;
+        trimmed
+    } else {
+        chunk
+    };
+    if *state == IncludeLineState::DirectivePrefix {
+        if scratch.len() + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+            let take = MAX_INCLUDE_DIRECTIVE_BYTES.saturating_sub(scratch.len());
+            let take = rest.floor_char_boundary(take);
+            scratch.push_str(&rest[..take]);
+        } else {
+            scratch.push_str(rest);
+        }
+        let after_hash = scratch[1..].trim_start();
+        if after_hash.is_empty() {
+            return;
+        }
+        let word_end = after_hash
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(after_hash.len());
+        let word = &after_hash[..word_end];
+        if word_end < after_hash.len() {
+            if word == "include" && scratch.len() <= MAX_INCLUDE_DIRECTIVE_BYTES {
+                *state = IncludeLineState::Include;
+            } else {
+                *state = IncludeLineState::Skip;
+                scratch.clear();
+            }
+        } else if !"include".starts_with(word) {
+            *state = IncludeLineState::Skip;
+            scratch.clear();
+        }
+        return;
+    }
+    if *state == IncludeLineState::Include {
+        if scratch.len() + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+            *state = IncludeLineState::Skip;
+            scratch.clear();
+        } else {
+            scratch.push_str(rest);
+        }
+    }
+}
+
+fn emit_stripped(
+    chunk: &str,
+    pending_bs: &mut bool,
+    state: &mut IncludeLineState,
+    scratch: &mut String,
+) {
+    if chunk.is_empty() {
+        return;
+    }
+    if *pending_bs {
+        push_include_chunk("\\", state, scratch);
+        *pending_bs = false;
+    }
+    if let Some(without_bs) = chunk.strip_suffix('\\') {
+        push_include_chunk(without_bs, state, scratch);
+        *pending_bs = true;
+    } else {
+        push_include_chunk(chunk, state, scratch);
+    }
+}
+
+fn scan_line_for_include(
     raw: &str,
+    has_next: bool,
     in_block: &mut bool,
     in_line: &mut bool,
-    mut out: Option<&mut String>,
+    state: &mut IncludeLineState,
+    scratch: &mut String,
 ) -> bool {
-    if *in_line {
-        *in_line = raw.ends_with('\\');
-        return false;
-    }
     let mut rest = raw;
-    let mut last_byte: Option<u8> = None;
+    let mut pending_bs = false;
     while !rest.is_empty() {
         if *in_block {
             if let Some(end) = rest.find("*/") {
                 *in_block = false;
-                if let Some(buf) = out.as_deref_mut() {
-                    buf.push(' ');
-                }
-                last_byte = Some(b' ');
+                emit_stripped(" ", &mut pending_bs, state, scratch);
                 rest = &rest[end + 2..];
             } else {
-                return false;
+                break;
             }
         } else if let Some(at) = rest.find('/') {
             let (before, from) = rest.split_at(at);
-            if !before.is_empty() {
-                if let Some(buf) = out.as_deref_mut() {
-                    buf.push_str(before);
-                }
-                last_byte = before.as_bytes().last().copied();
-            }
+            emit_stripped(before, &mut pending_bs, state, scratch);
             if from.starts_with("//") {
                 *in_line = from.ends_with('\\');
-                return last_byte == Some(b'\\');
+                break;
             } else if let Some(after) = from.strip_prefix("/*") {
                 if let Some(end) = after.find("*/") {
-                    if let Some(buf) = out.as_deref_mut() {
-                        buf.push(' ');
-                    }
-                    last_byte = Some(b' ');
+                    emit_stripped(" ", &mut pending_bs, state, scratch);
                     rest = &after[end + 2..];
                 } else {
                     *in_block = true;
-                    if let Some(buf) = out.as_deref_mut() {
-                        buf.push(' ');
-                    }
-                    return false;
+                    emit_stripped(" ", &mut pending_bs, state, scratch);
+                    break;
                 }
             } else {
-                if let Some(buf) = out.as_deref_mut() {
-                    buf.push('/');
-                }
-                last_byte = Some(b'/');
+                emit_stripped("/", &mut pending_bs, state, scratch);
                 rest = &from[1..];
             }
         } else {
-            if let Some(buf) = out.as_deref_mut() {
-                buf.push_str(rest);
-            }
-            last_byte = rest.as_bytes().last().copied();
+            emit_stripped(rest, &mut pending_bs, state, scratch);
             break;
         }
     }
-    last_byte == Some(b'\\')
+    if pending_bs {
+        if has_next {
+            return true;
+        }
+        push_include_chunk("\\", state, scratch);
+    }
+    false
 }
 
-/// Join one preprocessor logical line, returning the next physical line after it. Both include
-/// discovery and preprocessing use this so a continued `#include` has one interpretation.
+/// Join one preprocessor logical line, returning the next physical line after it.
 fn logical_line(lines: &[&str], start: usize) -> (String, usize) {
     let mut n = start;
     let mut line = lines[n].to_owned();
@@ -1401,7 +1481,29 @@ mod tests {
 
     #[test]
     fn streaming_include_targets_matches_comment_and_continuation_rules() {
-        let source = "\
+        let reference = |from_file: &str, text: &str| -> Vec<String> {
+            let (stripped, _) = strip_comments(text);
+            let lines: Vec<&str> = stripped
+                .split('\n')
+                .map(|line| line.trim_end_matches('\r'))
+                .collect();
+            let mut out = Vec::new();
+            let mut n = 0;
+            while n < lines.len() {
+                let (line, next) = logical_line(&lines, n);
+                n = next;
+                if let Some(target) = parse_include_directive(from_file, &line) {
+                    out.push(target);
+                }
+            }
+            out
+        };
+        let huge_define = format!(
+            "#define HUGE \\\n{}1\n#include \"after_huge_define.cfg\"\n",
+            "  + 1 \\\n".repeat(4_000)
+        );
+        let cases = [
+            "\
             #version 150\n\
             #include \"plain.glsl\"\n\
             #include \\\n  \"sub/continued.cfg\" // trailing comment\n\
@@ -1414,15 +1516,32 @@ mod tests {
             #include \"after_continued_code.glsl\"\n\
             #define FOO 1 \\\n\
             #include \"after_continued_define.glsl\"\n\
-            #include \"with_inline.glsl\" /* ok */ // trailing\n";
+            #include \"with_inline.glsl\" /* ok */ // trailing\n",
+            "   \\\n#include \"leading_splice.cfg\"\n",
+            "   /* comment */ \\\n#include \"comment_leading_splice.cfg\"\n",
+            "#\\\ninclude \\\n\"split_keyword.cfg\"\n",
+            "\\\n\n#include \"after_blank_splice.cfg\"\n",
+            "#include \"before_comment_splice.cfg\" \\ // comment\n#include \"next_line.cfg\"\n",
+            "#include \"eof_backslash.cfg\"\\",
+            huge_define.as_str(),
+        ];
+        for source in cases {
+            assert_eq!(
+                include_targets("world0/final.fsh", source),
+                reference("world0/final.fsh", source),
+                "streaming include_targets diverged on:\n{source:.120}"
+            );
+        }
         assert_eq!(
-            include_targets("world0/final.fsh", source),
-            vec![
-                "world0/plain.glsl",
-                "world0/sub/continued.cfg",
-                "world0/after_block.glsl",
-                "world0/with_inline.glsl",
-            ]
+            include_targets(
+                "world0/final.fsh",
+                "   \\\n#include \"leading_splice.cfg\"\n"
+            ),
+            vec!["world0/leading_splice.cfg"]
+        );
+        assert_eq!(
+            include_targets("world0/final.fsh", &huge_define),
+            vec!["world0/after_huge_define.cfg"]
         );
     }
 }

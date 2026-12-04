@@ -125,26 +125,7 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
         .iter()
         .map(|entry| (entry.key.as_str(), entry.value.as_str()))
         .collect();
-    let all_paths = pack.all_files();
-    let mut source_texts: BTreeMap<String, String> = all_paths
-        .iter()
-        .filter(|path| *path == "shaders.properties" || shader_text_source(path))
-        .filter_map(|path| Some((path.clone(), pack.read_text(path)?)))
-        .collect();
-    let mut pending: Vec<String> = source_texts
-        .iter()
-        .flat_map(|(path, text)| sunrise_shaders::include_targets(path, text))
-        .collect();
-    while let Some(path) = pending.pop() {
-        if source_texts.contains_key(&path) {
-            continue;
-        }
-        let Some(text) = pack.read_text(&path) else {
-            continue;
-        };
-        pending.extend(sunrise_shaders::include_targets(&path, &text));
-        source_texts.insert(path, text);
-    }
+    let mut sources = PackSources::new(&pack);
     let mut ungrounded_diagnostics = Vec::new();
     for note in &feature_notes {
         if !feature_note_has_subject(note, &properties) {
@@ -161,10 +142,10 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
         .into_iter()
         .map(|(_, program)| program.name.clone())
         .collect();
-    let note_ctx = PostNoteContext {
+    let mut note_ctx = PostNoteContext {
         folder: &post.folder,
         property_keys: &property_keys,
-        source_texts: &source_texts,
+        sources: &mut sources,
         loader_refusals: &post.loader_refusals,
         loaded_programs: &loaded_programs,
         terrain_undrawn: post.terrain_undrawn,
@@ -179,12 +160,12 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
         if let Some(subject) = terrain_fallback_subject(note, &note_ctx) {
             terrain_fallback = Some(subject.to_owned());
         }
-        if !post_note_has_subject(note, &note_ctx) {
+        if !post_note_has_subject(note, &mut note_ctx) {
             ungrounded_diagnostics.push(note.clone());
         }
     }
     for note in &post.config.notes {
-        if !located_note_has_subject(note, &source_texts) {
+        if !located_note_has_subject(note, &mut sources) {
             ungrounded_diagnostics.push(note.clone());
         }
     }
@@ -228,53 +209,84 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
     (observed, post)
 }
 
-fn shader_text_source(path: &str) -> bool {
-    [
-        ".vsh",
-        ".fsh",
-        ".gsh",
-        ".csh",
-        ".tcs",
-        ".tes",
-        ".glsl",
-        ".inc",
-        ".settings",
-    ]
-    .iter()
-    .any(|extension| path.ends_with(extension))
+trait SourceInventory {
+    fn contains(&self, path: &str) -> bool;
+    fn line_count(&mut self, path: &str) -> Option<usize>;
+}
+
+struct PackSources<'a> {
+    pack: &'a Pack,
+    line_counts: std::collections::HashMap<String, Option<usize>>,
+}
+
+impl<'a> PackSources<'a> {
+    fn new(pack: &'a Pack) -> Self {
+        Self {
+            pack,
+            line_counts: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl SourceInventory for PackSources<'_> {
+    fn contains(&self, path: &str) -> bool {
+        self.pack.exists(path)
+    }
+
+    fn line_count(&mut self, path: &str) -> Option<usize> {
+        if let Some(cached) = self.line_counts.get(path) {
+            return *cached;
+        }
+        let count = self
+            .pack
+            .read_text(path)
+            .map(|text| text.lines().count().max(1));
+        self.line_counts.insert(path.to_owned(), count);
+        count
+    }
+}
+
+#[cfg(test)]
+impl SourceInventory for BTreeMap<String, String> {
+    fn contains(&self, path: &str) -> bool {
+        self.contains_key(path)
+    }
+
+    fn line_count(&mut self, path: &str) -> Option<usize> {
+        self.get(path).map(|text| text.lines().count().max(1))
+    }
 }
 
 fn source_location_has_subject(line: u32, text: &str) -> bool {
     line == 0 || line as usize <= text.lines().count().max(1)
 }
 
-fn located_note_has_subject(note: &str, source_texts: &BTreeMap<String, String>) -> bool {
-    source_texts.iter().any(|(path, text)| {
-        let Some(rest) = note.strip_prefix(&format!("{path}:")) else {
-            return false;
-        };
-        let rest = rest.trim_start();
-        if rest.is_empty() {
-            return false;
-        }
-        let Some((line, suffix)) = rest.split_once(':') else {
-            // Some preprocessor and file-level diagnostics identify only their source file.
-            return true;
-        };
-        let Ok(line) = line.trim().parse::<u32>() else {
-            // `file:message` has a source subject even though it has no line location.
-            return true;
-        };
-
-        let suffix = suffix.trim_start();
-        let message = match suffix.split_once(':') {
-            // Naga-style diagnostics may report `file:line:column: message`.
-            Some((column, message)) if column.trim().parse::<u32>().is_ok() => message.trim_start(),
-            // The existing preprocessor form is `file:line: message`.
-            _ => suffix,
-        };
-        !message.trim().is_empty() && source_location_has_subject(line, text)
-    })
+fn located_note_has_subject(note: &str, sources: &mut dyn SourceInventory) -> bool {
+    let Some((path, rest)) = note.split_once(':') else {
+        return false;
+    };
+    if !sources.contains(path) {
+        return false;
+    }
+    let rest = rest.trim_start();
+    if rest.is_empty() {
+        return false;
+    }
+    let Some((line, suffix)) = rest.split_once(':') else {
+        return true;
+    };
+    let Ok(line) = line.trim().parse::<u32>() else {
+        return true;
+    };
+    let suffix = suffix.trim_start();
+    let message = match suffix.split_once(':') {
+        Some((column, message)) if column.trim().parse::<u32>().is_ok() => message.trim_start(),
+        _ => suffix,
+    };
+    !message.trim().is_empty()
+        && sources
+            .line_count(path)
+            .is_some_and(|count| line == 0 || line as usize <= count)
 }
 
 fn feature_note_has_subject(note: &str, properties: &sunrise_shaders::Properties) -> bool {
@@ -301,7 +313,7 @@ fn first_quoted(note: &str) -> Option<&str> {
 struct PostNoteContext<'a> {
     folder: &'a str,
     property_keys: &'a BTreeMap<&'a str, &'a str>,
-    source_texts: &'a BTreeMap<String, String>,
+    sources: &'a mut dyn SourceInventory,
     loader_refusals: &'a [sunrise_shaders::LoaderRefusal],
     loaded_programs: &'a [String],
     terrain_undrawn: bool,
@@ -310,14 +322,14 @@ struct PostNoteContext<'a> {
     shadow_gap: bool,
 }
 
-fn has_program_stages(folder: &str, name: &str, source_texts: &BTreeMap<String, String>) -> bool {
+fn has_program_stages(folder: &str, name: &str, sources: &dyn SourceInventory) -> bool {
     let prefix = if folder.is_empty() {
         String::new()
     } else {
         format!("{folder}/")
     };
-    source_texts.contains_key(&format!("{prefix}{name}.vsh"))
-        && source_texts.contains_key(&format!("{prefix}{name}.fsh"))
+    sources.contains(&format!("{prefix}{name}.vsh"))
+        && sources.contains(&format!("{prefix}{name}.fsh"))
 }
 
 fn terrain_fallback_subject<'a>(note: &'a str, ctx: &PostNoteContext<'_>) -> Option<&'a str> {
@@ -337,12 +349,12 @@ fn terrain_fallback_subject<'a>(note: &'a str, ctx: &PostNoteContext<'_>) -> Opt
             | "gbuffers_textured_lit"
             | "gbuffers_textured"
             | "gbuffers_basic"
-    ) && has_program_stages(ctx.folder, name, ctx.source_texts))
+    ) && has_program_stages(ctx.folder, name, ctx.sources))
     .then_some(name)
 }
 
-fn post_note_has_subject(note: &str, ctx: &PostNoteContext<'_>) -> bool {
-    if located_note_has_subject(note, ctx.source_texts) {
+fn post_note_has_subject(note: &str, ctx: &mut PostNoteContext<'_>) -> bool {
+    if located_note_has_subject(note, ctx.sources) {
         return true;
     }
     if ctx.loaded_programs.iter().any(|name| {
@@ -1014,7 +1026,7 @@ mod tests {
             .iter()
             .map(|entry| (entry.key.as_str(), entry.value.as_str()))
             .collect();
-        let sources = BTreeMap::from([
+        let mut sources = BTreeMap::from([
             ("composite.fsh".to_owned(), "void main() {}\n".to_owned()),
             ("shaders.settings".to_owned(), "#define FOO\n".to_owned()),
         ]);
@@ -1031,18 +1043,21 @@ mod tests {
             "composite.fsh:0:3: bad token",
             "shaders.settings:1: bad setting",
         ] {
-            assert!(located_note_has_subject(note, &sources), "{note}");
+            assert!(located_note_has_subject(note, &mut sources), "{note}");
         }
-        assert!(shader_text_source("shaders.settings"));
         assert!(!located_note_has_subject(
             "composite.fsh:2: bad token",
-            &sources
+            &mut sources
         ));
-        assert!(!located_note_has_subject("composite.fsh:1:", &sources));
-        let note_ctx = PostNoteContext {
+        assert!(!located_note_has_subject("composite.fsh:1:", &mut sources));
+        assert!(!located_note_has_subject(
+            "missing.fsh:1: bad token",
+            &mut sources
+        ));
+        let mut note_ctx = PostNoteContext {
             folder: "",
             property_keys: &property_keys,
-            source_texts: &sources,
+            sources: &mut sources,
             loader_refusals: &[],
             loaded_programs: &[],
             terrain_undrawn: false,
@@ -1052,19 +1067,15 @@ mod tests {
         };
         assert!(post_note_has_subject(
             "`image.bad`: not an image",
-            &note_ctx
+            &mut note_ctx
         ));
         assert!(custom_note_has_subject(
             "`unknown_name` is unknown; it reads 0",
             &property_keys
         ));
-        assert!(!located_note_has_subject(
-            "missing.fsh:1: bad token",
-            &sources
-        ));
         assert!(!post_note_has_subject(
             "`image.typo`: not an image",
-            &note_ctx
+            &mut note_ctx
         ));
         assert!(!custom_note_has_subject(
             "`not_in_pack` is unknown; it reads 0",
@@ -1485,6 +1496,103 @@ mod tests {
             "included .cfg warning should be grounded: {:?}",
             first.ungrounded_diagnostics
         );
+        let out = judge(Ok(first), Ok(second), &req);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+    }
+
+    #[test]
+    fn leading_splice_and_two_hop_cfg_include_are_grounded_through_load_and_judge() {
+        let files = BTreeMap::from([
+            ("lib/nested.cfg".to_owned(), b"#endif\n".to_vec()),
+            (
+                "lib/settings.cfg".to_owned(),
+                b"#include \"nested.cfg\"\n".to_vec(),
+            ),
+            (
+                "final.vsh".to_owned(),
+                b"#version 150\nvoid main() { gl_Position = vec4(0.0); }\n".to_vec(),
+            ),
+            (
+                "final.fsh".to_owned(),
+                b"#version 150\n   \\\n#include \"lib/settings.cfg\"\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n"
+                    .to_vec(),
+            ),
+        ]);
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-shader-fuzz-leading-splice-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::write_pack(&dir, &files).unwrap();
+        let req = request(&["final"]);
+        let first = load(&dir, &req);
+        let second = load(&dir, &req);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            first.loaded.iter().any(|name| name == "final"),
+            "final should still load on a nonfatal two-hop include warning: {:?}",
+            first.loaded
+        );
+        assert!(
+            first
+                .notes
+                .iter()
+                .any(|note| note.starts_with("lib/nested.cfg:1: ")),
+            "expected a located warning from lib/nested.cfg:1 in {:?}",
+            first.notes
+        );
+        assert!(
+            first.ungrounded_diagnostics.is_empty(),
+            "two-hop .cfg warning should be grounded: {:?}",
+            first.ungrounded_diagnostics
+        );
+        let out = judge(Ok(first), Ok(second), &req);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+    }
+
+    #[test]
+    fn inactive_branch_include_is_not_read_by_diagnostic_grounding() {
+        let files = BTreeMap::from([
+            (
+                "lib/inactive.cfg".to_owned(),
+                b"#define UNUSED 1\n".to_vec(),
+            ),
+            (
+                "shaders.properties".to_owned(),
+                b"#include \"lib/inactive.cfg\"\n".to_vec(),
+            ),
+            (
+                "final.vsh".to_owned(),
+                b"#version 150\nvoid main() { gl_Position = vec4(0.0); }\n".to_vec(),
+            ),
+            (
+                "final.fsh".to_owned(),
+                b"#version 150\n#if 0\n#include \"lib/inactive.cfg\"\n#endif\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n"
+                    .to_vec(),
+            ),
+        ]);
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-shader-fuzz-inactive-include-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::write_pack(&dir, &files).unwrap();
+        let pack = Pack::open(&dir).unwrap();
+        let mut sources = PackSources::new(&pack);
+        assert!(!located_note_has_subject(
+            "lib/missing.cfg:1: bad token",
+            &mut sources
+        ));
+        assert!(!located_note_has_subject(
+            "final.fsh:99: out of range",
+            &mut sources
+        ));
+        assert!(!sources.line_counts.contains_key("lib/inactive.cfg"));
+        let req = request(&["final"]);
+        let first = load(&dir, &req);
+        let second = load(&dir, &req);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(first.ungrounded_diagnostics.is_empty());
         let out = judge(Ok(first), Ok(second), &req);
         assert!(out.failures.is_empty(), "{:?}", out.failures);
     }
