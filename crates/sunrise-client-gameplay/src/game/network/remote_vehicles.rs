@@ -32,8 +32,7 @@ fn view_rotation(m: &Mob) -> (f32, f32) {
     (yaw, pitch)
 }
 
-/// `Entity.absSnapRotationTo`'s target as its setters keep it: an axis that is not finite is
-/// discarded (`setYRot`, `setXRot`), so the rider keeps its own angle there.
+/// `Entity.absSnapRotationTo` target with non-finite axes discarded so riders keep their prior angle.
 #[derive(Clone, Copy)]
 struct SnapTo {
     yaw: Option<f32>,
@@ -367,6 +366,7 @@ impl crate::game::ClientGame<'_> {
                 .iter()
                 .find(|b| b.core.id == vehicle)
                 .map(|b| b.yaw)
+                .filter(|y| y.is_finite())
         {
             // The boat branch writes yaw only, as the boat reports it (no pitch, no wrap), into yRotO, yRot and yHeadRot.
             self.yaw = boat_yaw;

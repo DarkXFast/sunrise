@@ -471,15 +471,9 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
     }
 
     fn fill(&mut self, rect @ [x, y, ..]: [f32; 4], argb: u32) -> Result<(), GuiDrawError> {
-        let [x1, y1] = rect_end(rect)?;
-        let (left, right) = (x.min(x1), x.max(x1));
-        let (top, bottom) = (y.min(y1), y.max(y1));
+        let corners = sorted_rect_corners([x, y], rect_end(rect)?);
         self.paint(|batch, atlas| {
-            batch.fill_quad(
-                atlas,
-                [[left, top], [right, top], [right, bottom], [left, bottom]],
-                abgr(argb),
-            );
+            batch.fill_quad(atlas, corners, abgr(argb));
         })
     }
 
@@ -494,7 +488,7 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
             .game
             .ok_or(GuiDrawError::Unavailable)?
             .end_portal_fill();
-        self.paint(|batch, atlas| paint_end_portal(batch, atlas, rect, fill))
+        self.paint_end_portal(rect, fill)
     }
 
     fn triangles(&mut self, triangles: &[[GuiVertex; 3]]) -> Result<(), GuiDrawError> {
@@ -816,26 +810,27 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
     }
 }
 
-/// `fill(RenderPipelines.END_PORTAL, ...)`: the sorted `rect` as one quad of the End portal
-/// blend, over the batch's `fill` textures and time.
-fn paint_end_portal(
-    batch: &mut HudBatch,
-    atlas: &HudAtlas,
-    rect @ [x, y, ..]: [f32; 4],
-    fill: EndPortalFill,
-) {
-    let [x1, y1] = [x + rect[2], y + rect[3]];
-    let start = batch.vertices.len();
-    batch.fill(
-        atlas,
-        x.min(x1),
-        y.min(y1),
-        (x1 - x).abs(),
-        (y1 - y).abs(),
-        u32::MAX,
-    );
-    batch.blend_since(start, HudBlend::EndPortal);
-    batch.end_portal = fill;
+fn sorted_rect_corners([x, y]: [f32; 2], [x1, y1]: [f32; 2]) -> [[f32; 2]; 4] {
+    let (left, right) = (x.min(x1), x.max(x1));
+    let (top, bottom) = (y.min(y1), y.max(y1));
+    [[left, top], [right, top], [right, bottom], [left, bottom]]
+}
+
+impl GameGuiCanvas<'_, '_> {
+    /// Draws a sorted `rect` quad in `HudBlend::EndPortal` using explicit corners to avoid `f32` width rounding.
+    fn paint_end_portal(
+        &mut self,
+        rect @ [x, y, ..]: [f32; 4],
+        fill: EndPortalFill,
+    ) -> Result<(), GuiDrawError> {
+        let corners = sorted_rect_corners([x, y], rect_end(rect)?);
+        self.paint(|batch, atlas| {
+            let start = batch.vertices.len();
+            batch.fill_quad(atlas, corners, u32::MAX);
+            batch.blend_since(start, HudBlend::EndPortal);
+            batch.end_portal = fill;
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1485,8 +1480,6 @@ mod tests {
         assert!(batch.blends.is_empty());
     }
 
-    /// `WinScreen`'s `fill(RenderPipelines.END_PORTAL, ...)`: a sorted rectangle is one quad
-    /// of the End portal blend with the fill's textures and time; with no game it is refused.
     #[test]
     fn end_portal_fills_the_sorted_rectangle_in_the_end_portal_blend() {
         let atlas = HudAtlas::build(&ResourceSource::directory(
@@ -1498,13 +1491,49 @@ mod tests {
             game_time: 0.25,
         };
         let mut batch = HudBatch::scratch([320, 240]);
-        paint_end_portal(&mut batch, &atlas, [30.0, 20.0, -20.0, -10.0], fill);
-        assert_eq!(batch.vertices.len(), 6);
-        let (min, max) = ([10.0, 10.0], [30.0, 20.0]);
-        assert!(batch.vertices.iter().all(|v| {
-            (0..2).all(|i| v.pos[i] == min[i] || v.pos[i] == max[i]) && v.color == u32::MAX
-        }));
-        assert_eq!(batch.blends, [(0..6, HudBlend::EndPortal)]);
+        let head_skins = HeadSkinJournal::default();
+        let mut canvas = GameGuiCanvas {
+            batch: &mut batch,
+            atlas: &atlas,
+            game: None,
+            head_skins: &head_skins,
+            pose: IDENTITY,
+            scissor: None,
+            decorating: false,
+        };
+        canvas
+            .paint_end_portal([30.0, 20.0, -20.0, -10.0], fill)
+            .unwrap();
+        canvas
+            .paint_end_portal([100.0, 10.0, -1e20, 20.0], fill)
+            .unwrap();
+        assert_eq!(batch.vertices.len(), 12);
+        let pos: Vec<[f32; 2]> = batch.vertices.iter().map(|v| v.pos).collect();
+        assert_eq!(
+            &pos[0..6],
+            &[
+                [10.0, 10.0],
+                [30.0, 10.0],
+                [30.0, 20.0],
+                [10.0, 10.0],
+                [30.0, 20.0],
+                [10.0, 20.0],
+            ]
+        );
+        // Preserves the visible right edge (100.0) even when the negative extent dwarfs it in f32.
+        assert_eq!(
+            &pos[6..12],
+            &[
+                [-1e20, 10.0],
+                [100.0, 10.0],
+                [100.0, 30.0],
+                [-1e20, 10.0],
+                [100.0, 30.0],
+                [-1e20, 30.0],
+            ]
+        );
+        assert!(batch.vertices.iter().all(|v| v.color == u32::MAX));
+        assert_eq!(batch.blends, [(0..12, HudBlend::EndPortal)]);
         assert_eq!(batch.end_portal, fill);
 
         let mut batch = HudBatch::scratch([320, 240]);

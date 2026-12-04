@@ -52,13 +52,13 @@ pub(in crate::game::client_side) fn rot_lerp(alpha: f32, from: f32, to: f32) -> 
     from + alpha * d
 }
 
-/// One `LinearInterpolationHandler` step of a yaw with `steps` ticks left:
-/// a `1 / steps` share of the way to `target`, so the last step lands on it.
+/// One `LinearInterpolationHandler` yaw step, retaining `yaw` when `target` is non-finite.
 pub(in crate::game) fn lerp_yaw_step(yaw: f32, target: f32, steps: u32) -> f32 {
-    if steps == 0 {
+    if steps == 0 || !target.is_finite() {
         yaw
     } else {
-        rot_lerp(1.0 / steps as f32, yaw, target)
+        let next = rot_lerp(1.0 / steps as f32, yaw, target);
+        if next.is_finite() { next } else { yaw }
     }
 }
 
@@ -125,7 +125,7 @@ impl ClientGame<'_> {
                 id,
                 Arc::from(wood),
                 at,
-                yaw,
+                if yaw.is_finite() { yaw } else { 0.0 },
             );
             if chest {
                 b = b.with_chest();
@@ -214,8 +214,7 @@ impl ClientGame<'_> {
         true
     }
 
-    /// `HangingEntity.setDirection` (and `ItemFrame`'s, which also sets `xRot`) on the
-    /// tracked copy, which holds the entity's rotation that its camera reads.
+    /// Writes `HangingEntity.setDirection` (and `ItemFrame`'s pitch) into the tracked entity pose.
     fn face_hanging(&mut self, id: u32, yaw: f32, pitch: Option<f32>) {
         let Some(t) = self
             .client
@@ -616,9 +615,11 @@ impl ClientGame<'_> {
                 let from = b.core.position;
                 b.previous = b.core.position;
                 b.previous_yaw = b.yaw;
-                // `LinearInterpolationHandler.interpolate`: the rotation moves a
-                // step toward the server's with the position.
-                b.yaw = turn(b.core.id, b.yaw);
+                // `LinearInterpolationHandler.interpolate` retains the last valid yaw when non-finite.
+                let next_yaw = turn(b.core.id, b.yaw);
+                if next_yaw.is_finite() {
+                    b.yaw = next_yaw;
+                }
                 b.core.position = step(b.core.id, b.core.position);
                 (b.core.id, from, b.core.position)
             });

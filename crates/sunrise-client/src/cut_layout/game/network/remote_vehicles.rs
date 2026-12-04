@@ -164,10 +164,7 @@ pub(crate) mod tests {
         (m.head_pitch, m.previous_head_pitch) = (5.0, 95.0);
     }
 
-    /// `AbstractHorse.addPassenger` on this client: a passenger list naming
-    /// the player snaps it to the horse's view (`absSnapRotationTo(
-    /// getViewYRot(0), getViewXRot(0))`), whatever way it faced, and the
-    /// turn's old look with it.
+    /// `AbstractHorse.addPassenger` snaps the local player and its old look to the horse's view.
     #[test]
     #[ignore = "daily"]
     fn a_rider_turns_to_its_horses_view_on_the_passenger_list() {
@@ -207,8 +204,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// `AbstractHorse.addPassenger` runs for every rider the list puts back:
-    /// a camel's second rider, a mob, turns to the camel's view too.
+    /// `AbstractHorse.addPassenger` snaps every listed rider (including a camel's second mob rider).
     #[test]
     #[ignore = "daily"]
     fn every_rider_on_the_list_turns_to_its_camels_view() {
@@ -302,8 +298,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// `AbstractHorse.addPassenger` on riders the camera reads from their own body, not their
-    /// tracked copy: the dragon's live pose and an arrow's angles turn too.
+    /// `AbstractHorse.addPassenger` snaps dragon, armor-stand, and arrow bodies while living cameras keep head yaw.
     #[test]
     #[ignore = "daily"]
     fn a_rider_whose_camera_reads_its_own_body_turns_with_it() {
@@ -314,7 +309,12 @@ pub(crate) mod tests {
                 game.client.remote.as_mut().unwrap().entity_id = 7;
                 game.client.remote.as_mut().unwrap().logged_in = true;
                 game.spawn_entity(8, "minecraft:horse", [0.5, 64.0, 2.5], [0.0; 3]);
-                game.spawn_entity(9, "minecraft:ender_dragon", [0.5, 65.0, 2.5], [40.0; 3]);
+                game.spawn_entity(
+                    9,
+                    "minecraft:ender_dragon",
+                    [0.5, 65.0, 2.5],
+                    [25.0, 15.0, 40.0],
+                );
                 game.spawn_entity(10, "minecraft:arrow", [0.5, 65.0, 2.5], [40.0; 3]);
                 assert!(game.spawn_remote_projectile(
                     "minecraft:arrow",
@@ -331,8 +331,21 @@ pub(crate) mod tests {
                     },
                     (40.0, 20.0),
                 ));
+                game.spawn_entity(
+                    11,
+                    "minecraft:armor_stand",
+                    [0.5, 65.0, 2.5],
+                    [25.0, 15.0, 40.0],
+                );
+                assert!(game.spawn_remote_object(
+                    11,
+                    "minecraft:armor_stand",
+                    [0.5, 65.0, 2.5],
+                    [25.0, 15.0, 40.0],
+                    0,
+                ));
                 distinct_mount_view(game, 8);
-                game.remote_set_passengers(8, vec![9, 10]);
+                game.remote_set_passengers(8, vec![9, 10, 11]);
                 let dragon = game.common.entities.dragon.as_ref().unwrap();
                 assert_eq!(
                     (dragon.yaw, dragon.previous_yaw, dragon.pitch),
@@ -354,21 +367,43 @@ pub(crate) mod tests {
                     ),
                     (-170.5, -170.5, 90.0, 90.0)
                 );
-                for id in [9, 10] {
+                let stand = game
+                    .common
+                    .entities
+                    .armor_stands
+                    .iter()
+                    .find(|a| a.core.id == 11)
+                    .unwrap();
+                assert_eq!(
+                    (
+                        stand.yaw,
+                        stand.previous_yaw,
+                        stand.pitch,
+                        stand.previous_pitch
+                    ),
+                    (-170.5, -170.5, 90.0, 90.0)
+                );
+                // Living riders (dragon and armor stand) keep head yaw in Camera.getViewYRot; arrow uses entity yaw.
+                for id in [9, 11] {
                     game.remote_set_camera(id);
                     let camera = game.camera_subject().unwrap().camera;
                     assert_eq!(
                         (camera.y_rot, camera.y_rot_o, camera.x_rot, camera.x_rot_o),
-                        (-170.5, -170.5, 90.0, 90.0),
+                        (40.0, 40.0, 90.0, 90.0),
                         "{id}"
                     );
                 }
+                game.remote_set_camera(10);
+                let camera = game.camera_subject().unwrap().camera;
+                assert_eq!(
+                    (camera.y_rot, camera.y_rot_o, camera.x_rot, camera.x_rot_o),
+                    (-170.5, -170.5, 90.0, 90.0)
+                );
             });
         });
     }
 
-    /// `AbstractHorse.addPassenger` on hanging riders (`/ride`): their camera reads the rotation
-    /// `setDirection` gave them, which the snap turns, not their facing.
+    /// `AbstractHorse.addPassenger` turns hanging riders' tracked rotation without changing their facing.
     #[test]
     #[ignore = "daily"]
     fn a_hanging_rider_turns_with_its_horse() {
@@ -408,8 +443,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// `Entity.setXRot` discards a pitch that is not finite, so a position sync carrying one
-    /// leaves the horse's own pitch; the rider snaps to that, and its yaw to the sync's.
+    /// `Entity.setXRot` discards a non-finite mount pitch so the rider keeps a finite angle.
     #[test]
     #[ignore = "daily"]
     fn a_non_finite_mount_pitch_is_not_passed_to_the_rider() {
@@ -444,8 +478,7 @@ pub(crate) mod tests {
                 (game.yaw, game.pitch) = (0.0, 25.0);
                 game.remote_set_passengers(8, vec![7, 9]);
                 assert_eq!((game.yaw, game.pitch), (60.0, 5.0));
-                // `setOldRot` keeps a non-finite old pitch, so the view can still carry one:
-                // `absSnapRotationTo` then keeps each rider's own pitch.
+                // `setOldRot` keeps a non-finite old pitch, so `absSnapRotationTo` keeps each rider's pitch.
                 let mount = game
                     .common
                     .entities
@@ -478,9 +511,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// `handleSetEntityPassengersPacket`: the list that puts the player in a
-    /// boat it wasn't on turns it to the boat's yaw; a later list for the
-    /// same boat leaves its view alone.
+    /// First boat boarding copies finite live boat yaw into local look once; repeats keep player look.
     #[test]
     #[ignore = "daily"]
     fn boarding_a_boat_faces_its_way_once() {
@@ -547,6 +578,27 @@ pub(crate) mod tests {
                 game.yaw = 40.0;
                 game.remote_set_passengers(8, vec![7]);
                 assert_eq!(game.yaw, 40.0);
+                game.common.riding = None;
+                // A non-finite boat position sync cannot poison the live boat or first-boarding local yaw.
+                game.handle_packet(play::Clientbound::EntityPositionSync(
+                    play::EntityPositionSync {
+                        id: 8,
+                        path: play::PositionPath::Linear([0.5, 64.0, 2.5]),
+                        yaw: f32::NAN,
+                        pitch: 0.0,
+                        on_ground: true,
+                    },
+                ))
+                .unwrap();
+                for _ in 0..3 {
+                    game.tick_remote_entities(true);
+                }
+                assert_eq!(game.common.entities.boats[0].yaw, 200.0);
+                game.common.entities.boats.update(0, |b| b.yaw = f32::NAN);
+                game.yaw = 40.0;
+                game.client.rope_rot_old.0 = 40.0;
+                game.remote_set_passengers(8, vec![7]);
+                assert_eq!((game.yaw, game.client.rope_rot_old.0), (40.0, 40.0));
                 game.common.riding = None;
             });
         });

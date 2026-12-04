@@ -335,14 +335,7 @@ pub trait GuiCanvas {
         argb: u32,
     ) -> Result<(), GuiDrawError>;
 
-    /// Fill `[x, y, w, h]` with the End portal's starfield, as vanilla's `WinScreen` fills the
-    /// screen with `GuiGraphicsExtractor.fill(RenderPipelines.END_PORTAL, ...)` over
-    /// `end_sky.png` and `end_portal.png`: the same layers the End portal block draws, projected
-    /// from the screen, so the stars stay put as the rectangle, pose or scissor moves, and
-    /// moving with the world's game time. It takes no colour and replaces what is under it.
-    /// The corners are sorted on both axes like [`Self::fill`]; the current pose and scissor
-    /// apply. A canvas with no game to draw in answers [`GuiDrawError::Unavailable`], a
-    /// corner the pose takes out of finite range [`GuiDrawError::NotFinite`].
+    /// Fill `[x, y, w, h]` with the opaque screen-projected End portal starfield (sorted corners, current pose/scissor).
     fn end_portal(&mut self, rect: [f32; 4]) -> Result<(), GuiDrawError>;
 
     /// Draw living entity `entity` standing in `view.rect` (`[x0, y0, x1, y1]`, local GUI

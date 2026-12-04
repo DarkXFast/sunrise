@@ -67,9 +67,7 @@ impl crate::game::ClientGame<'_> {
         win.frame = now;
         win.screen.advance(delta_ticks);
     }
-    /// What `RenderPipelines.END_PORTAL` samples: `end_sky` and `end_portal` from the HUD atlas
-    /// and the day's fraction of the world's game time, as the poem's background and a mod's
-    /// `GuiCanvas::end_portal` fill it.
+    /// Returns the atlas sprites and day-fraction game time sampled by `RenderPipelines.END_PORTAL`.
     pub(in crate::game) fn end_portal_fill(&self) -> EndPortalFill {
         let sprite = |n: &str| {
             self.client
