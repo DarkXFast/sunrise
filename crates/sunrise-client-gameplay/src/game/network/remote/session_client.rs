@@ -575,6 +575,7 @@ impl crate::game::ClientGame<'_> {
         let chat_tree = self.chat_tree_for(None);
 
         self.common.ui.registries.selector_tokens.clear();
+        self.client.respawn_attributes = Default::default();
         self.client.remote = Some(self.build_remote(RemoteInit {
             session,
             professions,
@@ -704,6 +705,7 @@ impl crate::game::ClientGame<'_> {
             .get("connect.connecting")
             .cloned()
             .unwrap_or_else(|| "Connecting to the server...".into());
+        self.client.respawn_attributes = Default::default();
         self.client.remote = Some(self.build_remote(RemoteInit {
             session,
             professions,

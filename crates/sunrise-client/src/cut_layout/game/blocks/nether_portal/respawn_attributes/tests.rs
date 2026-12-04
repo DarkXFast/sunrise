@@ -239,6 +239,42 @@ fn a_modifier_dropped_by_a_respawn_does_not_come_back_with_a_later_keep() {
     });
 }
 
+/// A session replaced while a respawn waits for its position takes no attributes of that respawn.
+#[test]
+#[ignore = "daily"]
+fn a_replaced_session_does_not_take_a_pending_respawns_attributes() {
+    with_game_role_client(prepared_root(&[]), ExecutionRole::Client, |game| {
+        let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
+        game.connect_local(pipe, "Steve").unwrap();
+        game.handle_packet(login()).unwrap();
+        game.handle_packet(position(1)).unwrap();
+        let armor = game.motion.attributes().id("minecraft:armor").unwrap();
+        game.handle_packet(C::UpdateAttributes(play::UpdateAttributes {
+            id: 7,
+            values: vec![AttributeSnapshot {
+                attribute: armor.registry_id(),
+                base: 5.0,
+                modifiers: vec![AttributeModifier {
+                    id: "test:pre".into(),
+                    amount: 3.0,
+                    operation: 0,
+                }],
+            }],
+        }))
+        .unwrap();
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: spawn("minecraft:the_end"),
+            keep: 3,
+        }))
+        .unwrap();
+        game.init_remote_for_replay().unwrap();
+        game.handle_packet(login()).unwrap();
+        game.handle_packet(position(2)).unwrap();
+        let player = game.player.as_mut().unwrap();
+        assert_eq!(player.attribute("minecraft:armor").unwrap(), 0.0);
+    });
+}
+
 /// After a login, attributes sent before the position hold; a held sword leaves the sent speed.
 #[test]
 #[ignore = "daily"]
