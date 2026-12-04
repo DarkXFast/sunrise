@@ -42,8 +42,7 @@ fn hex(value: f32) -> String {
 }
 
 impl crate::game::ClientGame<'_> {
-    /// `[yRot, xRot, yRotO, xRotO, yHeadRot, yHeadRotO]` onto the rider's stores (the same fields the
-    /// rider's snap writes: a mob's view is `yaw`/`head_pitch` with their previous values).
+    /// `[yRot, xRot, yRotO, xRotO, yHeadRot, yHeadRotO]` onto the fields the rider's snap writes.
     fn set_passenger_pose(&mut self, name: &str, pose: [f32; 6]) {
         let [yaw, pitch, yaw_old, pitch_old, head, head_old] = pose;
         let id = entity_id(name) as u32;

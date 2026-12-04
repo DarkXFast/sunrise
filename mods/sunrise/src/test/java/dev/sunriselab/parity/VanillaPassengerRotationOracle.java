@@ -35,12 +35,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
-/**
- * ClientPacketListener.handleSetEntityPassengersPacket on real entities: the equine's AbstractHorse.addPassenger
- * snap of every rider, the local player's boat branch on its first boarding, and the already-mounted check.
- * The listener runs unchanged; the level, the Minecraft instance (same-thread check, HUD, narrator, key name)
- * and the packets are the stand-ins. Each step prints the riders' and vehicles' rotations as raw float bits.
- */
+/** ClientPacketListener.handleSetEntityPassengersPacket run unchanged on real entities; prints each step's rotations as float bits. */
 public final class VanillaPassengerRotationOracle {
     static final Map<Integer, Entity> ENTITIES = new HashMap<>();
     static final List<String> RIDERS = List.of("player", "zombie", "horse", "boat");
