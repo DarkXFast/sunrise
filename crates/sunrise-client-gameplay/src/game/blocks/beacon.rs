@@ -361,12 +361,13 @@ impl crate::game::ClientGame<'_> {
         });
         self.render_transparent_background("beacon", batch);
         let atlas = &self.client.gui.atlas;
-        if let Some(mut r) = atlas.sprites.get("gui/container/beacon").copied() {
-            let (du, dv) = ((r.u1 - r.u0) / r.w as f32, (r.v1 - r.v0) / r.h as f32);
-            r.u1 = r.u0 + 230.0 * du;
-            r.v1 = r.v0 + HEIGHT * dv;
-            batch.rect_uv(bx, by, 230.0, HEIGHT, r, u32::MAX);
-        }
+        batch.sprite_region(
+            atlas,
+            "gui/container/beacon",
+            [bx, by, 230.0, HEIGHT],
+            256.0,
+            256.0,
+        );
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
         let label = 0xFFE0_E0E0;
         for (key, fallback, cx) in [
@@ -450,7 +451,16 @@ impl crate::game::ClientGame<'_> {
                     } else {
                         "button"
                     };
-                    batch.sprite(atlas, &format!("container/beacon/{sprite}"), bx + x, by + y);
+                    sunrise_client::ui::nine_slice(
+                        batch,
+                        atlas,
+                        &format!("container/beacon/{sprite}"),
+                        bx + x,
+                        by + y,
+                        22.0,
+                        22.0,
+                        u32::MAX,
+                    );
                     batch.sprite_scaled(
                         atlas,
                         icon,

@@ -1203,12 +1203,7 @@ impl ClientGame<'_> {
         self.render_transparent_background("book", batch);
         let left = ((w - 192.0) / 2.0).floor();
         let top = 2.0;
-        if let Some(mut r) = atlas.sprites.get("gui/book").copied() {
-            let (du, dv) = ((r.u1 - r.u0) / r.w as f32, (r.v1 - r.v0) / r.h as f32);
-            r.u1 = r.u0 + 192.0 * du;
-            r.v1 = r.v0 + 192.0 * dv;
-            batch.rect_uv(left, top, 192.0, 192.0, r, u32::MAX);
-        }
+        batch.sprite_region(atlas, "gui/book", [left, top, 192.0, 192.0], 256.0, 256.0);
         // The page, or the signing title on it: a field to a controller, which opens its keyboard.
         if matches!(book, BookScreen::Edit { .. }) {
             widgets::target_as(
@@ -1262,7 +1257,16 @@ impl ClientGame<'_> {
                             } else {
                                 format!("widget/{name}")
                             };
-                            batch.sprite(atlas, &sprite, rect[0], rect[1]);
+                            sunrise_client::ui::nine_slice(
+                                batch,
+                                atlas,
+                                &sprite,
+                                rect[0],
+                                rect[1],
+                                rect[2],
+                                rect[3],
+                                u32::MAX,
+                            );
                         }
                         widgets::ResolvedEngineWidget::Draw(props) => {
                             let lit = props
