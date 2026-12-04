@@ -19,8 +19,10 @@ const SOURCES: [&str; 8] = ["vsh", "fsh", "gsh", "csh", "tcs", "tes", "glsl", "i
 /// `#ifdef NAME` or `#ifndef NAME` somewhere (8.1), at the player's chosen value or else at
 /// their default. An include guard is not one, as it is not an option.
 pub fn switches_on(pack: &Pack) -> BTreeSet<String> {
-    let scan = scan(pack);
-    let chosen = pack.chosen();
+    switches_on_from_scan(&scan(pack), pack.chosen())
+}
+
+fn switches_on_from_scan(scan: &Scan, chosen: &BTreeMap<String, String>) -> BTreeSet<String> {
     scan.on
         .iter()
         .chain(&scan.off)
@@ -46,44 +48,16 @@ fn switch_test(line: &str) -> Option<&str> {
         .flatten()
 }
 
-pub(crate) fn switches_on_from_sources(files: &BTreeMap<String, String>) -> BTreeSet<String> {
-    switches_on_texts(&option_texts_from_sources(files))
-}
-
-fn switches_on_texts<S: AsRef<str>>(texts: &[S]) -> BTreeSet<String> {
-    let (mut on, mut off, mut tested) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    for text in texts {
-        for line in text.as_ref().lines() {
-            let line = line.trim();
-            let (commented, rest) = match line.strip_prefix("//") {
-                Some(rest) => (true, rest.trim_start()),
-                None => (false, line),
-            };
-            let Some((directive, rest)) = rest
-                .strip_prefix('#')
-                .map(str::trim_start)
-                .and_then(|r| r.split_once(|c: char| c.is_whitespace()))
-            else {
-                continue;
-            };
-            let mut words = rest.split_whitespace();
-            let Some(name) = words.next() else { continue };
-            match directive {
-                "ifdef" | "ifndef" if !commented => _ = tested.insert(name.to_owned()),
-                "define"
-                    if words.next().is_none_or(|w| w.starts_with("//"))
-                        && !crate::macros::is_reserved(name) =>
-                {
-                    let set = if commented { &mut off } else { &mut on };
-                    set.insert(name.to_owned());
-                }
-                _ => {}
-            }
-        }
-    }
-    // Defined both ways is ambiguous (8.1): it keeps its default only where it is on everywhere.
-    on.retain(|name| tested.contains(name) && !off.contains(name));
-    on
+/// The default switches and value options read from decoded candidate sources using the same scan
+/// as [`switches_on`] and [`value_options`].
+pub fn source_options_and_switches(
+    files: &BTreeMap<String, String>,
+) -> (BTreeSet<String>, BTreeMap<String, String>) {
+    let texts = option_texts_from_sources(files);
+    let scan = scan_texts(&texts);
+    let switches = switches_on_from_scan(&scan, &BTreeMap::new());
+    let values = value_options_texts(&texts);
+    (switches, values)
 }
 
 /// The value options and their defaults: `#define NAME VALUE // [A B C]`, a value and the list
@@ -137,7 +111,23 @@ pub(crate) fn with_options_from_sources(
     files: &BTreeMap<String, String>,
     macros: &crate::Macros,
 ) -> crate::Macros {
-    with_options_texts(&option_texts_from_sources(files), macros)
+    let (switches, values) = source_options_and_switches(files);
+    apply_options_to_macros(macros, &switches, &values)
+}
+
+pub(crate) fn apply_options_to_macros(
+    macros: &crate::Macros,
+    switches: &BTreeSet<String>,
+    values: &BTreeMap<String, String>,
+) -> crate::Macros {
+    let mut out = macros.clone();
+    for name in switches {
+        out.define(name, "");
+    }
+    for (name, value) in values {
+        out.define(name, value);
+    }
+    out
 }
 
 /// The pack's option macros over `macros`, from the decoded source files of a candidate pack.
@@ -148,42 +138,67 @@ pub fn options_from_sources(
     with_options_from_sources(files, macros)
 }
 
-fn with_options_texts<S: AsRef<str>>(texts: &[S], macros: &crate::Macros) -> crate::Macros {
-    let mut out = macros.clone();
-    for name in switches_on_texts(texts) {
-        out.define(name, "");
-    }
-    for (name, value) in value_options_texts(texts) {
-        out.define(name, value);
-    }
-    out
-}
-
 /// The macros `shaders.properties` is read with: the pack's options over `macros`. No
 /// `IRIS_FEATURE_<name>` is among them (spec OQ-2), so what a pack puts behind one is not read.
 pub fn properties_macros(pack: &Pack, macros: &crate::Macros) -> crate::Macros {
     with_options(pack, macros)
 }
 
-/// Parses `shaders.properties` with the pack's source options over `macros`, as
-/// [`crate::program_enabled_from_sources`] does for candidate files.
+/// Parses `shaders.properties` with the pack's source options and feature answers over `macros`,
+/// matching [`read_properties`].
+pub fn read_properties_from_sources(
+    properties_text: &str,
+    files: &BTreeMap<String, String>,
+    macros: &mut crate::Macros,
+) -> (crate::Properties, Vec<String>) {
+    macros.drop_feature_answers();
+    let options = with_options_from_sources(files, macros);
+    let (properties, notes, _) = read_properties_with_options(properties_text, options, macros);
+    (properties, notes)
+}
+
+/// Parses `shaders.properties` with the pack's source options and feature answers over `macros`,
+/// as [`crate::program_enabled_from_sources`] does for candidate files.
 pub fn properties_from_sources(
     properties_text: &str,
     files: &BTreeMap<String, String>,
     macros: &crate::Macros,
 ) -> crate::Properties {
-    let macros = options_from_sources(files, macros);
-    properties_with_macros(properties_text, &macros)
+    let mut resolved = macros.clone();
+    read_properties_from_sources(properties_text, files, &mut resolved).0
 }
 
-pub(crate) fn properties_with_macros(
-    properties_text: &str,
-    macros: &crate::Macros,
-) -> crate::Properties {
-    let properties_text = properties_text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(properties_text);
-    crate::Properties::parse(properties_text, macros)
+pub(crate) fn read_properties_with_options(
+    text: &str,
+    mut options: crate::Macros,
+    macros: &mut crate::Macros,
+) -> (crate::Properties, Vec<String>, crate::Macros) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let listed = crate::Properties::parse(text, &options);
+    let notes = macros.feature_notes(&listed);
+    if !macros.define_features(&listed) {
+        return (listed, notes, options);
+    }
+    // No option is named as an answer (`is_reserved`), so adding the answers to the
+    // options read once is the same as the options over the answered `macros`.
+    options.define_features(&listed);
+    let mut properties = crate::Properties::parse(text, &options);
+    // The settled lists, back in file order: each before the first entry of a later line.
+    for key in FEATURE_LISTS {
+        properties.entries.retain(|e| e.key != key);
+        if let Some(entry) = listed.entry(key) {
+            let at = (properties.entries.iter()).position(|e| e.line > entry.line);
+            let at = at.unwrap_or(properties.entries.len());
+            properties.entries.insert(at, entry.clone());
+        }
+    }
+    // And the first read's notes that one of them was set again.
+    let settled = |key: Option<&String>| key.is_some_and(|k| FEATURE_LISTS.contains(&k.as_str()));
+    properties.notes.retain(|n| !settled(n.repeated.as_ref()));
+    let repeated = listed.notes.iter().filter(|n| settled(n.repeated.as_ref()));
+    properties.notes.extend(repeated.cloned());
+    properties.notes.sort_by_key(|n| n.line);
+    (properties, notes, options)
 }
 
 /// A pack's `shaders.properties` as the game reads it before the programs, with the pack's
@@ -205,31 +220,8 @@ pub fn read_properties(
     macros.drop_feature_answers();
     // The file and the options are read once, so both reads see the same pack.
     let text = pack.read_text("shaders.properties").unwrap_or_default();
-    let mut options = with_options(pack, macros);
-    let listed = crate::Properties::parse(&text, &options);
-    let notes = macros.feature_notes(&listed);
-    if !macros.define_features(&listed) {
-        return (listed, notes);
-    }
-    // No option is named as an answer (`is_reserved`), so adding the answers to the
-    // options read once is the same as the options over the answered `macros`.
-    options.define_features(&listed);
-    let mut properties = crate::Properties::parse(&text, &options);
-    // The settled lists, back in file order: each before the first entry of a later line.
-    for key in FEATURE_LISTS {
-        properties.entries.retain(|e| e.key != key);
-        if let Some(entry) = listed.entry(key) {
-            let at = (properties.entries.iter()).position(|e| e.line > entry.line);
-            let at = at.unwrap_or(properties.entries.len());
-            properties.entries.insert(at, entry.clone());
-        }
-    }
-    // And the first read's notes that one of them was set again.
-    let settled = |key: Option<&String>| key.is_some_and(|k| FEATURE_LISTS.contains(&k.as_str()));
-    properties.notes.retain(|n| !settled(n.repeated.as_ref()));
-    let repeated = listed.notes.iter().filter(|n| settled(n.repeated.as_ref()));
-    properties.notes.extend(repeated.cloned());
-    properties.notes.sort_by_key(|n| n.line);
+    let options = with_options(pack, macros);
+    let (properties, notes, _) = read_properties_with_options(&text, options, macros);
     (properties, notes)
 }
 
@@ -354,6 +346,10 @@ struct Scan {
 }
 
 fn scan(pack: &Pack) -> Scan {
+    scan_texts(&option_texts(pack, Pack::read_text_as_written))
+}
+
+fn scan_texts<S: AsRef<str>>(texts: &[S]) -> Scan {
     let mut scan = Scan {
         values: BTreeMap::new(),
         on: BTreeSet::new(),
@@ -363,9 +359,9 @@ fn scan(pack: &Pack) -> Scan {
     };
     // The names whose `#define NAME` closes a guard.
     let mut guarded = BTreeSet::new();
-    for text in option_texts(pack, Pack::read_text_as_written) {
+    for text in texts {
         let mut lines = Lines::default();
-        for raw in text.lines() {
+        for raw in text.as_ref().lines() {
             let line = lines.read(raw);
             let directive = line.directive();
             for prefix in ["#ifdef", "#ifndef"] {
@@ -659,8 +655,7 @@ fn strip_bom(mut text: String) -> String {
 
 /// The texts of the pack's sources and of the files they include, as `read` reads them.
 fn option_texts(pack: &Pack, read: fn(&Pack, &str) -> Option<String>) -> Vec<String> {
-    let mut paths = pack.all_files();
-    paths.sort();
+    let paths = pack.all_files();
     let mut included = BTreeSet::new();
     let mut texts = Vec::new();
     for path in paths.iter().filter(|path| source(path)) {
@@ -1786,14 +1781,17 @@ mod tests {
     #[test]
     fn included_non_source_options_drive_defaults_properties_and_program_gates() {
         let vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
-        let fsh = "#version 150\n#include \"settings.cfg\"\nout vec4 col;\n\
-                   void main() {\n#ifdef USE_BLOOM\ncol = vec4(float(LEVEL));\n#else\ncol = vec4(0.0);\n#endif\n}\n";
+        let fsh = "#version 150\n#include \\\n  \"sub/settings.cfg\" // active settings\nout vec4 col;\n\
+                   void main() {\n#ifdef USE_BLOOM\ncol = vec4(float(LEVEL));\n#elif defined(DECOY_SWITCH)\ncol = vec4(0.5);\n#else\ncol = vec4(0.0);\n#endif\n#ifdef DECOY_SWITCH\ncol.a = 0.0;\n#endif\n}\n";
         let bytes = crate::pack::tests::zip(&[
             (
-                "shaders/settings.cfg",
+                "shaders/decoy/settings.cfg",
+                "#define DECOY_SWITCH\n#define LEVEL 1 // [1 2]\n",
+            ),
+            (
+                "shaders/sub/settings.cfg",
                 "\u{feff}#define USE_BLOOM\n#define LEVEL 2 // [1 2]\n",
             ),
-            ("shaders/unused.cfg", "#define IGNORED_SWITCH\n"),
             ("shaders/composite.vsh", vsh),
             ("shaders/composite.fsh", fsh),
             ("shaders/final.vsh", vsh),
@@ -1804,7 +1802,7 @@ mod tests {
             (
                 "shaders/shaders.properties",
                 "#if LEVEL == 2\n\
-                 program.composite.enabled = USE_BLOOM\n\
+                 program.composite.enabled = USE_BLOOM && !DECOY_SWITCH\n\
                  #endif\n",
             ),
         ]);
@@ -1812,13 +1810,13 @@ mod tests {
         let all_opts = options(&pack);
         assert_eq!(all_opts.get("LEVEL").map(|o| o.default.as_str()), Some("2"));
         assert!(switches_on(&pack).contains("USE_BLOOM"));
-        assert!(!switches_on(&pack).contains("IGNORED_SWITCH"));
+        assert!(!switches_on(&pack).contains("DECOY_SWITCH"));
 
         let mut macros = crate::Macros::standard();
         let (properties, _) = read_properties(&pack, &mut macros);
         assert_eq!(
             properties.get("program.composite.enabled"),
-            Some("USE_BLOOM")
+            Some("USE_BLOOM && !DECOY_SWITCH")
         );
 
         let loaded = crate::load_post(

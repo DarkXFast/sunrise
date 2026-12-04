@@ -2425,9 +2425,12 @@ pub fn program_enabled_from_sources(
     files: &BTreeMap<String, String>,
     macros: &Macros,
 ) -> bool {
-    let options = crate::options::options_from_sources(files, macros);
-    let properties = crate::options::properties_with_macros(properties_text, &options);
-    let switches = crate::options::switches_on_from_sources(files);
+    let mut resolved = macros.clone();
+    resolved.drop_feature_answers();
+    let (switches, values) = crate::options::source_options_and_switches(files);
+    let base_options = crate::options::apply_options_to_macros(&resolved, &switches, &values);
+    let (properties, _, options) =
+        crate::options::read_properties_with_options(properties_text, base_options, &mut resolved);
     enabled(&properties, folder, name, &options, &switches)
 }
 

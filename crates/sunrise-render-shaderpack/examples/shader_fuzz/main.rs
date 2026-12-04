@@ -627,6 +627,7 @@ fn image_settings(properties: &sunrise_shaders::Properties) -> Vec<(String, Stri
 struct CandidateInputs {
     folder: String,
     sources: BTreeMap<String, String>,
+    option_inputs: (BTreeSet<String>, BTreeMap<String, String>),
     properties: sunrise_shaders::Properties,
     option_macros: Macros,
     shadow_pass: bool,
@@ -637,16 +638,20 @@ struct CandidateInputs {
 
 impl CandidateInputs {
     fn new(dim: usize, files: &Files) -> Self {
-        Self::build(dim, files, source_texts(files))
+        let sources = source_texts(files);
+        let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
+        Self::build(dim, files, sources, option_inputs)
     }
 
     fn for_candidate(dim: usize, files: &Files, previous_files: &Files, previous: &Self) -> Self {
         let sources = source_texts(files);
-        if previous.eligibility_unchanged(dim, files, previous_files, &sources) {
+        let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
+        if previous.eligibility_unchanged(dim, files, previous_files, &sources, &option_inputs) {
             let properties = effective_properties_from_sources(&sources);
             return Self {
                 folder: previous.folder.clone(),
                 sources,
+                option_inputs,
                 properties,
                 option_macros: previous.option_macros.clone(),
                 shadow_pass: previous.shadow_pass,
@@ -655,16 +660,22 @@ impl CandidateInputs {
                 enabled: RefCell::new(previous.enabled.borrow().clone()),
             };
         }
-        Self::build(dim, files, sources)
+        Self::build(dim, files, sources, option_inputs)
     }
 
-    fn build(dim: usize, files: &Files, sources: BTreeMap<String, String>) -> Self {
+    fn build(
+        dim: usize,
+        files: &Files,
+        sources: BTreeMap<String, String>,
+        option_inputs: (BTreeSet<String>, BTreeMap<String, String>),
+    ) -> Self {
         let folder = cases::active_folder(dim, files);
         let properties = effective_properties_from_sources(&sources);
         let option_macros = effective_option_macros_from_sources(&sources);
         let mut inputs = Self {
             folder,
             sources,
+            option_inputs,
             properties,
             option_macros,
             shadow_pass: false,
@@ -690,11 +701,13 @@ impl CandidateInputs {
         files: &Files,
         previous_files: &Files,
         sources: &BTreeMap<String, String>,
+        option_inputs: &(BTreeSet<String>, BTreeMap<String, String>),
     ) -> bool {
         if cases::active_folder(dim, files) != self.folder
             || files.keys().ne(previous_files.keys())
             || files.get("shaders.properties") != previous_files.get("shaders.properties")
             || self.sources.keys().ne(sources.keys())
+            || *option_inputs != self.option_inputs
         {
             return false;
         }
@@ -710,8 +723,7 @@ impl CandidateInputs {
             if previous == source {
                 continue;
             }
-            if option_directive_lines(previous) != option_directive_lines(source)
-                || cases::includes(path, previous) != cases::includes(path, source)
+            if cases::includes(path, previous) != cases::includes(path, source)
                 || (!shadow_override
                     && (may_read_shadow_sampler(previous) || may_read_shadow_sampler(source)))
             {
@@ -775,23 +787,6 @@ impl CandidateInputs {
             false
         })
     }
-}
-
-fn option_directive_lines(source: &str) -> Vec<&str> {
-    source
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            let line = line.strip_prefix("//").map_or(line, str::trim_start);
-            let Some(rest) = line.strip_prefix('#').map(str::trim_start) else {
-                return false;
-            };
-            ["define", "ifdef", "ifndef"].iter().any(|directive| {
-                rest.strip_prefix(directive)
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
-            })
-        })
-        .collect()
 }
 
 fn may_read_shadow_sampler(source: &str) -> bool {
@@ -2947,22 +2942,108 @@ void main() {
     }
 
     #[test]
-    fn option_directive_lines_matches_whitespace_after_hash() {
-        let source = "\
-            # define LEVEL 1 // [1 2]\n\
-            // # define FLAG\n\
-            #\tifdef LEVEL\n\
-            #   ifndef FLAG\n\
-            #version 150\n\
-            #define_not_directive 1\n";
-        assert_eq!(
-            option_directive_lines(source),
-            vec![
-                "# define LEVEL 1 // [1 2]",
-                "// # define FLAG",
-                "#\tifdef LEVEL",
-                "#   ifndef FLAG",
-            ]
+    fn candidate_gates_match_real_loader_for_include_guards_and_optional_features() {
+        let vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
+        let guard_fsh = "#version 150\n#include \"guard.glsl\"\nout vec4 col;\n\
+                         void main() { col = vec4(1.0); }\n";
+        let guard_files = BTreeMap::from([
+            (
+                "guard.glsl".to_owned(),
+                b"#ifndef HEADER_GUARD\n#define HEADER_GUARD\n#endif\n".to_vec(),
+            ),
+            ("final.vsh".to_owned(), vsh.as_bytes().to_vec()),
+            ("final.fsh".to_owned(), guard_fsh.as_bytes().to_vec()),
+            (
+                "shaders.properties".to_owned(),
+                b"program.final.enabled = !HEADER_GUARD\n".to_vec(),
+            ),
+        ]);
+        let guard_inputs = CandidateInputs::new(0, &guard_files);
+        assert!(guard_inputs.program_enabled("final"));
+        let guard_observed = load_files_for_test("guard", &guard_files);
+        assert!(
+            guard_observed.loaded.iter().any(|name| name == "final"),
+            "real loader should load final when HEADER_GUARD is an include guard: {:?}",
+            guard_observed.loaded
         );
+
+        let feature_files = BTreeMap::from([
+            ("final.vsh".to_owned(), vsh.as_bytes().to_vec()),
+            (
+                "final.fsh".to_owned(),
+                b"#version 150\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n".to_vec(),
+            ),
+            (
+                "shaders.properties".to_owned(),
+                b"iris.features.optional = SSBO\n#ifdef IRIS_FEATURE_SSBO\nprogram.final.enabled = false\n#endif\n"
+                    .to_vec(),
+            ),
+        ]);
+        let feature_inputs = CandidateInputs::new(0, &feature_files);
+        assert!(!feature_inputs.program_enabled("final"));
+        let feature_observed = load_files_for_test("feature", &feature_files);
+        assert!(
+            !feature_observed.loaded.iter().any(|name| name == "final"),
+            "real loader should disable final when IRIS_FEATURE_SSBO disables it: {:?}",
+            feature_observed.loaded
+        );
+    }
+
+    #[test]
+    fn candidate_cache_invalidates_on_spaced_directives_and_block_comments() {
+        let vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
+        let base_files = BTreeMap::from([
+            ("final.vsh".to_owned(), vsh.as_bytes().to_vec()),
+            (
+                "final.fsh".to_owned(),
+                b"#version 150\n# define FLAG\nout vec4 col;\nvoid main() {\n#ifdef FLAG\ncol = vec4(1.0);\n#else\ncol = vec4(0.0);\n#endif\n}\n"
+                    .to_vec(),
+            ),
+            (
+                "shaders.properties".to_owned(),
+                b"program.final.enabled = FLAG\n".to_vec(),
+            ),
+        ]);
+        let base_inputs = CandidateInputs::new(0, &base_files);
+        assert!(base_inputs.program_enabled("final"));
+
+        // Toggling a spaced directive off must invalidate cached program_enabled.
+        let mut spaced_off = base_files.clone();
+        spaced_off.insert(
+            "final.fsh".to_owned(),
+            b"#version 150\n// # define FLAG\nout vec4 col;\nvoid main() {\n#ifdef FLAG\ncol = vec4(1.0);\n#else\ncol = vec4(0.0);\n#endif\n}\n"
+                .to_vec(),
+        );
+        let spaced_inputs =
+            CandidateInputs::for_candidate(0, &spaced_off, &base_files, &base_inputs);
+        assert!(!spaced_inputs.program_enabled("final"));
+
+        // Wrapping the directive in a block comment must also invalidate the cache.
+        let mut block_commented = base_files.clone();
+        block_commented.insert(
+            "final.fsh".to_owned(),
+            b"#version 150\n/*\n# define FLAG\n*/\nout vec4 col;\nvoid main() {\n#ifdef FLAG\ncol = vec4(1.0);\n#else\ncol = vec4(0.0);\n#endif\n}\n"
+                .to_vec(),
+        );
+        let commented_inputs =
+            CandidateInputs::for_candidate(0, &block_commented, &base_files, &base_inputs);
+        assert!(!commented_inputs.program_enabled("final"));
+    }
+
+    fn load_files_for_test(tag: &str, files: &Files) -> check::Observed {
+        let dir =
+            std::env::temp_dir().join(format!("sunrise-shader-fuzz-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_pack(&dir, files).unwrap();
+        let req = Request {
+            dim: 0,
+            flat: false,
+            expect: Vec::new(),
+            expect_compute: Vec::new(),
+            size_limit: 16 << 20,
+        };
+        let observed = check::load(&dir, &req);
+        std::fs::remove_dir_all(&dir).unwrap();
+        observed
     }
 }

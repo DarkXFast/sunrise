@@ -73,6 +73,7 @@ pub struct Observed {
     pub notes: Vec<String>,
     /// Loader notes that actually say a program was skipped; property/custom diagnostics are not refusals.
     pub refusals: Vec<String>,
+    pub terrain_fallback: Option<String>,
     /// Loader-typed rejections; prose alone never excuses a missing program or stage.
     pub loader_refusals: Vec<sunrise_shaders::LoaderRefusal>,
     /// Exact enabled compute stages the loader attempted, including rejected stages.
@@ -146,18 +147,25 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
         .into_iter()
         .map(|(_, program)| program.name.clone())
         .collect();
-    let shadow_gap = post.shadow.is_none();
+    let note_ctx = PostNoteContext {
+        folder: &post.folder,
+        property_keys: &property_keys,
+        source_texts: &source_texts,
+        loader_refusals: &post.loader_refusals,
+        loaded_programs: &loaded_programs,
+        terrain_undrawn: post.terrain_undrawn,
+        terrain_fallback: post.terrain.is_none()
+            && post.terrain_cutout.is_none()
+            && !post.loader_refusals.is_empty(),
+        water_undrawn: post.water_undrawn,
+        shadow_gap: post.shadow.is_none(),
+    };
+    let mut terrain_fallback = None;
     for note in &post.notes {
-        if !post_note_has_subject(
-            note,
-            &property_keys,
-            &source_texts,
-            &post.loader_refusals,
-            &loaded_programs,
-            post.terrain_undrawn,
-            post.water_undrawn,
-            shadow_gap,
-        ) {
+        if let Some(subject) = terrain_fallback_subject(note, &note_ctx) {
+            terrain_fallback = Some(subject.to_owned());
+        }
+        if !post_note_has_subject(note, &note_ctx) {
             ungrounded_diagnostics.push(note.clone());
         }
     }
@@ -200,6 +208,7 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
     notes.extend(post.custom.notes.iter().cloned());
     let mut observed = observe(&post, notes, refusals, stage_files, stage_sizes);
     observed.loader_refusals = post.loader_refusals.clone();
+    observed.terrain_fallback = terrain_fallback;
     observed.compute_stage_attempts = post.compute_stage_attempts.clone();
     observed.ungrounded_diagnostics = ungrounded_diagnostics;
     (observed, post)
@@ -275,33 +284,70 @@ fn first_quoted(note: &str) -> Option<&str> {
         .map(|(subject, _)| subject)
 }
 
-fn post_note_has_subject(
-    note: &str,
-    property_keys: &BTreeMap<&str, &str>,
-    source_texts: &BTreeMap<String, String>,
-    loader_refusals: &[sunrise_shaders::LoaderRefusal],
-    loaded_programs: &[String],
+struct PostNoteContext<'a> {
+    folder: &'a str,
+    property_keys: &'a BTreeMap<&'a str, &'a str>,
+    source_texts: &'a BTreeMap<String, String>,
+    loader_refusals: &'a [sunrise_shaders::LoaderRefusal],
+    loaded_programs: &'a [String],
     terrain_undrawn: bool,
+    terrain_fallback: bool,
     water_undrawn: bool,
     shadow_gap: bool,
-) -> bool {
-    if located_note_has_subject(note, source_texts) {
+}
+
+fn has_program_stages(folder: &str, name: &str, source_texts: &BTreeMap<String, String>) -> bool {
+    let prefix = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    source_texts.contains_key(&format!("{prefix}{name}.vsh"))
+        && source_texts.contains_key(&format!("{prefix}{name}.fsh"))
+}
+
+fn terrain_fallback_subject<'a>(note: &'a str, ctx: &PostNoteContext<'_>) -> Option<&'a str> {
+    if !ctx.terrain_fallback {
+        return None;
+    }
+    let (name, rest) = note.split_once(": ")?;
+    (matches!(
+        rest,
+        "cutout terrain's program didn't load; the game draws all terrain"
+            | "solid terrain's program didn't load; the game draws all terrain"
+    ) && matches!(
+        name,
+        "gbuffers_terrain_solid"
+            | "gbuffers_terrain_cutout"
+            | "gbuffers_terrain"
+            | "gbuffers_textured_lit"
+            | "gbuffers_textured"
+            | "gbuffers_basic"
+    ) && has_program_stages(ctx.folder, name, ctx.source_texts))
+    .then_some(name)
+}
+
+fn post_note_has_subject(note: &str, ctx: &PostNoteContext<'_>) -> bool {
+    if located_note_has_subject(note, ctx.source_texts) {
         return true;
     }
-    if loaded_programs.iter().any(|name| {
+    if ctx.loaded_programs.iter().any(|name| {
         note.strip_prefix(name)
             .is_some_and(|rest| rest.starts_with(": "))
     }) {
         return true;
     }
-    if (note == "no program for terrain; nothing draws it" && terrain_undrawn)
-        || (note == "no program for translucent terrain; nothing draws it" && water_undrawn)
-        || (note == "shadow: no program; the shadow map stays clear" && shadow_gap)
+    if (note == "no program for terrain; nothing draws it" && ctx.terrain_undrawn)
+        || (note == "no program for translucent terrain; nothing draws it" && ctx.water_undrawn)
+        || (note == "shadow: no program; the shadow map stays clear" && ctx.shadow_gap)
     {
         return true;
     }
+    if terrain_fallback_subject(note, ctx).is_some() {
+        return true;
+    }
     if let Some(name) = note.split_once(": ").map(|(name, _)| name)
-        && loader_refusals.iter().any(|refusal| match refusal {
+        && ctx.loader_refusals.iter().any(|refusal| match refusal {
             sunrise_shaders::LoaderRefusal::Program(program) => program == name,
             sunrise_shaders::LoaderRefusal::ComputeStage(path) => {
                 path.rsplit('/')
@@ -314,8 +360,11 @@ fn post_note_has_subject(
         return true;
     }
     first_quoted(note).is_some_and(|subject| {
-        property_keys.contains_key(subject)
-            || property_keys.values().any(|value| value.contains(subject))
+        ctx.property_keys.contains_key(subject)
+            || ctx
+                .property_keys
+                .values()
+                .any(|value| value.contains(subject))
     })
 }
 
@@ -641,7 +690,7 @@ pub fn judge(
                     let gone = !observed.loaded.contains(name);
                     let explained = observed.loader_refusals.iter().any(|refusal| {
                         matches!(refusal, sunrise_shaders::LoaderRefusal::Program(refused) if refused == name)
-                    });
+                    }) || observed.terrain_fallback.as_deref() == Some(name.as_str());
                     // The shadow pass may be off now: its programs then don't load, by design.
                     let shadow = name.starts_with("shadow") && !observed.shadow_pass;
                     if gone && !explained && !shadow {
@@ -823,6 +872,7 @@ mod tests {
                 .filter(|note| note.ends_with("skipped"))
                 .map(|s| (*s).to_owned())
                 .collect(),
+            terrain_fallback: None,
             loader_refusals: notes
                 .iter()
                 .filter_map(|note| note.strip_suffix(": skipped"))
@@ -975,15 +1025,20 @@ mod tests {
             &sources
         ));
         assert!(!located_note_has_subject("composite.fsh:1:", &sources));
+        let note_ctx = PostNoteContext {
+            folder: "",
+            property_keys: &property_keys,
+            source_texts: &sources,
+            loader_refusals: &[],
+            loaded_programs: &[],
+            terrain_undrawn: false,
+            terrain_fallback: false,
+            water_undrawn: false,
+            shadow_gap: false,
+        };
         assert!(post_note_has_subject(
             "`image.bad`: not an image",
-            &property_keys,
-            &sources,
-            &[],
-            &[],
-            false,
-            false,
-            false
+            &note_ctx
         ));
         assert!(custom_note_has_subject(
             "`unknown_name` is unknown; it reads 0",
@@ -995,13 +1050,7 @@ mod tests {
         ));
         assert!(!post_note_has_subject(
             "`image.typo`: not an image",
-            &property_keys,
-            &sources,
-            &[],
-            &[],
-            false,
-            false,
-            false
+            &note_ctx
         ));
         assert!(!custom_note_has_subject(
             "`not_in_pack` is unknown; it reads 0",
@@ -1329,6 +1378,55 @@ mod tests {
             out.failures,
             [Failure::new("determinism", "custom definitions")]
         );
+    }
+
+    #[test]
+    fn split_terrain_fallback_note_is_grounded_through_load_and_judge() {
+        let valid_vsh = "#version 150\nvoid main() { gl_Position = vec4(0.0); }\n";
+        let valid_fsh = "#version 150\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n";
+        let broken_fsh = "#version 150\nvoid main() { not_valid_glsl(; }\n";
+        let files = BTreeMap::from([
+            (
+                "gbuffers_terrain_solid.vsh".to_owned(),
+                valid_vsh.as_bytes().to_vec(),
+            ),
+            (
+                "gbuffers_terrain_solid.fsh".to_owned(),
+                valid_fsh.as_bytes().to_vec(),
+            ),
+            (
+                "gbuffers_terrain_cutout.vsh".to_owned(),
+                valid_vsh.as_bytes().to_vec(),
+            ),
+            (
+                "gbuffers_terrain_cutout.fsh".to_owned(),
+                broken_fsh.as_bytes().to_vec(),
+            ),
+        ]);
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-shader-fuzz-split-terrain-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::write_pack(&dir, &files).unwrap();
+        let req = request(&["gbuffers_terrain_solid", "gbuffers_terrain_cutout"]);
+        let first = load(&dir, &req);
+        let second = load(&dir, &req);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            first.ungrounded_diagnostics.is_empty(),
+            "split terrain fallback note should be grounded: {:?}",
+            first.ungrounded_diagnostics
+        );
+        assert!(
+            first.notes.iter().any(|note| {
+                note == "gbuffers_terrain_solid: cutout terrain's program didn't load; the game draws all terrain"
+            }),
+            "expected split terrain fallback note in {:?}",
+            first.notes
+        );
+        let out = judge(Ok(first), Ok(second), &req);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
     }
 
     #[test]

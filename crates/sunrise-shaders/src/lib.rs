@@ -52,7 +52,8 @@ pub use macros::{MC_VERSION, Macros, RENDER_STAGES, render_stage};
 pub use options::{
     PackOption, apply as apply_options, choose as choose_option, chosen_file, chosen_text, options,
     options_from_sources, parse_chosen, properties_from_sources, properties_macros,
-    read_properties, switches_on, value_options, with_options,
+    read_properties, read_properties_from_sources, source_options_and_switches, switches_on,
+    value_options, with_options,
 };
 pub use pack::{Pack, PackError};
 pub use post::{
