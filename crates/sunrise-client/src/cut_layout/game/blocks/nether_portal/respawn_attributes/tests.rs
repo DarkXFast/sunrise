@@ -1,3 +1,6 @@
+use crate::game::native_entity_refs::tests::with_game_role_client;
+use crate::prepared_test_root::prepared_root;
+use sunrise_gameplay_common::game::execution_role::ExecutionRole;
 use sunrise_items::items::ItemStack;
 use sunrise_protocol::packets::play::{
     self, AttributeModifier, AttributeSnapshot, Clientbound as C,
@@ -46,21 +49,16 @@ fn position(teleport: i32) -> C {
     })
 }
 
-/// #13541: a portal's `ClientboundRespawnPacket` keeps the attribute modifiers
-/// (`KEEP_ATTRIBUTE_MODIFIERS`): `handleRespawn` gives the new `LocalPlayer`
-/// `assignAllValues` of the old one's, the worn armour's among them, and a death's packet
-/// only `assignBaseValues`. A new player without them had no armour points, toughness or
-/// custom modifier after an End or Nether portal until the armour was worn again.
+/// #13541: a portal's respawn keeps the modifiers (`assignAllValues`), a death's only the bases.
 #[test]
 #[ignore = "daily"]
 fn a_new_player_after_a_portal_keeps_the_old_ones_modifiers() {
-    crate::game::native_entity_refs::tests::with_client_game(|game| {
+    with_game_role_client(prepared_root(&[]), ExecutionRole::Client, |game| {
         let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
         game.connect_local(pipe, "Steve").unwrap();
         game.handle_packet(login()).unwrap();
         game.handle_packet(position(1)).unwrap();
-        // The server's attributes for a diamond chestplate (ArmorMaterials.DIAMOND: 8 defence,
-        // 2 toughness) and a modifier a command or a datapack gave.
+        // A diamond chestplate (8 defence, 2 toughness) and a datapack modifier.
         let armor = game.motion.attributes().id("minecraft:armor").unwrap();
         let toughness = game
             .motion
@@ -137,14 +135,68 @@ fn a_new_player_after_a_portal_keeps_the_old_ones_modifiers() {
     });
 }
 
-/// `handleLogin` makes the `LocalPlayer` at once, so an `UpdateAttributes` of it that comes
-/// before its first position holds (servers that turn the attack cooldown off send a high
-/// ATTACK_SPEED right after the login). And only a server's `LivingEntity.tick` gives the
-/// player its items' modifiers: a sword taken in hand leaves the sent value alone.
+/// A second respawn drops the modifiers the first one kept, queued updates included.
+#[test]
+#[ignore = "daily"]
+fn a_second_respawn_before_the_position_drops_the_modifiers_it_does_not_keep() {
+    with_game_role_client(prepared_root(&[]), ExecutionRole::Client, |game| {
+        let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
+        game.connect_local(pipe, "Steve").unwrap();
+        game.handle_packet(login()).unwrap();
+        game.handle_packet(position(1)).unwrap();
+        let armor = game.motion.attributes().id("minecraft:armor").unwrap();
+        let update = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+                      base: f64,
+                      modifiers: Vec<AttributeModifier>| {
+            game.handle_packet(C::UpdateAttributes(play::UpdateAttributes {
+                id: 7,
+                values: vec![AttributeSnapshot {
+                    attribute: armor.registry_id(),
+                    base,
+                    modifiers,
+                }],
+            }))
+            .unwrap();
+        };
+        let modifier = |id: &str, amount| AttributeModifier {
+            id: id.into(),
+            amount,
+            operation: 0,
+        };
+        let read = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>| {
+            game.player
+                .as_mut()
+                .unwrap()
+                .attribute("minecraft:armor")
+                .unwrap()
+        };
+        // A non-default base (5) and a modifier the old player wears (3).
+        update(game, 5.0, vec![modifier("test:pre", 3.0)]);
+        assert_eq!(read(game), 8.0);
+        // An update queued between the two respawns still carries the old modifier.
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: spawn("minecraft:the_end"),
+            keep: 3,
+        }))
+        .unwrap();
+        update(game, 5.0, vec![modifier("test:pre", 3.0)]);
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: spawn("minecraft:overworld"),
+            keep: 0,
+        }))
+        .unwrap();
+        game.handle_packet(position(2)).unwrap();
+        assert_eq!(read(game), 5.0);
+        update(game, 5.0, vec![modifier("test:post", 2.0)]);
+        assert_eq!(read(game), 7.0);
+    });
+}
+
+/// After a login, attributes sent before the position hold; a held sword leaves the sent speed.
 #[test]
 #[ignore = "daily"]
 fn attributes_sent_before_the_first_position_after_a_login_hold() {
-    crate::game::native_entity_refs::tests::with_client_game(|game| {
+    with_game_role_client(prepared_root(&[]), ExecutionRole::Client, |game| {
         let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
         game.connect_local(pipe, "Steve").unwrap();
         game.handle_packet(login()).unwrap();
