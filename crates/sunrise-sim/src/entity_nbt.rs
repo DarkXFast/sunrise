@@ -613,26 +613,10 @@ pub fn state_to_nbt(registry: &BlockRegistry, state: BlockStateId) -> Tag {
         None => string("minecraft:air"),
     }
 }
-/// `BlockState.CODEC` read back: a block name or `{id, properties}` (or the
-/// legacy `{Name, Properties}`). Omitted properties take the block's defaults.
+/// `BlockState.CODEC` read back: a block name or `{id, properties}` (missing properties: defaults).
 /// A name the registry does not know at all reads as `None`.
 pub fn state_from_nbt(registry: &BlockRegistry, tag: &Tag) -> Option<BlockStateId> {
-    let state = match tag.get("Name") {
-        Some(Tag::String(name)) => BlockState {
-            name: name.to_string_lossy(),
-            properties: match tag.get("Properties") {
-                Some(Tag::Compound(p)) => p
-                    .iter()
-                    .filter_map(|(k, v)| match v {
-                        Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Default::default(),
-            },
-        },
-        _ => BlockState::from_nbt(tag).ok()?,
-    };
+    let state = BlockState::from_nbt(tag).ok()?;
     registry
         .id(&state)
         .or_else(|| registry.resolve(&state).ok())
@@ -2625,13 +2609,11 @@ mod tests {
     }
 
     #[test]
-    fn falling_decode_modern_boundary_keeps_shared_legacy_reader() {
+    fn falling_decode_modern_boundary_reads_only_the_current_keys() {
         let registry = falling_decode_registry();
+        // `BlockStateFieldNamesFix` (5006) renamed `Name`: `BlockState.CODEC` refuses it.
         let legacy = Tag::compound([("Name", string("minecraft:gravel"))]);
-        assert_eq!(
-            state_from_nbt(&registry, &legacy),
-            registry.default_state("minecraft:gravel")
-        );
+        assert_eq!(state_from_nbt(&registry, &legacy), None);
         for (state, expected) in [
             (string("minecraft:sand"), "minecraft:sand"),
             (
