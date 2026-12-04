@@ -529,13 +529,13 @@ impl crate::game::ClientGame<'_> {
         let Some(reload) = self.client.pack_reload.0.as_mut() else {
             return;
         };
-        // A player's own reload waits for its overlay's fade-in. A server's
-        // keeps vanilla's gate in `PackReload`, so the server hears the
-        // client loaded when vanilla says so.
-        let drawing = self.client.renderer.0.is_some() && !self.client.window_occluded;
+        // A player's own reload waits for its overlay's fade-in, until the
+        // deadline whether or not frames come. A server's keeps vanilla's gate
+        // in `PackReload`, so the server hears the client loaded when vanilla
+        // says so.
         if reload.kind() == ReloadKind::Selection
             && let Some(overlay) = &self.client.reload_overlay
-            && !overlay.fade_in_done(Instant::now(), drawing)
+            && !overlay.fade_in_done(Instant::now(), reload.started.elapsed())
         {
             return;
         }
@@ -1065,9 +1065,10 @@ impl ReloadOverlay {
             None => fade_out,
         })
     }
-    /// Whether the fade-in has been drawn; `drawing` false means no frame will come.
-    pub(in crate::game) fn fade_in_done(&self, now: Instant, drawing: bool) -> bool {
-        if !drawing {
+    /// Whether the fade-in has been drawn, or the reload has waited `OVERLAY_FADE_IN_DEADLINE`
+    /// for a first frame (a hidden or stalled window may never draw one).
+    pub(in crate::game) fn fade_in_done(&self, now: Instant, waited: Duration) -> bool {
+        if waited >= OVERLAY_FADE_IN_DEADLINE {
             return true;
         }
         match self.fade_in {
@@ -1076,6 +1077,8 @@ impl ReloadOverlay {
         }
     }
 }
+/// The longest a player's reload waits for its overlay's fade-in to be drawn.
+pub const OVERLAY_FADE_IN_DEADLINE: Duration = Duration::from_millis(1000);
 /// `LoadingOverlay.isReadyToFadeOut`'s one-second gate, kept for a server's
 /// reload so the server gets its reply when vanilla's client would send it.
 pub const OVERLAY_HOLD: Duration = Duration::from_millis(1000);
@@ -1154,11 +1157,19 @@ mod overlay_gate_tests {
     fn a_players_reload_waits_for_the_overlays_fade_in() {
         let now = Instant::now();
         let mut overlay = ReloadOverlay::default();
-        assert!(!overlay.fade_in_done(now, true), "no frame drawn yet");
-        assert!(overlay.fade_in_done(now, false), "nothing to draw with");
+        let soon = Duration::from_millis(10);
+        assert!(!overlay.fade_in_done(now, soon), "no frame drawn yet");
         overlay.fade_in = Some(now);
-        assert!(!overlay.fade_in_done(now + OVERLAY_FADE_IN - Duration::from_millis(1), true));
-        assert!(overlay.fade_in_done(now + OVERLAY_FADE_IN, true));
+        assert!(!overlay.fade_in_done(now + OVERLAY_FADE_IN - Duration::from_millis(1), soon));
+        assert!(overlay.fade_in_done(now + OVERLAY_FADE_IN, soon));
+    }
+
+    #[test]
+    fn a_reload_stops_waiting_for_a_frame_that_never_comes() {
+        let overlay = ReloadOverlay::default();
+        let now = Instant::now();
+        assert!(!overlay.fade_in_done(now, OVERLAY_FADE_IN_DEADLINE - Duration::from_millis(1)));
+        assert!(overlay.fade_in_done(now, OVERLAY_FADE_IN_DEADLINE));
     }
 
     #[test]
