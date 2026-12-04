@@ -371,32 +371,39 @@ impl crate::game::ServerGame<'_> {
                     // Asked only on a burn tick: `hurtServer` refuses an invulnerable orb.
                     let orb = &self.common.entities.orbs[i];
                     let fire = orb.fire_ticks;
-                    let burns = server
-                        && fire > 0
-                        && fire % 20 == 0
+                    let burn_tick = server && fire > 0 && fire % 20 == 0;
+                    // `move_before_fall` skips the burn in lava itself; the lava scan here only keeps a mod from being asked there.
+                    let asks_mods = burn_tick
+                        && mod_api::__private::listened(
+                            mod_api::HookId::EntityInvulnerabilityCheck,
+                        )
                         && !orb.in_lava_for_base_tick(
                             &self.common.world,
                             &self.common.res.motion().fluids,
                             &self.common.loop_context,
                         );
-                    let refuses_burn = burns && {
+                    let refuses_burn = burn_tick && {
                         let vanilla = self.saved_refuses_damage(orb_id, "minecraft:on_fire", false);
-                        let source = sunrise_sim::health::HurtSource {
-                            damage_type: "minecraft:on_fire",
-                            causing: 0,
-                            direct: 0,
-                            position: None,
-                            direct_type: None,
-                        };
-                        self.native_nonliving_invulnerable(
-                            orb_id,
-                            "minecraft:experience_orb",
-                            source,
-                            vanilla,
-                        )
+                        if asks_mods {
+                            let source = sunrise_sim::health::HurtSource {
+                                damage_type: "minecraft:on_fire",
+                                causing: 0,
+                                direct: 0,
+                                position: None,
+                                direct_type: None,
+                            };
+                            self.native_nonliving_invulnerable(
+                                orb_id,
+                                "minecraft:experience_orb",
+                                source,
+                                vanilla,
+                            )
+                        } else {
+                            vanilla
+                        }
                     };
                     // The invulnerability hook may have removed orbs.
-                    let i = if burns {
+                    let i = if asks_mods {
                         let Some(i) = self.common.entities.orbs.locate(join) else {
                             continue;
                         };

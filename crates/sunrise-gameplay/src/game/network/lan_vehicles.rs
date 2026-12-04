@@ -554,6 +554,8 @@ impl crate::game::ServerGame<'_> {
         // the driver is put back whatever the distance - the flag comes from
         // the gate, not from the numbers.
         let overridden = gate.overridden();
+        // A cancelled move skips `vehicle.move`, so it records nothing and rolls nothing back.
+        let skipped = gate.skipped();
         let resolved = sunrise_sim::move_gate::scene_resolve(
             &mut gate, &mut scene, bounds, wanted, step, on_ground,
         )
@@ -592,7 +594,9 @@ impl crate::game::ServerGame<'_> {
         // like the hub's unobstructed-start check.
         if overridden || (free_before && (wrongly || !free_after)) {
             log::warn!("vehicle {id} moved wrongly");
-            if let Some(i) = boat {
+            if let Some(i) = boat
+                && !skipped
+            {
                 // Recorded by `vehicle.move` unless blocked, then `removeLatestMovementRecording`.
                 self.common.entities.boats.update(i, |b| {
                     b.record_move(old, wanted, resolved);

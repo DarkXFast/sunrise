@@ -208,9 +208,7 @@ impl crate::game::CommonGame<'_> {
         b.fall_distance
     }
 
-    /// Refuse a removed tick target before carrying its slot into the clone.
-    /// A copy of boat `index` for its tick that takes the row's move log along, buffer and all,
-    /// instead of cloning it; [`Self::store_boat_back`] gives it back with the copy.
+    /// A copy of boat `index` for its tick that moves the row's log along instead of cloning it.
     pub fn boat_for_tick(&mut self, index: usize) -> Boat {
         let moves = self
             .entities
@@ -220,6 +218,7 @@ impl crate::game::CommonGame<'_> {
         boat.recorded_moves = moves;
         boat
     }
+    /// Refuse a removed tick target before carrying its slot into the clone.
     pub fn store_boat_back(&mut self, index: usize, boat: Boat) -> bool {
         if self
             .persist

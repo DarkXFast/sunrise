@@ -199,7 +199,10 @@ static BIRCH_BOATS_KILLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// A mod whose first `vehicle_damage` kills every birch boat, which takes their rows out of the list.
-struct KillBirchBoats;
+/// With `cancel`, it also cancels every vehicle's damage.
+struct KillBirchBoats {
+    cancel: bool,
+}
 
 #[mod_api::__subscriptions]
 impl mod_api::Hooks for KillBirchBoats {
@@ -214,8 +217,100 @@ impl mod_api::Hooks for KillBirchBoats {
                     .run_command("kill @e[type=minecraft:birch_boat]")
             );
         }
-        mod_api::Flow::Continue
+        if self.cancel {
+            mod_api::Flow::Cancel
+        } else {
+            mod_api::Flow::Continue
+        }
     }
+}
+
+/// A mod that cancels every `entity_move`, which skips the move.
+struct CancelEntityMoves;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for CancelEntityMoves {
+    fn entity_move(
+        &self,
+        _: &dyn mod_api::LoopContext,
+        _: &mut mod_api::EntityMoveEvent<'_>,
+    ) -> mod_api::Flow {
+        mod_api::Flow::Cancel
+    }
+}
+
+/// Summon a birch boat away from the cauldron, for [`KillBirchBoats`] to kill.
+fn summon_birch_boat(game: &mut ServerGame<'_>) {
+    let [x, _, z] = CAULDRON.map(f64::from);
+    let birch = [x - 4.5, 64.0, z + 0.5];
+    game.summon_with_nbt("minecraft:birch_boat", birch, "{NoGravity:1b}")
+        .unwrap()
+        .expect("summon the birch boat");
+}
+
+/// A boat saved burning on a burn tick (`Fire:20s`), drifting east away from the cauldron.
+fn summon_burning_boat(game: &mut ServerGame<'_>) -> f64 {
+    let [x, _, z] = CAULDRON.map(f64::from);
+    let nbt = "{Fire:20s,NoGravity:1b,Motion:[0.5d,0.0d,0.0d]}";
+    game.summon_with_nbt("minecraft:oak_boat", [x + 4.5, 64.0, z + 0.5], nbt)
+        .unwrap()
+        .expect("summon the burning boat");
+    let b = game.entities.boats.last().unwrap();
+    assert_eq!(b.fire_ticks, 20);
+    b.core.position.x
+}
+
+/// A guest's boat whose box ends at the face of a stone block at x + 1, with
+/// 100 moves logged (the cap); the guest then asks to move it a block into
+/// the stone and up. The log before the request, and where the boat was.
+fn full_log_boat_moved_into_stone(
+    game: &mut ServerGame<'_>,
+) -> (
+    Vec<sunrise_sim::entities::Movement>,
+    sunrise_core::geometry::Vec3,
+) {
+    use sunrise_core::geometry::Vec3;
+    let [x, y, z] = CAULDRON;
+    replace_cauldron(game, "minecraft:air");
+    set_block(game, [x + 1, y + 1, z], "minecraft:stone");
+    let [fx, _, fz] = CAULDRON.map(f64::from);
+    game.summon_with_nbt(
+        "minecraft:oak_boat",
+        [fx + 0.3125, 64.5, fz + 0.5],
+        "{NoGravity:1b}",
+    )
+    .unwrap()
+    .expect("summon the boat");
+    let boat = game.entities.boats[0].core.id;
+    drive(game, boat);
+    let log: Vec<_> = (0..100)
+        .map(|k| {
+            let from = Vec3::new(f64::from(k), 70.0, 0.0);
+            sunrise_sim::entities::Movement {
+                from,
+                to: from.add_vector(Vec3::new(1.0, 0.0, 0.0)),
+                wanted: Some(Vec3::new(1.0, 0.0, 0.0)),
+            }
+        })
+        .collect();
+    game.entities
+        .boats
+        .update(0, |b| b.recorded_moves = log.clone());
+    let at = game.entities.boats[0].core.position;
+    game.guest_move_vehicle(
+        1,
+        &sunrise_protocol::packets::play::MoveVehicleRequest {
+            position: [at.x + 1.0, 65.2, at.z],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        },
+    );
+    assert_eq!(
+        game.entities.boats[0].core.position, at,
+        "the move is put back"
+    );
+    (log, at)
 }
 
 /// The entities a mod was told `entity_tick_post` for, in order.
@@ -280,6 +375,11 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "boat_left_by_its_driver_after_its_move",
             "driven_boat_blocked_after_its_move",
             "boat_after_a_hook_removes_an_earlier_one",
+            "later_boat_after_a_hook_removes_two_before_it",
+            "burning_boat_spared_after_a_hook_removes_an_earlier_one",
+            "driven_burning_boat_spared_after_a_hook_removes_an_earlier_one",
+            "driven_boat_full_log_blocked_move",
+            "driven_boat_full_log_cancelled_move",
             "ridden_boat",
             "rising_minecart",
             "rising_new_minecart",
@@ -469,11 +569,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             // A hook in the first hurt kills an earlier boat: the passes find the burning one again.
             "boat_after_a_hook_removes_an_earlier_one" => {
                 host_lan(game);
-                let [x, _, z] = CAULDRON.map(f64::from);
-                let birch = [x - 4.5, 64.0, z + 0.5];
-                game.summon_with_nbt("minecraft:birch_boat", birch, "{NoGravity:1b}")
-                    .unwrap()
-                    .expect("summon the birch boat");
+                summon_birch_boat(game);
                 summon(game, "minecraft:oak_boat", 64.25, "{}");
                 assert_eq!(game.entities.boats.len(), 2);
                 assert_eq!(burns(game, |game| game.tick_boats()), 2);
@@ -483,6 +579,64 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     "{:?}",
                     game.entities.boats.len()
                 );
+            }
+            // The hook kills the first boat and the lava breaks the second: the third still ticks.
+            "later_boat_after_a_hook_removes_two_before_it" => {
+                host_lan(game);
+                summon_birch_boat(game);
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                let from = summon_burning_boat(game);
+                assert_eq!(game.entities.boats.len(), 3);
+                assert_eq!(burns(game, |game| game.tick_boats()), 2);
+                assert!(BIRCH_BOATS_KILLED.load(std::sync::atomic::Ordering::SeqCst));
+                assert_eq!(game.entities.boats.len(), 1);
+                let b = &game.entities.boats[0];
+                assert_eq!(b.entity_type(), "minecraft:oak_boat");
+                assert_eq!(b.fire_ticks, 19, "its fire burns down");
+                assert!(b.core.position.x > from, "it moves: {:?}", b.core.position);
+            }
+            // The fire's hurt: the hook kills the earlier boat and cancels the hurt; the boat's tick goes on.
+            "burning_boat_spared_after_a_hook_removes_an_earlier_one" => {
+                host_lan(game);
+                summon_birch_boat(game);
+                let from = summon_burning_boat(game);
+                game.tick_boats();
+                assert!(BIRCH_BOATS_KILLED.load(std::sync::atomic::Ordering::SeqCst));
+                assert_eq!(game.entities.boats.len(), 1);
+                let b = &game.entities.boats[0];
+                assert_eq!((b.damage, b.fire_ticks), (0.0, 19));
+                assert!(b.core.position.x > from, "it moves: {:?}", b.core.position);
+            }
+            // The same for a guest's boat: it stays where its driver left it, burning down.
+            "driven_burning_boat_spared_after_a_hook_removes_an_earlier_one" => {
+                summon_birch_boat(game);
+                let from = summon_burning_boat(game);
+                let boat = game.entities.boats[1].core.id;
+                drive(game, boat);
+                game.tick_boats();
+                assert!(BIRCH_BOATS_KILLED.load(std::sync::atomic::Ordering::SeqCst));
+                assert_eq!(game.entities.boats.len(), 1);
+                let b = &game.entities.boats[0];
+                assert_eq!((b.core.id, b.damage, b.fire_ticks), (boat, 0.0, 19));
+                assert_eq!(b.core.position.x, from);
+            }
+            // A move `vehicle.move` made, then put back: logged (merging the first two at the cap), then dropped.
+            "driven_boat_full_log_blocked_move" => {
+                let (before, _) = full_log_boat_moved_into_stone(game);
+                let log = &game.entities.boats[0].recorded_moves;
+                assert_eq!(log.len(), 99);
+                let merged = sunrise_sim::entities::Movement {
+                    from: before[0].from,
+                    to: before[1].to,
+                    wanted: None,
+                };
+                assert_eq!(log[0], merged);
+                assert_eq!(log[1..], before[2..]);
+            }
+            // A move a mod cancels skips `vehicle.move`: the full log stays as it was.
+            "driven_boat_full_log_cancelled_move" => {
+                let (before, _) = full_log_boat_moved_into_stone(game);
+                assert_eq!(game.entities.boats[0].recorded_moves, before);
             }
             // The host player's boat meets the lava too: two passes break it, the player gets off.
             "ridden_boat" => {
@@ -776,10 +930,23 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);
-    } else if case == "boat_after_a_hook_removes_an_earlier_one" {
+    } else if matches!(
+        case.as_str(),
+        "boat_after_a_hook_removes_an_earlier_one"
+            | "later_boat_after_a_hook_removes_two_before_it"
+    ) || case.ends_with("_spared_after_a_hook_removes_an_earlier_one")
+    {
+        let cancel = case.contains("_spared_");
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "kill_birch_boats",
-            Box::new(KillBirchBoats),
+            Box::new(KillBirchBoats { cancel }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, run);
+    } else if case == "driven_boat_full_log_cancelled_move" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "cancel_entity_moves",
+            Box::new(CancelEntityMoves),
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);

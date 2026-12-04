@@ -2972,7 +2972,7 @@ sunrise_client::game::server_side::boats::Game::boat_above_bubble_column	sunrise
 sunrise_client::game::server_side::boats::Game::boat_bubble_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_bubble_tick	moved	body changed
 sunrise_client::game::server_side::boats::Game::boat_dismount_target	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_dismount_target	moved	body changed
 sunrise_client::game::server_side::boats::Game::boat_fire_passes	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_passes	moved	body changed; signature changed in later builds that apply vehicle block effects step by step
-sunrise_client::game::server_side::boats::Game::boat_fire_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_tick	moved	body changed
+sunrise_client::game::server_side::boats::Game::boat_fire_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_fire_tick	moved	body changed; signature changed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::boats::Game::boat_lava_tick	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_lava_tick	moved	body changed; removed in later builds that apply vehicle block effects step by step
 sunrise_client::game::server_side::boats::Game::boat_loot_pending	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_loot_pending	moved	
 sunrise_client::game::server_side::boats::Game::boat_player_dismount_target	sunrise_gameplay::game::server_side::boats::crate::game::ServerGame::boat_player_dismount_target	moved	body changed

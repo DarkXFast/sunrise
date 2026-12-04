@@ -38,6 +38,19 @@ pub(in crate::game::server_side) fn snowflake_velocity(
 pub(in crate::game) fn lava_hurt_pitch(random: &mut impl RandomSource) -> f32 {
     2.0 + random.next_float() * 0.4
 }
+/// How a boat came out of one pass's steps ([`crate::game::ServerGame::boat_fire_passes`]).
+enum PassEnd {
+    /// Still in the list, at this row.
+    At(usize),
+    /// A hurt broke it: its random as it broke, and its fire and frost then.
+    Broke {
+        random: LegacyRandom,
+        fire: i32,
+        frozen: i32,
+    },
+    /// A hook took it out of the list.
+    Gone,
+}
 /// `Entity.load`'s `Fire` (a short; 0 when absent).
 pub(in crate::game::server_side) fn saved_fire(tag: &Tag) -> i32 {
     i32::from(sunrise_sim::save::number(tag.get("Fire")).unwrap_or(0) as i16)
@@ -87,16 +100,14 @@ impl crate::game::ServerGame<'_> {
         let mut round = self.native_tick_round();
         // A server player's boat is driven by its client (lan_vehicles.rs).
         let driven = self.guest_vehicles();
-        // EntityTickEvent.Post comes once AbstractBoat.tick is over, after the
-        // passes of `boat_server_passes` (lava, ejection, bubbles, contacts),
-        // and before the next boat ticks, as `ServerLevel.tickNonPassenger`.
-        // A pass (lava breaks a boat) or a mod's hook may remove boats: the next one is found
-
-        // after this one by its id, so none is skipped or ticked twice.
-        let mut i = 0;
-        while i < self.common.entities.boats.len() {
+        // EntityTickEvent.Post comes after `boat_server_passes`, before the next boat ticks (`ServerLevel.tickNonPassenger`).
+        let order = self.boat_tick_order();
+        // A pass or a mod's hook may remove any boat: each is found again by its join, none skipped.
+        for &join in &order {
+            let Some(mut i) = self.common.entities.boats.locate(join) else {
+                continue;
+            };
             let id = self.common.entities.boats[i].core.id;
-
             'boat: {
                 let p = self.common.entities.boats[i].core.position;
                 if Some(id) == self.common.riding
@@ -115,7 +126,11 @@ impl crate::game::ServerGame<'_> {
                         if driven.contains(&id) {
                             self.common.entities.boats.update(i, |b| b.wear_off_hurt());
                         }
-                        if self.boat_fire_tick(i) || self.boat_below_world(i) {
+                        let Some(at) = self.boat_fire_tick(i) else {
+                            break 'boat;
+                        };
+                        i = at;
+                        if self.boat_below_world(i) {
                             break 'boat;
                         }
                     }
@@ -140,24 +155,10 @@ impl crate::game::ServerGame<'_> {
                     break 'boat;
                 }
                 // The hook may have removed boats.
-                let Some(i) = Some(i)
-                    .filter(|&i| {
-                        self.common
-                            .entities
-                            .boats
-                            .get(i)
-                            .is_some_and(|b| b.core.id == id)
-                    })
-                    .or_else(|| {
-                        self.common
-                            .entities
-                            .boats
-                            .iter()
-                            .position(|b| b.core.id == id)
-                    })
-                else {
+                let Some(at) = self.common.entities.boats.locate(join) else {
                     break 'boat;
                 };
+                i = at;
                 crate::game::record_turn!(
                     self.common.dim,
                     id,
@@ -166,7 +167,12 @@ impl crate::game::ServerGame<'_> {
                 );
                 self.common.entities.boats.update(i, |b| b.wear_off_hurt());
                 // Entity.baseTick burns it before it moves; the fire may break it.
-                if !self.boat_fire_tick(i) && !self.boat_below_world(i) {
+                let Some(at) = self.boat_fire_tick(i) else {
+                    self.native_tick_post_one(&round, id, &kind);
+                    break 'boat;
+                };
+                i = at;
+                if !self.boat_below_world(i) {
                     let section_step = self.with_entity_held_out(id, |game| {
                         let b = game.boat_for_tick(i);
                         let from = b.core.position;
@@ -187,17 +193,8 @@ impl crate::game::ServerGame<'_> {
                 }
                 self.native_tick_post_one(&round, id, &kind);
             }
-            i = match self.common.entities.boats.get(i) {
-                Some(b) if b.core.id == id => i + 1,
-                _ => self
-                    .common
-                    .entities
-                    .boats
-                    .iter()
-                    .position(|b| b.core.id == id)
-                    .map_or(i, |k| k + 1),
-            };
         }
+        self.reuse_boat_order(order);
     }
     /// The rest of `AbstractBoat.tick` on the server, for every boat, the
     /// client-driven ones too: `applyEffectsFromBlocks` (lava breaks a boat
@@ -422,16 +419,26 @@ impl crate::game::ServerGame<'_> {
         }
     }
     /// `Entity.baseTick` on the server: a burning boat takes 1 fire damage
-    /// every 20 ticks (none in lava) and burns a tick down. True when the fire
-    /// broke it.
-    pub(in crate::game::server_side) fn boat_fire_tick(&mut self, i: usize) -> bool {
+    /// every 20 ticks (none in lava) and burns a tick down. Where the boat is
+    /// in the list afterwards (a hook in the hurt may have removed others), or
+    /// `None` when the fire broke it or a hook took it out of the list.
+    pub(in crate::game::server_side) fn boat_fire_tick(&mut self, i: usize) -> Option<usize> {
         if self.common.entities.boats[i].fire_ticks <= 0 {
-            return false;
+            return Some(i);
         }
         let burn = self.common.entities.boats[i].fire_ticks % 20 == 0
             && !self.in_lava(self.common.entities.boats[i].bounds());
-        self.common.entities.boats.update(i, |b| b.fire_ticks -= 1);
-        burn && self.burn_boat(i, 1.0, "minecraft:on_fire")
+        let join = self.common.entities.boats.update(i, |b| {
+            b.fire_ticks -= 1;
+            b.core.join
+        });
+        if !burn {
+            return Some(i);
+        }
+        if self.burn_boat(i, 1.0, "minecraft:on_fire") {
+            return None;
+        }
+        self.common.entities.boats.locate(join)
     }
     /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the
     /// `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves
@@ -477,62 +484,26 @@ impl crate::game::ServerGame<'_> {
                 true,
                 true,
             );
-            // After a break, rain and the extinguish sound still run, from the boat as it broke.
-            let broke = |game: &mut Self, mut random: LegacyRandom, fire: i32, frozen: i32| {
-                let burning = fire > 0 && !rain;
-                if (before > 0 && !burning) || (was_freezing && frozen <= 0) {
-                    let pitch = extinguish_pitch(&mut random);
-                    game.extinguish_sound_at([at.x, at.y, at.z], pitch);
+            let end = self.boat_pass_steps(i, join, &steps, griefing);
+            // Every way out of the steps hands their buffer back.
+            self.reuse_inside_steps(steps);
+            i = match end {
+                PassEnd::At(at) => at,
+                PassEnd::Gone => return None,
+                // After a break, rain and the extinguish sound still run, from the boat as it broke.
+                PassEnd::Broke {
+                    mut random,
+                    fire,
+                    frozen,
+                } => {
+                    let burning = fire > 0 && !rain;
+                    if (before > 0 && !burning) || (was_freezing && frozen <= 0) {
+                        let pitch = extinguish_pitch(&mut random);
+                        self.extinguish_sound_at([at.x, at.y, at.z], pitch);
+                    }
+                    return None;
                 }
-                None
             };
-            for step in &steps {
-                self.common.entities.boats.update(i, |b| {
-                    if !step.snow.is_empty() {
-                        b.ticks_frozen = (b.ticks_frozen + 1)
-                            .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-                    }
-                    if step.thaws() {
-                        b.ticks_frozen = 0;
-                    }
-                    if !step.fire.is_empty() {
-                        if b.fire_ticks < 0 {
-                            b.fire_ticks += 1;
-                        }
-                        if b.fire_ticks >= 0 {
-                            // igniteForSeconds(8)
-                            b.fire_ticks = b.fire_ticks.max(160);
-                        }
-                    }
-                });
-                for &damage in &step.fire {
-                    let b = &self.common.entities.boats[i];
-                    let (random, fire, frozen) = (b.random.clone(), b.fire_ticks, b.ticks_frozen);
-                    if self.burn_boat(i, damage, "minecraft:in_fire") {
-                        return broke(self, random, fire, frozen);
-                    }
-                    i = self.common.entities.boats.locate(join)?;
-                }
-                if step.lava > 0
-                    && let Some(random) = self.boat_lava_pass(i, step.lava)
-                {
-                    // Lava lit it (300 ticks at least) and thawed it before the hurt that broke it.
-                    return broke(self, random, 300, 0);
-                }
-                i = self.common.entities.boats.locate(join)?;
-                if griefing && self.common.entities.boats[i].fire_ticks > 0 {
-                    for &cell in &step.snow {
-                        self.powder_snow_melt(cell);
-                    }
-                }
-                if step.extinguishes() {
-                    // clearFire
-                    self.common
-                        .entities
-                        .boats
-                        .update(i, |b| b.fire_ticks = b.fire_ticks.min(0));
-                }
-            }
             let (now, frozen) = self.common.entities.boats.update(i, |b| {
                 if rain {
                     b.fire_ticks = b.fire_ticks.min(0);
@@ -551,7 +522,6 @@ impl crate::game::ServerGame<'_> {
                     .update(i, |b| extinguish_pitch(&mut b.random));
                 self.extinguish_sound_at([at.x, at.y, at.z], pitch);
             }
-            self.reuse_inside_steps(steps);
         }
         // The log's buffer goes back to the boat, emptied, for its next moves.
         recorded.clear();
@@ -561,6 +531,79 @@ impl crate::game::ServerGame<'_> {
             }
         });
         Some(i)
+    }
+    /// One `applyAndClear` of [`Self::boat_fire_passes`] for the boat at `i`
+    /// (`join`): each of its `steps` in `InsideBlockEffectType` order, until
+    /// a hurt breaks it or a hook takes it out of the list.
+    fn boat_pass_steps(
+        &mut self,
+        mut i: usize,
+        join: sunrise_sim::join_seq::JoinSeq,
+        steps: &[crate::game::entity_server::InsideStep],
+        griefing: bool,
+    ) -> PassEnd {
+        for step in steps {
+            self.common.entities.boats.update(i, |b| {
+                if !step.snow.is_empty() {
+                    b.ticks_frozen = (b.ticks_frozen + 1)
+                        .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+                }
+                if step.thaws() {
+                    b.ticks_frozen = 0;
+                }
+                if !step.fire.is_empty() {
+                    if b.fire_ticks < 0 {
+                        b.fire_ticks += 1;
+                    }
+                    if b.fire_ticks >= 0 {
+                        // igniteForSeconds(8)
+                        b.fire_ticks = b.fire_ticks.max(160);
+                    }
+                }
+            });
+            for &damage in &step.fire {
+                let b = &self.common.entities.boats[i];
+                let (random, fire, frozen) = (b.random.clone(), b.fire_ticks, b.ticks_frozen);
+                if self.burn_boat(i, damage, "minecraft:in_fire") {
+                    return PassEnd::Broke {
+                        random,
+                        fire,
+                        frozen,
+                    };
+                }
+                let Some(at) = self.common.entities.boats.locate(join) else {
+                    return PassEnd::Gone;
+                };
+                i = at;
+            }
+            if step.lava > 0
+                && let Some(random) = self.boat_lava_pass(i, step.lava)
+            {
+                // Lava lit it (300 ticks at least) and thawed it before the hurt that broke it.
+                return PassEnd::Broke {
+                    random,
+                    fire: 300,
+                    frozen: 0,
+                };
+            }
+            let Some(at) = self.common.entities.boats.locate(join) else {
+                return PassEnd::Gone;
+            };
+            i = at;
+            if griefing && self.common.entities.boats[i].fire_ticks > 0 {
+                for &cell in &step.snow {
+                    self.powder_snow_melt(cell);
+                }
+            }
+            if step.extinguishes() {
+                // clearFire
+                self.common
+                    .entities
+                    .boats
+                    .update(i, |b| b.fire_ticks = b.fire_ticks.min(0));
+            }
+        }
+        PassEnd::At(i)
     }
     /// `VehicleEntity.hurtServer` for fire (`inFire`, `onFire`), which an
     /// `Invulnerable` boat ignores. True when the boat broke.
