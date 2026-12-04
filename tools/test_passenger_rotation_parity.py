@@ -79,6 +79,7 @@ def compare(inputs, native, rust):
     assert len(native) == len(rust) == len(inputs)
     errors = []
     for case_, n, r in zip(inputs, native, rust):
+        assert n['name'] == r['name'] == case_['name']
         assert len(n['steps']) == len(r['steps']) == len(case_['steps'])
         for index, (ns, rs) in enumerate(zip(n['steps'], r['steps'])):
             if ns != rs:
@@ -96,7 +97,8 @@ def main():
     work = lab.LOCAL / 'passenger-rotation-parity'
     work.mkdir(parents=True, exist_ok=True)
     report = work / 'report.json'
-    report.unlink(missing_ok=True)
+    for stale in ('report.json', 'vanilla.json', 'rust.json'):
+        (work / stale).unlink(missing_ok=True)
     hashes = {name: lab.digest(lab.ROOT / name, 'sha256') for name in SOURCES}
     inputs = cases()
     lab.write_json(work / 'inputs.json', inputs)
