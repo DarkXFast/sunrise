@@ -12,6 +12,7 @@ use {
     },
     sunrise_world::{
         compression::Compression,
+        datafix::{self, schema::Ty},
         worldgen::structure::{Mirror, Rotation, StateTransforms},
     },
 };
@@ -31,11 +32,18 @@ pub fn read_template_data(
         let Ok(raw) = Compression::Gzip.decode(&bytes, 1 << 28) else {
             continue;
         };
-        if let Ok((named, _)) = nbt::read_named(&raw, Limits::templates()) {
+        if let Ok((mut named, _)) = nbt::read_named(&raw, Limits::templates()) {
+            update_template(&mut named.tag);
             return Some(named.tag);
         }
     }
     None
+}
+
+/// `TemplateSource.readStructure`: a template (DataVersion 500 if missing) made current.
+pub(crate) fn update_template(tag: &mut Tag) {
+    let version = datafix::dynamic::as_int(tag.get("DataVersion"), 500);
+    datafix::update(Ty::Structure, tag, version, datafix::CURRENT);
 }
 
 /// Resolves `data/<ns>/structure/<path>.nbt` from the selected, filtered `DataPacks` view.
@@ -374,5 +382,28 @@ mod tests {
         let tag = read_template_data(&saved, template_resource(&data, "example", "hut")).unwrap();
         assert_eq!(tag.get("marker"), Some(&Tag::String("saved".into())));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `TemplateSource.readStructure`: a template older than the game goes through the fixers.
+    #[test]
+    fn an_older_template_is_upgraded_as_it_is_read() {
+        let block = |id: &str| {
+            let nbt = Tag::compound([("id", Tag::String(id.into()))]);
+            Tag::compound([("state", Tag::Int(0)), ("nbt", nbt)])
+        };
+        let named = nbt::NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                ("DataVersion", Tag::Int(4884)),
+                ("blocks", Tag::List(vec![block("minecraft:bed")])),
+            ]),
+        };
+        let raw = nbt::write_named(&named, Limits::templates()).unwrap();
+        let bytes = Compression::Gzip.encode(&raw).unwrap();
+        let saved = std::path::Path::new("sunrise-template-tests/missing.nbt");
+        let tag = read_template_data(saved, Some(Resource::bytes(bytes))).unwrap();
+        // 4885 drops a bed's block entity data from the template's block.
+        let plain = Tag::compound([("state", Tag::Int(0))]);
+        assert_eq!(tag.get("blocks"), Some(&Tag::List(vec![plain])));
     }
 }

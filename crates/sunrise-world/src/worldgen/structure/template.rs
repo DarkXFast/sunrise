@@ -388,10 +388,21 @@ impl StructureTemplate {
         registry: &BlockRegistry,
         transforms: &StateTransforms,
     ) -> Result<Self, nbt::Error> {
+        Self::from_bytes_versioned(bytes, limits, registry, transforms)
+            .map(|(template, _)| template)
+    }
+    /// [`from_bytes`](Self::from_bytes) and the DataVersion (500 if missing; none for no compound).
+    pub fn from_bytes_versioned(
+        bytes: &[u8],
+        limits: nbt::Limits,
+        registry: &BlockRegistry,
+        transforms: &StateTransforms,
+    ) -> Result<(Self, Option<i32>), nbt::Error> {
         let Some(mut cursor) = nbt::Cursor::file(bytes, limits)? else {
             // Not a compound: the tree read sees an empty root compound.
-            return Ok(Self::from_nbt(&Tag::End, registry, transforms));
+            return Ok((Self::from_nbt(&Tag::End, registry, transforms), None));
         };
+        let mut version = None;
         let mut size = [0; 3];
         let mut blocks = Vec::new();
         let mut palettes: Option<Vec<Vec<Tag>>> = None;
@@ -420,11 +431,14 @@ impl StructureTemplate {
             } else if key.is("entities") {
                 entities =
                     list_stream(&mut cursor, id, 1)?.map_or_else(Vec::new, |l| entities_of(&l));
+            } else if key.is("DataVersion") {
+                version = Some(cursor.tag(id, 1)?);
             } else {
-                // `DataVersion`, `author`, ...: read (and checked), then dropped.
+                // `author`, ...: read (and checked), then dropped.
                 cursor.tag(id, 1)?;
             }
         }
+        let version = crate::datafix::dynamic::as_int(version.as_ref(), 500);
         let mut palettes_out = Vec::new();
         match palettes {
             Some(lists) => {
@@ -437,12 +451,13 @@ impl StructureTemplate {
                 palettes_out.push(load_palette(&states, &blocks, registry, transforms));
             }
         }
-        Ok(Self {
+        let template = Self {
             location: "".into(),
             size,
             palettes: palettes_out,
             entities,
-        })
+        };
+        Ok((template, Some(version)))
     }
     /// StructureTemplate.transform(Vec3, ...): entity positions.
     pub fn transform_vec(

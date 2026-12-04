@@ -7,7 +7,7 @@ use super::{
 use mod_api::{
     LevelRef, StructureMirror, StructureRotation, StructureTemplateError, StructureTemplateSource,
 };
-use sunrise_core::nbt::Limits;
+use sunrise_core::nbt::{self, Limits};
 use sunrise_core::position::BlockPos;
 use sunrise_world::compression::Compression;
 use sunrise_world::level::TemplateSettings;
@@ -109,7 +109,7 @@ impl crate::game::ServerGame<'_> {
     }
 }
 
-/// Vanilla's `StructureTemplate.load` on bytes a mod supplied: a `structure/<namespace>/<path>.nbt`
+/// `TemplateSource.readStructure` on bytes a mod supplied: a `structure/<namespace>/<path>.nbt`
 /// as the game saves one (gzipped) or the same NBT plain, read under vanilla's limits for a template
 /// file. `Err` says which of the two failed.
 fn template_from_nbt(
@@ -130,8 +130,15 @@ fn template_from_nbt(
     if raw.first() != Some(&10) {
         return Err(StructureTemplateError::InvalidNbt);
     }
-    StructureTemplate::from_bytes(&raw, limits, registry, transforms)
-        .map_err(|_| StructureTemplateError::InvalidNbt)
+    let invalid = |_| StructureTemplateError::InvalidNbt;
+    let read = StructureTemplate::from_bytes_versioned(&raw, limits, registry, transforms);
+    let (template, version) = read.map_err(invalid)?;
+    if version.is_none_or(|v| v >= sunrise_world::DATA_VERSION) {
+        return Ok(template);
+    }
+    let mut tag = nbt::read_named(&raw, limits).map_err(invalid)?.0.tag;
+    crate::game::commands::place::update_template(&mut tag);
+    Ok(StructureTemplate::from_nbt(&tag, registry, transforms))
 }
 
 #[cfg(test)]
@@ -173,6 +180,7 @@ mod tests {
     /// A structure file as the game writes one: the root compound named `""`, a 2x1x1 box of stone.
     fn structure_nbt() -> Vec<u8> {
         let tag = Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
             (
                 "size",
                 Tag::List(vec![Tag::Int(2), Tag::Int(1), Tag::Int(1)]),
@@ -200,6 +208,57 @@ mod tests {
             tag,
         };
         nbt::write_named(&named, Limits::templates()).unwrap()
+    }
+
+    /// `TemplateSource.readStructure`: a template older than the game goes through the fixers.
+    #[test]
+    fn an_older_template_is_upgraded_before_it_loads() {
+        let registry = registry();
+        let transforms = transforms();
+        let block = |x: i32, id: &str| {
+            Tag::compound([
+                (
+                    "pos",
+                    Tag::List(vec![Tag::Int(x), Tag::Int(0), Tag::Int(0)]),
+                ),
+                ("state", Tag::Int(0)),
+                ("nbt", Tag::compound([("id", Tag::String(id.into()))])),
+            ])
+        };
+        let read = |version: i32| {
+            let tag = Tag::compound([
+                ("DataVersion", Tag::Int(version)),
+                (
+                    "size",
+                    Tag::List(vec![Tag::Int(2), Tag::Int(1), Tag::Int(1)]),
+                ),
+                (
+                    "palette",
+                    Tag::List(vec![Tag::compound([(
+                        "Name",
+                        Tag::String("minecraft:stone".into()),
+                    )])]),
+                ),
+                (
+                    "blocks",
+                    Tag::List(vec![block(0, "minecraft:bed"), block(1, "minecraft:chest")]),
+                ),
+            ]);
+            let named = nbt::NamedTag {
+                name: "".into(),
+                tag,
+            };
+            let raw = nbt::write_named(&named, Limits::templates()).unwrap();
+            let template = template_from_nbt(&raw, &registry, &transforms).unwrap();
+            let blocks = template.palettes()[0].blocks().iter();
+            blocks
+                .map(|b| (b.pos[0], b.state, b.nbt.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let stone = sunrise_world::registry::BlockStateId(1);
+        // 4885 drops a bed's block entity data, and its stone, now plain, sorts first.
+        assert_eq!(read(4884), [(0, stone, false), (1, stone, true)]);
+        assert_eq!(read(DATA_VERSION), [(0, stone, true), (1, stone, true)]);
     }
 
     #[test]
@@ -288,6 +347,7 @@ mod tests {
         chest.insert("Custom".into(), Tag::String("kept".into()));
         let double = |v: f64| Tag::Double(v.to_bits());
         let tag = Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
             (
                 "size",
                 Tag::List(vec![Tag::Int(2), Tag::Int(1), Tag::Int(1)]),
@@ -442,6 +502,7 @@ mod tests {
             let pos = |x: i32| Tag::List(vec![Tag::Int(x), Tag::Int(0), Tag::Int(0)]);
             let block = |x: i32| Tag::compound([("pos", pos(x)), ("state", Tag::Int(0))]);
             let tag = Tag::compound([
+                ("DataVersion", Tag::Int(DATA_VERSION)),
                 (
                     "size",
                     Tag::List(vec![Tag::Int(17), Tag::Int(1), Tag::Int(1)]),
