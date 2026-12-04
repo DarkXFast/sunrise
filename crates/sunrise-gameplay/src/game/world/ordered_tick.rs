@@ -372,7 +372,7 @@ impl crate::game::ServerGame<'_> {
                     let orb = &self.common.entities.orbs[i];
                     let fire = orb.fire_ticks;
                     let burn_tick = server && fire > 0 && fire % 20 == 0;
-                    // `move_before_fall` skips the burn in lava itself; the lava scan here only keeps a mod from being asked there.
+                    // In lava `move_before_fall` skips the burn: the scan only spares mods the ask.
                     let asks_mods = burn_tick
                         && mod_api::__private::listened(
                             mod_api::HookId::EntityInvulnerabilityCheck,

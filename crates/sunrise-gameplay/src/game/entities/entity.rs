@@ -942,12 +942,7 @@ pub(in crate::game) struct ContactHurt {
     pub(in crate::game) after_pass: bool,
 }
 
-/// The [`InsideStep`]s of one vehicle walk, in order: a new one wherever
-/// `advanceStep` changes the step and an effect follows (a step that meets
-/// nothing the vehicle acts on is left out, as its flush adds nothing). It
-/// reads as the slice of this walk's steps; the steps past them are earlier
-/// walks', kept with their lists' room for the next walk
-/// ([`crate::game::ServerGame::reuse_inside_steps`]).
+/// One vehicle walk's [`InsideStep`]s in order; steps past them keep their lists' room for reuse.
 #[derive(Default)]
 pub(in crate::game) struct VehicleSteps {
     steps: Vec<InsideStep>,
@@ -1231,8 +1226,7 @@ impl crate::game::ServerGame<'_> {
         steps
     }
 
-    /// `EntityTickList.forEach` for boats: the joins of the boats there now, in
-    /// order, in the buffer the last tick handed back ([`Self::reuse_boat_order`]).
+    /// `EntityTickList.forEach` for boats: their joins now, in [`Self::reuse_boat_order`]'s buffer.
     pub(in crate::game) fn boat_tick_order(&self) -> Vec<sunrise_sim::join_seq::JoinSeq> {
         let mut buffers = self.server.vehicle_walk.take();
         let mut order = std::mem::take(&mut buffers.boat_order);
@@ -1249,7 +1243,7 @@ impl crate::game::ServerGame<'_> {
         self.server.vehicle_walk.set(buffers);
     }
 
-    /// Hands the steps of [`Self::vehicle_inside_steps`] back, each with its lists' room, for the next pass.
+    /// Hands [`Self::vehicle_inside_steps`]'s steps back, lists and all, for the next pass.
     pub(in crate::game) fn reuse_inside_steps(&self, steps: VehicleSteps) {
         let mut buffers = self.server.vehicle_walk.take();
         buffers.steps = steps.steps;

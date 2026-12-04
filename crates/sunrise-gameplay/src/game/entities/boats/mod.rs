@@ -100,9 +100,9 @@ impl crate::game::ServerGame<'_> {
         let mut round = self.native_tick_round();
         // A server player's boat is driven by its client (lan_vehicles.rs).
         let driven = self.guest_vehicles();
-        // EntityTickEvent.Post comes after `boat_server_passes`, before the next boat ticks (`ServerLevel.tickNonPassenger`).
+        // `EntityTickEvent.Post` follows `boat_server_passes`, before the next boat ticks.
         let order = self.boat_tick_order();
-        // A pass or a mod's hook may remove any boat: each is found again by its join, none skipped.
+        // A pass or a mod's hook may remove any boat: each is found again by its join.
         for &join in &order {
             let Some(mut i) = self.common.entities.boats.locate(join) else {
                 continue;
@@ -418,10 +418,7 @@ impl crate::game::ServerGame<'_> {
             _ => None,
         }
     }
-    /// `Entity.baseTick` on the server: a burning boat takes 1 fire damage
-    /// every 20 ticks (none in lava) and burns a tick down. Where the boat is
-    /// in the list afterwards (a hook in the hurt may have removed others), or
-    /// `None` when the fire broke it or a hook took it out of the list.
+    /// `Entity.baseTick`'s burn (1 every 20 ticks, none in lava): the boat's slot after, or `None`.
     pub(in crate::game::server_side) fn boat_fire_tick(&mut self, i: usize) -> Option<usize> {
         if self.common.entities.boats[i].fire_ticks <= 0 {
             return Some(i);
@@ -490,7 +487,7 @@ impl crate::game::ServerGame<'_> {
             i = match end {
                 PassEnd::At(at) => at,
                 PassEnd::Gone => return None,
-                // After a break, rain and the extinguish sound still run, from the boat as it broke.
+                // After a break, rain and the extinguish sound still run on the broken boat.
                 PassEnd::Broke {
                     mut random,
                     fire,
@@ -532,9 +529,7 @@ impl crate::game::ServerGame<'_> {
         });
         Some(i)
     }
-    /// One `applyAndClear` of [`Self::boat_fire_passes`] for the boat at `i`
-    /// (`join`): each of its `steps` in `InsideBlockEffectType` order, until
-    /// a hurt breaks it or a hook takes it out of the list.
+    /// One `applyAndClear` of [`Self::boat_fire_passes`]: `steps` in order, until the boat goes.
     fn boat_pass_steps(
         &mut self,
         mut i: usize,

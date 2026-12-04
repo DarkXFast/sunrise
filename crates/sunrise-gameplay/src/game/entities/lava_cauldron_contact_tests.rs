@@ -260,9 +260,7 @@ fn summon_burning_boat(game: &mut ServerGame<'_>) -> f64 {
     b.core.position.x
 }
 
-/// A guest's boat whose box ends at the face of a stone block at x + 1, with
-/// 100 moves logged (the cap); the guest then asks to move it a block into
-/// the stone and up. The log before the request, and where the boat was.
+/// A guest's boat at a stone face, 100 moves logged, asked a block into it: its log and start.
 fn full_log_boat_moved_into_stone(
     game: &mut ServerGame<'_>,
 ) -> (
@@ -595,7 +593,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!(b.fire_ticks, 19, "its fire burns down");
                 assert!(b.core.position.x > from, "it moves: {:?}", b.core.position);
             }
-            // The fire's hurt: the hook kills the earlier boat and cancels the hurt; the boat's tick goes on.
+            // The fire's hurt: the hook kills the earlier boat and cancels it; the tick goes on.
             "burning_boat_spared_after_a_hook_removes_an_earlier_one" => {
                 host_lan(game);
                 summon_birch_boat(game);
@@ -620,7 +618,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!((b.core.id, b.damage, b.fire_ticks), (boat, 0.0, 19));
                 assert_eq!(b.core.position.x, from);
             }
-            // A move `vehicle.move` made, then put back: logged (merging the first two at the cap), then dropped.
+            // A move `vehicle.move` made, put back: logged (the first two merge at cap), dropped.
             "driven_boat_full_log_blocked_move" => {
                 let (before, _) = full_log_boat_moved_into_stone(game);
                 let log = &game.entities.boats[0].recorded_moves;
