@@ -1281,7 +1281,9 @@ def run_leg(package, skip, number=None, count=None, only=None, binaries=None):
         # --no-fail-fast: a target with accepted known failures must not stop the targets after it.
         # Owner-approved stopgap; #2944 removes this when the legs run under 15 minutes.
         client_half = package == "sunrise-client" and count in (2, 2 * CLIENT_BATCHES)
-        command = ["cargo", "test", "-p", package, "--lib", *(["--bins", "--tests"] if package in INTEGRATION_TESTS else []), "--no-fail-fast"]
+        shard_features = ignored_shards.FEATURES.get(package, [])
+        command = ["cargo", "test", "-p", package, *(["--features", ",".join(shard_features)] if shard_features else []),
+                   "--lib", *(["--bins", "--tests"] if package in INTEGRATION_TESTS else []), "--no-fail-fast"]
         workspace = "."
         if only:
             targets = only[0]

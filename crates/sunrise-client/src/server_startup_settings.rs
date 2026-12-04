@@ -241,4 +241,15 @@ mod tests {
         assert_eq!(settings.parallel_tick, ParallelTickMode::On);
         assert_eq!(workers.count(), 3);
     }
+
+    /// A client-enabled binary started as a dedicated server reads them too, with or without extras.
+    #[cfg(feature = "client")]
+    #[test]
+    fn a_client_binary_run_as_a_server_reads_its_speed_ups_with_or_without_extras() {
+        let (_dir, path) = extras_folder();
+        let (settings, workers) = super::super::dedicated_settings(&path);
+        assert!(settings.no_ai && settings.agent_control);
+        assert_eq!(settings.parallel_tick, ParallelTickMode::On);
+        assert_eq!(workers, 3);
+    }
 }

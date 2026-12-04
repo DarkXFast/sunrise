@@ -1685,6 +1685,32 @@ const EXTRAS_SWITCHES: &[(&str, &str)] = &[
     ("SUNRISE_VISBUFFER", "1"),
 ];
 
+/// `SUNRISE_FLAT_DRAWS=0` turns flat draws off only with `sunrise-extras` (in a child process).
+#[test]
+#[ignore = "daily"]
+fn flat_draws_off_is_read_only_with_extras() {
+    const CHILD: &str = "SUNRISE_TEST_FLAT_DRAWS_OFF_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let name = concat!(module_path!(), "::flat_draws_off_is_read_only_with_extras");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                name.split_once("::").unwrap().1,
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, "1")
+            .env("SUNRISE_FLAT_DRAWS", "0")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the child with flat draws off failed");
+        return;
+    }
+    let on = crate::options_ui::sunrise_extras();
+    assert_eq!(super::flat::switch(), on.then_some(false));
+}
+
 /// Each reader takes its switch with `sunrise-extras` and ignores it without (in a child process, so no other test sees them).
 #[test]
 #[ignore = "daily"]

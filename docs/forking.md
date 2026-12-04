@@ -38,8 +38,8 @@ placeholder or an official-build promotion in the options screen.
 
 Some of Sunrise's own settings are not extras, so every build has them:
 - `sunrise-ctl` and agent control: `--control`, and No AI and Agent Control in `sunrise-extras.txt`
-  ([agent-control.md](agent-control.md)). A desktop build without the feature reads those two lines
-  of the file and no other, and never writes it; a server reads them in every build.
+  ([agent-control.md](agent-control.md)). A desktop build without the feature still reads and parses
+  the file but applies only those two lines, and never writes it; a server reads them in every build.
 - Parallel Tick and the worker settings (workers, battery mode), which are speed-ups, each off by
   default (Parallel Tick Off, the machine's worker count, battery mode off). A desktop build without
   the feature skips `sunrise-graphics.txt` and writes neither file, so it doesn't read or save them;
@@ -57,18 +57,19 @@ Some of Sunrise's own settings are not extras, so every build has them:
 | Extra | Where it lives | The gate |
 |---|---|---|
 | The "Start Sunrise from the launcher" screen of a game without its prepared files, with its Download button (`get_the_game` hook) | crate `sunrise-official` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
-| Sunrise Settings (Gameplay, Extras, AI Agent) and the pages Sunrise's own crates add (`Page::Added`) | `options_ui.rs` (`Page::Sunrise` and below), `extras_ui.rs`, `extras.rs`, `chat_options.rs`, `game/extras.rs` and `game/extras/`, `extras_hud.rs` | the Options screen shows vanilla's greyed Telemetry Data instead; the Mods button stays (`options_ui::sunrise_extras()`) |
+| Sunrise Settings (Gameplay, Extras, AI Agent) and the pages Sunrise's own crates add (`Page::Added`) | `options_ui.rs` (`Page::Sunrise` and below), `extras_ui.rs`, `extras.rs`, `chat_options.rs`, `game/extras.rs` and `game/extras/`, `extras_hud.rs` | the Options screen shows vanilla's greyed Telemetry Data instead, and the pause menu has no row for an added page; the Mods button stays (`options_ui::sunrise_extras()`) |
 | The Mods screen's Sunrise row (name, version, authors, licence, links) (`sunrise_platform::mod_rows`) | crate `sunrise-official` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable lists Minecraft and the mods only |
 | Auto-reconnect ([extras.md](extras.md)) | crate `sunrise-reconnect` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
 | Discord Rich Presence and its switch | crate `sunrise-discord` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
 | Play with Friends | hosting: `game/friends.rs`, `game/friends/screen.rs`; joining: crate `sunrise-friends` (`game`) | hosting: the `friends` feature (`game/friends_off.rs` stands in); joining: only the official executable registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The anonymous "I'm playing" ping | crate `sunrise-heartbeat` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The performance overlay (frames per second, frame times and their graph) and its Performance Overlay row on Sunrise Settings' Gameplay page | crate `sunrise-perf-overlay` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
-| Sunrise's own settings: `sunrise-extras.txt` (every extra, PvP & HUD, the shader pack key K; not No AI and Agent Control) and `sunrise-graphics.txt` (far terrain, TAA, FXAA, HDR, shader packs, culling, budgets) | `settings.rs` (`Settings::load` and `save`), `extras.rs` (`Extras::vanilla`), `graphics.rs` (`Graphics::vanilla_effective`) | none applies: each stays at its vanilla value whatever the file says, no renderer override takes effect even with a renderer-controls mod linked, no shader pack runs, vanilla's graphics backend is options.txt's `preferredGraphicsBackend`, and the files stay on disk byte for byte, never written, for a build with the extras (`tests/vanilla_settings.rs`) |
+| Sunrise's own settings: `sunrise-extras.txt` (every extra, PvP & HUD, the shader pack key K; not No AI and Agent Control) and `sunrise-graphics.txt` (TAA, FXAA, HDR, shader packs, culling, budgets) | `settings.rs` (`Settings::load` and `save`), `extras.rs` (`Extras::vanilla`), `graphics.rs` (`Graphics::vanilla_effective`) | none applies: each stays at its vanilla value whatever the file says, no renderer override takes effect even with a renderer-controls mod linked, no shader pack runs, vanilla's graphics backend is options.txt's `preferredGraphicsBackend`, and the files stay on disk byte for byte, never written, for a build with the extras (`tests/vanilla_settings.rs`); a settings store with a file of its own (`sunrise-<name>.txt`) still loads and saves (`tests/own_store_files.rs`) |
 | Sunrise's own commands: `--pregen`, the Pregeneration setting and a server's `sunrise-pregen` (`/pregen`) | `cut_layout/game.rs` (`run_with`), `sunrise-command` (`vanilla::set_sunrise_commands`), `dedicated/mod.rs` | none: `--pregen` is still parsed (`launch_options.rs`, which has no such feature), then cleared with a message, and `set_sunrise_commands` turns no command on |
 | Sunrise's switches: `SUNRISE_SHADER_PACK`, `SUNRISE_HDR_OUTPUT`, `SUNRISE_HDR_DISPLAY`, `SUNRISE_HDR_DEBUG`, `SUNRISE_HDR_FRAME`, `SUNRISE_FLAT_DRAWS`, `SUNRISE_VISBUFFER`, `SUNRISE_GPU_CULL`, `SUNRISE_RAY_TRACING`, `SUNRISE_RT_CHUNKS`, `SUNRISE_GRAPHICS_API`, `SUNRISE_OFFLINE_SKIN`, `SUNRISE_OFFLINE_SKIN_MODEL`, `SUNRISE_OFFLINE_CAPE` | `options_ui::extras_env` and `extras_env_os` (sunrise-client-render) | not read: the code that reads them is not compiled |
 | Sunrise's key (the shader pack toggle, K) | `extras.rs` (`KEYS`, `Extras::for_build`), `options_ui/layout.rs` (Key Binds), `shader_packs.rs` (`shader_pack_key_press`) | Key Binds lists no Sunrise key, Reset and Reset Keys bind none, and no key toggles a shader pack |
 | Renderer controls a renderer-controls mod sets (`apply_render_controls`) | `client_options_client.rs` | none takes effect |
+| A render distance past vanilla's 32 from `--render-distance` or `--radius` | `settings.rs` (`override_render_distance`) | capped at 32 |
 | A built-in mod's opt-in carried from Sunrise's own files (`legacy_enabled_from`) | `sunrise-mod-host` (`carry_legacy_builtin_opt_ins`) | none is carried |
 | An extra's setting through `sunrise-ctl` (`gpu-culling` with a value) | `game/runtime/control.rs` | refused; without a value it still reports |
 | Sunrise's pages through `sunrise-ctl options` (shader packs, extras, Sunrise Settings, agent; the mod platform's Mods pages stay open) | `game/runtime/control.rs`, `options_ui.rs` (`Page::is_vanilla`) | refused |
@@ -78,13 +79,13 @@ Credits & Attribution then says where the official build is (`sunrise.plain.offi
 The mod list (`sunrise-mods.txt`: which mods are on, and their keys) is the mod platform's, not an extra: every
 build that can load mods reads and writes it, with or without the feature.
 
-Shader packs and HDR are extras because they change the picture, like far terrain, TAA, FXAA and
+Shader packs and HDR are extras because they change the picture, like TAA, FXAA and
 Fullbright. A resource pack's core shaders (`assets/minecraft/shaders/core/`) are vanilla's own
 mechanism and still apply in a build without the feature.
 
 `options_ui::sunrise_extras()` is a constant, `cfg!(feature = "sunrise-extras")`: a build without the
-feature has no switch to turn the extras on, and the code that reads their files and switches is not
-compiled into it (`#[cfg(feature = "sunrise-extras")]`). `--pregen` is the exception: it is still
+feature has no switch to turn the extras on. The desktop's Extras files are gated through that constant,
+while the switches' readers `extras_env` and `extras_env_os` are gated by `#[cfg(feature = "sunrise-extras")]`. `--pregen` is the exception: it is still
 parsed (`launch_options.rs`) and then cleared with a message, and `set_sunrise_commands` turns no
 command on. Where a branch picks between
 the extra and vanilla's behaviour, both sides compile and the constant leaves only one in the game.

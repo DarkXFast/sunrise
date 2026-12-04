@@ -130,7 +130,8 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn the_frame_and_pack_switches_are_read_only_with_extras() {
-        if std::env::var_os("SUNRISE_HDR_FRAME").is_none() {
+        const CHILD: &str = "SUNRISE_TEST_FRAME_AND_PACK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
             let name = concat!(
                 module_path!(),
                 "::the_frame_and_pack_switches_are_read_only_with_extras"
@@ -143,6 +144,7 @@ mod tests {
                     "--test-threads",
                     "1",
                 ])
+                .env(CHILD, "1")
                 .env("SUNRISE_HDR_FRAME", "float")
                 .env("SUNRISE_SHADER_PACK", "pack.zip")
                 .status()

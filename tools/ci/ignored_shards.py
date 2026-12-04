@@ -61,6 +61,12 @@ PREPARE = {
     "sunrise-render-shaderpack": ["cargo", "build", "--locked", "--profile", "test", "-p", "sunrise-render-shaderpack",
                                   "--example", "shader_fuzz"],
 }
+# The features a package shard builds with beyond the package's defaults: the released game's `sunrise-extras`, without which its daily rows' switches do nothing.
+FEATURES = {
+    "sunrise-client-gameplay": ["sunrise-extras"],
+    "sunrise-client-render": ["sunrise-extras"],
+    "sunrise-gameplay": ["sunrise-extras"],
+}
 # A package too big for one test process's memory runs as several legs, `PACKAGE#NofM` (tools/ci/ignored_tests.py
 # gives each test to exactly one leg). sunrise-client's single process was killed (signal 9) on three main runs;
 # after the gameplay split it still holds ~4,437 tests (4,114 ignored game-boot/resource tests), so it keeps 2 legs,

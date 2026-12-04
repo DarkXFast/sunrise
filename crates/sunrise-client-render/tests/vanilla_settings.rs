@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 
 use sunrise_client_render::{
     extras::{self, Extras},
-    graphics::{self, Graphics, GraphicsApi},
+    graphics::{self, Graphics, GraphicsApi, HdrMode},
     mod_list::{self, ModList},
     settings::Settings,
 };
@@ -43,6 +43,7 @@ fn every_graphic_changed() -> Graphics {
     g.taa = !g.taa;
     g.resolution_scale = 50;
     g.hdr_lighting = !g.hdr_lighting;
+    g.hdr = HdrMode::On;
     g.translucent_batching = !g.translucent_batching;
     g.api = GraphicsApi::Dx12;
     g.shader_pack = "pack.zip".to_owned();
@@ -189,6 +190,7 @@ fn an_extras_build_applies_both_files() {
         (g.api, g.shader_pack.as_str()),
         (GraphicsApi::Dx12, "pack.zip")
     );
+    assert_eq!(g.hdr, HdrMode::On, "HDR Output did not apply");
     settings.apply_render_override_gate(false);
     assert_eq!(settings.sunrise.shader_pack, "pack.zip");
     assert_eq!(settings.sunrise.taa, Graphics::default().taa);

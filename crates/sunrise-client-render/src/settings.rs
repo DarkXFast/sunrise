@@ -292,7 +292,7 @@ impl Settings {
         // The settings stores of the crates above the engine: their lines of `sunrise-extras.txt`
         // and `sunrise-graphics.txt`, or of their own files (docs/layers.md, "Platform
         // registries"). First, as the graphics settings below may be saved again with them.
-        sunrise_hooks::settings::engine::load(&mut |file| match own {
+        sunrise_hooks::settings::engine::load(&mut |file| match path.parent() {
             _ if file == crate::extras::FILE => Some(extras_text.clone()),
             _ if file == crate::graphics::FILE => graphics_text.clone(),
             Some(dir) => sunrise_hooks::settings::engine::read(&dir.join(file))
@@ -677,6 +677,14 @@ impl Settings {
         self.render_distance_saved = value;
         self.render_distance_edited = true;
     }
+    /// `--render-distance` and `--radius`: past vanilla's 32 only in a build with `sunrise-extras`.
+    pub fn override_render_distance(&mut self, distance: i32) {
+        self.render_distance = if crate::options_ui::sunrise_extras() {
+            distance
+        } else {
+            distance.min(crate::options_ui::VANILLA_MAX_RENDER_DISTANCE)
+        };
+    }
     /// Pure state update for the startup effective-mod gate (no process-global side effects).
     pub fn gate_render_overrides(&mut self, active: bool) {
         // Without `sunrise-extras` no renderer override applies, even with a renderer-controls mod.
@@ -726,6 +734,9 @@ impl Settings {
                 preserved.save(dir);
             }
             self.extras.save(dir);
+        }
+        // Every build saves the stores with files of their own.
+        if let Some(dir) = path.parent() {
             for (file, e) in sunrise_hooks::settings::engine::save_own(
                 dir,
                 &[crate::extras::FILE, crate::graphics::FILE],
@@ -968,6 +979,19 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_render_distance_option_passes_32_only_with_extras() {
+        let mut s = Settings::default();
+        s.override_render_distance(64);
+        let cap = if crate::options_ui::sunrise_extras() {
+            64
+        } else {
+            32
+        };
+        assert_eq!(s.render_distance, cap);
+        s.override_render_distance(12);
+        assert_eq!(s.render_distance, 12);
+    }
     #[test]
     fn the_narrator_reads_its_status_and_the_voice_under_master() {
         let s = Settings::parse("narrator:2\nsoundCategory_master:0.5\nsoundCategory_voice:0.5\n");

@@ -33,7 +33,7 @@ extras stay out of the way of other input and options work.
 `sunrise-graphics.txt`. `options.txt` is untouched, so a vanilla client can share
 the folder. Unknown or broken lines fall back to the defaults.
 A game built without the `sunrise-extras` feature keeps every extra off whatever the file says:
-- on the desktop it reads only the No AI and Agent Control lines, which every build has
+- on the desktop it still reads and parses the file but applies only the No AI and Agent Control lines, which every build has
   ([agent-control.md](agent-control.md)), skips `sunrise-graphics.txt`, and writes neither file;
 - a dedicated server reads both files in every build, for its own settings (No AI, Agent Control,
   the worker settings) and the settings stores registered with it ([forking.md](forking.md)).

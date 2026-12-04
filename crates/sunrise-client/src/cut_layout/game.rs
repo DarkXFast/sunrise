@@ -41,7 +41,6 @@ mod pack_tag_id_frame_tests;
 #[cfg(test)]
 #[path = "game/modding/quiet_write_tests.rs"]
 mod quiet_write_tests;
-#[cfg(any(test, not(feature = "client")))]
 #[path = "../server_startup_settings.rs"]
 mod server_startup_settings;
 #[cfg(any(test, feature = "client"))]
@@ -491,6 +490,13 @@ fn dedicated_services() -> dedicated::Services {
     }
 }
 
+/// A dedicated server's settings and worker count, by its role: a server build's reading, extras or not.
+#[cfg(feature = "client")]
+fn dedicated_settings(path: &std::path::Path) -> (sunrise_level::sim_settings::SimSettings, usize) {
+    let (settings, workers) = server_startup_settings::load(path);
+    (settings, workers.count())
+}
+
 pub(crate) fn run_with(
     options: Options,
     native: sunrise_mod_package::runtime::Runtime,
@@ -853,18 +859,15 @@ pub(crate) fn run_with(
     };
     let prepared_root = root.prepared().to_path_buf();
     #[cfg(feature = "client")]
-    let settings = early_settings.sim_settings();
+    let (settings, workers) = dedicated_settings(&sunrise_gameplay_common::game::options_path());
     #[cfg(not(feature = "client"))]
-    let settings = early_settings;
+    let (settings, workers) = (early_settings, workers.count());
     let (resources, pack) = load_resources_server(
         root,
         data_packs(&options.mods),
         &vanilla_root,
         &settings,
-        #[cfg(feature = "client")]
-        early_settings.sunrise.worker_threads(),
-        #[cfg(not(feature = "client"))]
-        workers.count(),
+        workers,
         started,
         &options.mods,
         &Progress::new(),

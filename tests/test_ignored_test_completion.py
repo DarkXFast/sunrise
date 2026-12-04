@@ -485,6 +485,16 @@ class IgnoredTests(unittest.TestCase):
                           "--no-fail-fast"])
         self.assertEqual(command[command.index("--") + 1:], ["--ignored", "--exact", "--test-threads=4", "a", "b"])
 
+    def test_a_shard_builds_its_packages_listed_features(self):
+        output = target(1, "test hdr::slow ... ok\n", summary(passed=1))
+        with patch.object(ignored_tests.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)) as execute, \
+                patch.object(ignored_tests, "listed_entries", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            ignored_tests.run("sunrise-client-gameplay", [])
+        command = execute.call_args.args[0][LIMIT:]
+        self.assertEqual(command[:command.index("--")],
+                         ["cargo", "test", "-p", "sunrise-client-gameplay", "--features", "sunrise-extras", "--lib",
+                          "--no-fail-fast"])
+
     def test_the_daily_rows_leg_runs_its_workspaces_groups(self):
         rows = [ignored_tests.Row("sunrise-relay", "a", "test:tunnel", "daily", "daily-sunrise-relay.txt", "slow")]
         _, execute, _, _ = self.daily_main(["daily-rows"], rows, lambda package, skip, only, binaries: {only[1][0]: True})
