@@ -120,6 +120,11 @@ fn a_dedicated_launch_reads_its_settings_once() {
     let started = Instant::now();
     let mut stopped = false;
     loop {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the launch did not end in time:\n{}",
+            log.join("\n")
+        );
         match read.recv_timeout(LIMIT.saturating_sub(started.elapsed())) {
             Ok(line) => {
                 // The console's `stop` ends the server as vanilla's does, so `run_with` returns.

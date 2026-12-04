@@ -74,6 +74,13 @@ NO_EXTRAS = {
     "sunrise-client": (["client", "audio"], {"lib": [
         "entry::startup_role_tests::a_dedicated_launch_reads_its_settings_once",
     ]}),
+    "sunrise-client-gameplay": (["client"], {"lib": [
+        "game::client_side::native_shaders::tests::the_frame_and_pack_switches_are_read_only_with_extras",
+    ]}),
+    "sunrise-client-render": ([], {"lib": [
+        "gfx::tests::flat_draws_off_is_read_only_with_extras",
+        "gfx::tests::sunrise_switches_are_read_only_with_extras",
+    ]}),
 }
 # A package too big for one test process's memory runs as several legs, `PACKAGE#NofM` (tools/ci/ignored_tests.py
 # gives each test to exactly one leg). sunrise-client's single process was killed (signal 9) on three main runs;

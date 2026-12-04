@@ -1290,7 +1290,8 @@ def run_leg(package, skip, number=None, count=None, only=None, binaries=None, fe
             targets = only[0]
             # A package runs from its own workspace, against its own lockfile.
             workspace = ignored_shards.workspace_members()[package][1]
-            build = ["--no-default-features", "--features", ",".join(features)] if features is not None else \
+            build = ["--no-default-features", *(["--features", ",".join(features)] if features else [])] \
+                if features is not None else \
                 (["--features", ",".join(found)] if (found := workspace_features(workspace).get(package, [])) else [])
             # --no-fail-fast: the package's targets share one cargo run, and a failing one must not stop the targets
             # after it (their rows would read as tests that no longer run).

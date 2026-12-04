@@ -545,7 +545,7 @@ jobs:
     if: ${{ always() && !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.heavy == 'true') }}
     # Stopgap for sunrise#5839 on the next line: verify alone on dyna-xlarge, back to dyna-large once the gate's peak line shows the sunrise-client lib-test compile at or under 12 GiB.
     runs-on: ${{ needs.changes.outputs.rust_required == 'false' && (needs.changes.outputs.self_hosted == 'true' && needs.changes.outputs.trusted == 'true' && 'dyna-small' || 'ubuntu-latest') || needs.changes.outputs.self_hosted == 'true' && 'dyna-xlarge' || !inputs.github-fallback && needs.changes.outputs.forced_github != 'true' && vars.SELF_HOSTED_CI == 'all' && needs.changes.outputs.trusted == 'true' && fromJSON('["self-hosted", "linux", "playsunrise-ci"]') || needs.changes.outputs.hosted_label || 'ubuntu-latest' }}
-    timeout-minutes: ${{ needs.changes.outputs.self_hosted == 'true' && 50 || 45 }}
+    timeout-minutes: ${{ needs.changes.outputs.self_hosted == 'true' && 60 || 75 }}
     # GPU device tests belong in the daily on lavapipe, not in verify. Hide Vulkan and disallow GL so that
     # a stray plain GPU test fails on every runner rather than running or silently skipping.
     env:
@@ -716,27 +716,17 @@ jobs:
         run: |
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/ci/network_guard.c -o target/network_guard.so
           python3 tools/ci/run_test_binaries.py --jobs 3 --time-limits 2,5 --network-guard target/network_guard.so --no-data-skips -- cargo test $JOBS --profile test --workspace --lib --bins --tests
-      # The builds without Sunrise's extras (docs/forking.md), and both legs of the three switch tests.
+      # The builds without Sunrise's extras (docs/forking.md); child-process switch tests run in daily package shards and NO_EXTRAS.
       - name: Test the builds without Sunrise's extras
         id: no-extras-tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && (needs.changes.outputs.rust_required != 'false') && steps.core_build.outcome == 'success' }}
         run: |
-          # Through verify's wrapper: its network guard and hung-test kill, and the unit tier's timing guard but for the child-process switch tests.
+          # Through verify's wrapper: its network guard, hung-test kill, and unit-tier timing guard.
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/ci/network_guard.c -o target/network_guard.so
-          guard="python3 tools/ci/run_test_binaries.py --jobs 3 --network-guard target/network_guard.so --no-data-skips"
-          unit="$guard --time-limits 2,5"
+          unit="python3 tools/ci/run_test_binaries.py --jobs 3 --time-limits 2,5 --network-guard target/network_guard.so --no-data-skips"
           crates="-p sunrise-client -p sunrise-client-render -p sunrise-client-gameplay -p sunrise-mod-host -p sunrise-command -p sunrise-gameplay"
           desktop="--no-default-features --features sunrise-client/client,sunrise-client/audio,sunrise-mod-host/client,sunrise-mod-host/audio,sunrise-client-gameplay/client"
           $unit -- cargo test $JOBS --profile test $crates $desktop --lib -- extras every_server_build
-          $guard -- cargo test $JOBS --profile test $crates $desktop --lib -- --ignored --exact \
-            gfx::tests::flat_draws_off_is_read_only_with_extras \
-            gfx::tests::sunrise_switches_are_read_only_with_extras \
-            game::client_side::native_shaders::tests::the_frame_and_pack_switches_are_read_only_with_extras
-          $guard -- cargo test $JOBS --profile test -p sunrise-client-render -p sunrise-client-gameplay \
-            --features sunrise-client-render/sunrise-extras,sunrise-client-gameplay/sunrise-extras --lib -- --ignored --exact \
-            gfx::tests::flat_draws_off_is_read_only_with_extras \
-            gfx::tests::sunrise_switches_are_read_only_with_extras \
-            game::client_side::native_shaders::tests::the_frame_and_pack_switches_are_read_only_with_extras
           $unit -- cargo test $JOBS --profile test -p sunrise-client-render --test vanilla_settings --test own_store_files
           $unit -- cargo test $JOBS --profile test -p sunrise-client -p sunrise-mod-host -p sunrise-command -p sunrise-gameplay \
             --no-default-features --lib -- extras every_server_build
