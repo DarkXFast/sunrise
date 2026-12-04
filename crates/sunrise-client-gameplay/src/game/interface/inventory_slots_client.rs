@@ -95,18 +95,28 @@ impl crate::game::ClientGame<'_> {
                 Some(BlockEntity::Chest(_)) if self.draw_machine_screen(batch, ox, oy) => {}
                 Some(BlockEntity::Chest(_)) => self.draw_chest_screen(batch, ox, oy),
                 Some(BlockEntity::Furnace(f)) => {
-                    let (tex, key, fallback) = match f.kind {
-                        sunrise_level::containers::FurnaceKind::Furnace => {
-                            ("gui/container/furnace", "container.furnace", "Furnace")
-                        }
+                    let (tex, lit_sprite, burn_sprite, key, fallback) = match f.kind {
+                        sunrise_level::containers::FurnaceKind::Furnace => (
+                            "gui/container/furnace",
+                            "container/furnace/lit_progress",
+                            "container/furnace/burn_progress",
+                            "container.furnace",
+                            "Furnace",
+                        ),
                         sunrise_level::containers::FurnaceKind::BlastFurnace => (
                             "gui/container/blast_furnace",
+                            "container/blast_furnace/lit_progress",
+                            "container/blast_furnace/burn_progress",
                             "container.blast_furnace",
                             "Blast Furnace",
                         ),
-                        sunrise_level::containers::FurnaceKind::Smoker => {
-                            ("gui/container/smoker", "container.smoker", "Smoker")
-                        }
+                        sunrise_level::containers::FurnaceKind::Smoker => (
+                            "gui/container/smoker",
+                            "container/smoker/lit_progress",
+                            "container/smoker/burn_progress",
+                            "container.smoker",
+                            "Smoker",
+                        ),
                     };
                     batch.sprite_region(atlas, tex, [ox, oy, 176.0, 166.0], 256.0, 256.0);
                     self.draw_screen_phase(
@@ -140,7 +150,7 @@ impl crate::game::ClientGame<'_> {
                         let h = (lit * 13.0).ceil() + 1.0;
                         batch.sprite_sub(
                             atlas,
-                            "container/furnace/lit_progress",
+                            lit_sprite,
                             [14.0, 14.0],
                             [0.0, 14.0 - h, 14.0, h],
                             [ox + 56.0, oy + 36.0 + 14.0 - h],
@@ -152,7 +162,7 @@ impl crate::game::ClientGame<'_> {
                         let w = (burn * 24.0).ceil();
                         batch.sprite_sub(
                             atlas,
-                            "container/furnace/burn_progress",
+                            burn_sprite,
                             [24.0, 16.0],
                             [0.0, 0.0, w, 16.0],
                             [ox + 79.0, oy + 34.0],

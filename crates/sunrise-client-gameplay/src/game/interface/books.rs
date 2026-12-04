@@ -1238,7 +1238,7 @@ impl ClientGame<'_> {
                     let rect = [left + x, top + 157.0, 23.0, 13.0];
                     let is_hovered = hover(rect[0], rect[1], rect[2], rect[3]);
                     let label = Text::translate(key, &[]);
-                    match widgets::with_native_action(tag, || {
+                    let resolved = match widgets::with_native_action(tag, || {
                         widgets::resolve_engine_widget(widgets::EngineWidgetInput {
                             bucket: widgets::WidgetBucket::Button,
                             rect,
@@ -1250,44 +1250,26 @@ impl ClientGame<'_> {
                             tab_order_group: 0,
                         })
                     }) {
-                        widgets::ResolvedEngineWidget::Skip => {}
+                        widgets::ResolvedEngineWidget::Skip => None,
                         widgets::ResolvedEngineWidget::Unchanged => {
-                            let sprite = if is_hovered {
-                                format!("widget/{name}_highlighted")
-                            } else {
-                                format!("widget/{name}")
-                            };
-                            sunrise_client::ui::nine_slice(
-                                batch,
-                                atlas,
-                                &sprite,
-                                rect[0],
-                                rect[1],
-                                rect[2],
-                                rect[3],
-                                u32::MAX,
-                            );
+                            Some((is_hovered, rect, u32::MAX))
                         }
                         widgets::ResolvedEngineWidget::Draw(props) => {
                             let lit = props
                                 .override_render_highlighted_sprite
                                 .unwrap_or(props.active && props.hovered);
-                            let sprite = if lit {
-                                format!("widget/{name}_highlighted")
-                            } else {
-                                format!("widget/{name}")
-                            };
-                            let tint = widgets::white_abgr_alpha(props.alpha);
-                            batch.sprite_scaled(
-                                atlas,
-                                &sprite,
-                                props.rect[0],
-                                props.rect[1],
-                                props.rect[2],
-                                props.rect[3],
-                                tint,
-                            );
+                            Some((lit, props.rect, widgets::white_abgr_alpha(props.alpha)))
                         }
+                    };
+                    if let Some((lit, r, tint)) = resolved {
+                        let sprite = if lit {
+                            format!("widget/{name}_highlighted")
+                        } else {
+                            format!("widget/{name}")
+                        };
+                        sunrise_client::ui::nine_slice(
+                            batch, atlas, &sprite, r[0], r[1], r[2], r[3], tint,
+                        );
                     }
                 }
             }

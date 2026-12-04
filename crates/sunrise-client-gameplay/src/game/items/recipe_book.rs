@@ -2062,39 +2062,33 @@ impl crate::game::ClientGame<'_> {
                 },
             )
         });
-        match resolved {
-            sunrise_client::widgets::ResolvedEngineWidget::Skip => {}
+        let draw = match resolved {
+            sunrise_client::widgets::ResolvedEngineWidget::Skip => None,
             sunrise_client::widgets::ResolvedEngineWidget::Unchanged => {
-                sunrise_client::ui::nine_slice(
-                    batch,
-                    &self.client.gui.atlas,
-                    &sprite(if hover {
-                        "button_highlighted"
-                    } else {
-                        "button"
-                    }),
-                    bx,
-                    by,
-                    20.0,
-                    18.0,
-                    u32::MAX,
-                );
+                Some((hover, [bx, by, 20.0, 18.0], u32::MAX))
             }
             sunrise_client::widgets::ResolvedEngineWidget::Draw(props) => {
                 let lit = props
                     .override_render_highlighted_sprite
                     .unwrap_or(props.active && props.hovered);
-                let tint = sunrise_client::widgets::white_abgr_alpha(props.alpha);
-                batch.sprite_scaled(
-                    &self.client.gui.atlas,
-                    &sprite(if lit { "button_highlighted" } else { "button" }),
-                    props.rect[0],
-                    props.rect[1],
-                    props.rect[2],
-                    props.rect[3],
-                    tint,
-                );
+                Some((
+                    lit,
+                    props.rect,
+                    sunrise_client::widgets::white_abgr_alpha(props.alpha),
+                ))
             }
+        };
+        if let Some((lit, r, tint)) = draw {
+            sunrise_client::ui::nine_slice(
+                batch,
+                &self.client.gui.atlas,
+                &sprite(if lit { "button_highlighted" } else { "button" }),
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                tint,
+            );
         }
     }
 
