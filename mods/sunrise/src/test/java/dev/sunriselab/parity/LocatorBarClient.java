@@ -105,8 +105,10 @@ import net.minecraft.world.phys.Vec3;
  * {@code chat on|off} (whether the system chat each player receives is
  * recorded too, as component JSON), {@code state on|off} (whether each player
  * also records what the server changes about it: its game mode, teleports,
- * motion, inventory slots, effects and death) and {@code end}, which writes each
- * player's lines to OUT. {@code boats on|off} records boat paddle metadata;
+ * motion, inventory slots, effects and death), {@code teleport-bits on|off} (each
+ * teleport's raw position, movement and rotation bits with its relative set) and
+ * {@code respawn-bits on|off} (each respawn's dimension and the data it keeps), and
+ * {@code end}, which writes each player's lines to OUT. {@code boats on|off} records boat paddle metadata;
  * {@code boat-damage on|off} records boat spawn, {@code VehicleEntity.DATA_ID_DAMAGE} updates and removal;
  * {@code hooks on|off} records the entity a fishing bobber hooks, by type;
  * {@code paddle NAME LEFT RIGHT} sends the two boolean paddle states;
@@ -136,6 +138,7 @@ public final class LocatorBarClient {
     /** {@code mounts on}: teleports, passenger lists and other entities' effects in full, for a mount's packets. */
     private static volatile boolean mounts;
     private static volatile boolean teleportBits;
+    private static volatile boolean respawnBits;
     private static volatile boolean sounds;
     private static volatile boolean gameEvents;
     private static volatile boolean events;
@@ -294,6 +297,7 @@ public final class LocatorBarClient {
                             Boolean.parseBoolean(sides[0]), Boolean.parseBoolean(sides[1])));
                     }
                     case "teleport-bits" -> teleportBits = w[1].equals("on");
+                    case "respawn-bits" -> respawnBits = w[1].equals("on");
                     case "state" -> state = w[1].equals("on");
                     case "sounds" -> sounds = w[1].equals("on");
                     case "game-events" -> gameEvents = w[1].equals("on");
@@ -1012,7 +1016,10 @@ if (ownPoses && p instanceof net.minecraft.network.protocol.game.ClientboundSetE
                             if (who != null && players) record("remove " + who);
                         });
                     } else if (p instanceof net.minecraft.network.protocol.game.ClientboundRespawnPacket rs) {
-                        if (players) record("respawn " + rs.commonPlayerSpawnInfo().dimension().identifier());
+                        if (players) {
+                            record("respawn " + rs.commonPlayerSpawnInfo().dimension().identifier()
+                                + (respawnBits ? " keep " + rs.dataToKeep() : ""));
+                        }
                         seen.clear();
                     } else if (p instanceof ClientboundTrackedWaypointPacket) {
                         record(waypoint(r.payload));
@@ -1068,12 +1075,19 @@ if (ownPoses && p instanceof net.minecraft.network.protocol.game.ClientboundSetE
                         Vec3 at = position.position();
                         if (teleportBits) {
                             PositionMoveRotation c = t.change();
+                            String relatives = java.util.Arrays.stream(net.minecraft.world.entity.Relative.values())
+                                .filter(t.relatives()::contains).map(Enum::name)
+                                .collect(java.util.stream.Collectors.joining(","));
                             record(String.format(java.util.Locale.ROOT,
-                                "teleport-bits %016x %016x %016x %08x %08x",
+                                "teleport-bits %016x %016x %016x %016x %016x %016x %08x %08x relatives %s",
                                 Double.doubleToRawLongBits(c.position().x),
                                 Double.doubleToRawLongBits(c.position().y),
                                 Double.doubleToRawLongBits(c.position().z),
-                                Float.floatToRawIntBits(c.yRot()), Float.floatToRawIntBits(c.xRot())));
+                                Double.doubleToRawLongBits(c.deltaMovement().x),
+                                Double.doubleToRawLongBits(c.deltaMovement().y),
+                                Double.doubleToRawLongBits(c.deltaMovement().z),
+                                Float.floatToRawIntBits(c.yRot()), Float.floatToRawIntBits(c.xRot()),
+                                relatives.isEmpty() ? "none" : relatives));
                         }
                         if (state && mounts) {
                             // The packet as sent: exact numbers, its relative flags in their declared order.
