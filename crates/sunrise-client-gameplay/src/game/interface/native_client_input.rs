@@ -364,4 +364,95 @@ mod tests {
             });
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn injected_f2_queues_a_screenshot_with_chat_open() {
+        use crate::game::native_entity_refs::tests::{test_window, with_client_game};
+        use mod_api::{ClientModifiers, KeyAction};
+        use sunrise_protocol::connection::Pipe;
+
+        const FRESH: &str = "SUNRISE_TOUCH_F2_FRESH_CASE";
+        if sunrise_gameplay_common::game::test_fixtures::run_fresh_cases_with_env(
+            "game::client_side::native_client_input::tests::injected_f2_queues_a_screenshot_with_chat_open",
+            FRESH,
+            &["f2"],
+            1,
+            &[("WGPU_BACKEND", "vulkan")],
+        ) {
+            return;
+        }
+        with_client_game(|game| {
+            // A renderer records the capture request: without one,
+            // `take_screenshot` returns early and nothing is observable.
+            let (_event_loop, window) = test_window([854, 480]);
+            game.common.options.offscreen = true;
+            game.client.settings.sunrise.api = sunrise_client::graphics::GraphicsApi::Vulkan;
+            let renderer = game.new_renderer(window.clone()).unwrap();
+            game.set_renderer(renderer);
+            game.client.window.0 = Some(window.clone());
+
+            // A consuming screen open: the chat screen would swallow an F2
+            // that reached it, so the screenshot must fire before the screen.
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "TouchF2Test").unwrap();
+            let remote = game.client.remote.as_mut().unwrap();
+            remote.joined = true;
+            remote.has_logical_player = true;
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                sunrise_core::geometry::Vec3::ZERO,
+            ));
+            game.client.screen = super::super::Screen::Playing;
+            game.open_chat_method("");
+            assert!(game.client.screen == super::super::Screen::Chat);
+
+            // The touch keyboard's F2 arrives through the production injection
+            // entry point, not a window event.
+            assert!(game.inject_key("key.keyboard.f2", KeyAction::Press, ClientModifiers::new(0)));
+            assert!(
+                game.client
+                    .renderer
+                    .0
+                    .as_ref()
+                    .unwrap()
+                    .screenshot
+                    .is_some(),
+                "injected F2 did not queue a screenshot"
+            );
+            assert!(
+                !game.client.chat_ui.screenshot_messages.is_empty(),
+                "injected F2 did not report a screenshot"
+            );
+            let queued = game
+                .client
+                .renderer
+                .0
+                .as_ref()
+                .unwrap()
+                .screenshot
+                .as_ref()
+                .unwrap()
+                .path
+                .clone();
+            // Releasing the key must not take another screenshot.
+            assert!(game.inject_key(
+                "key.keyboard.f2",
+                KeyAction::Release,
+                ClientModifiers::new(0)
+            ));
+            assert_eq!(
+                game.client
+                    .renderer
+                    .0
+                    .as_ref()
+                    .unwrap()
+                    .screenshot
+                    .as_ref()
+                    .unwrap()
+                    .path,
+                queued
+            );
+        });
+    }
 }
