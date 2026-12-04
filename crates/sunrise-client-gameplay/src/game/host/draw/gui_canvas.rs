@@ -7,7 +7,7 @@ use mod_api::{
     GuiSpriteRegion, GuiVertex, ItemStack, Text, TextLayoutSize, TextLayoutSpec, TextMeshRef,
 };
 use sunrise_client::{
-    hud::{GuiSprite, HudAtlas, HudBatch},
+    hud::{Blend as HudBlend, EndPortalFill, GuiSprite, HudAtlas, HudBatch},
     hud_layout::{
         Blend, IDENTITY, Pose, PoseOp, ResolvedGuiQuad, abgr, paint_fill_gradient,
         paint_player_face, pose_apply, pose_point,
@@ -488,6 +488,15 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
         self.paint(|batch, atlas| paint_fill_gradient(batch, atlas, rect, top, bottom))
     }
 
+    fn end_portal(&mut self, rect: [f32; 4]) -> Result<(), GuiDrawError> {
+        rect_end(rect)?;
+        let fill = self
+            .game
+            .ok_or(GuiDrawError::Unavailable)?
+            .end_portal_fill();
+        self.paint(|batch, atlas| paint_end_portal(batch, atlas, rect, fill))
+    }
+
     fn triangles(&mut self, triangles: &[[GuiVertex; 3]]) -> Result<(), GuiDrawError> {
         // `paint` refuses a corner that is not finite once posed, the identity pose included.
         self.paint(|batch, atlas| {
@@ -807,12 +816,34 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
     }
 }
 
+/// `fill(RenderPipelines.END_PORTAL, ...)`: the sorted `rect` as one quad of the End portal
+/// blend, over the batch's `fill` textures and time.
+fn paint_end_portal(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    rect @ [x, y, ..]: [f32; 4],
+    fill: EndPortalFill,
+) {
+    let [x1, y1] = [x + rect[2], y + rect[3]];
+    let start = batch.vertices.len();
+    batch.fill(
+        atlas,
+        x.min(x1),
+        y.min(y1),
+        (x1 - x).abs(),
+        (y1 - y).abs(),
+        u32::MAX,
+    );
+    batch.blend_since(start, HudBlend::EndPortal);
+    batch.end_portal = fill;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use sunrise_assets::resource_source::ResourceSource;
-    use sunrise_client::hud::{Blend as HudBlend, Rect};
+    use sunrise_client::hud::Rect;
 
     /// The multiply rounds to the nearest byte for every pair of channels, and white is neutral.
     #[test]
@@ -1452,6 +1483,44 @@ mod tests {
             [(0..24, Some([0.0; 4]))]
         );
         assert!(batch.blends.is_empty());
+    }
+
+    /// `WinScreen`'s `fill(RenderPipelines.END_PORTAL, ...)`: a sorted rectangle is one quad
+    /// of the End portal blend with the fill's textures and time; with no game it is refused.
+    #[test]
+    fn end_portal_fills_the_sorted_rectangle_in_the_end_portal_blend() {
+        let atlas = HudAtlas::build(&ResourceSource::directory(
+            "/nonexistent/sunrise-test-assets".into(),
+        ))
+        .unwrap();
+        let fill = EndPortalFill {
+            sprites: [[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]],
+            game_time: 0.25,
+        };
+        let mut batch = HudBatch::scratch([320, 240]);
+        paint_end_portal(&mut batch, &atlas, [30.0, 20.0, -20.0, -10.0], fill);
+        assert_eq!(batch.vertices.len(), 6);
+        let (min, max) = ([10.0, 10.0], [30.0, 20.0]);
+        assert!(batch.vertices.iter().all(|v| {
+            (0..2).all(|i| v.pos[i] == min[i] || v.pos[i] == max[i]) && v.color == u32::MAX
+        }));
+        assert_eq!(batch.blends, [(0..6, HudBlend::EndPortal)]);
+        assert_eq!(batch.end_portal, fill);
+
+        let mut batch = HudBatch::scratch([320, 240]);
+        GameGuiCanvas::draw(&mut batch, &atlas, None, None, &mut |root| {
+            assert_eq!(
+                root.end_portal([f32::NAN, 0.0, 8.0, 8.0]),
+                Err(GuiDrawError::NotFinite)
+            );
+            assert_eq!(
+                root.end_portal([0.0, 0.0, 8.0, 8.0]),
+                Err(GuiDrawError::Unavailable)
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(batch.vertices.is_empty() && batch.blends.is_empty());
     }
 
     #[test]
