@@ -1543,20 +1543,16 @@ impl crate::game::ServerGame<'_> {
         slot: usize,
         index: &mut CartIndex,
     ) -> bool {
+        // `OldMinecartBehavior`'s move applies block effects, the sensing blocks too.
         if !self.minecart_improvements() {
-            return self.move_cart(c, delta, None);
+            return self.move_cart(c, delta, Some(slot));
         }
-        let (from, to) = (c.core.position, c.core.position.add_vector(delta));
-        let wanted = if c.stuck.length_squared() > 1.0e-7 {
-            delta.multiply(c.stuck)
-        } else {
-            delta
-        };
-        if !self.move_cart(c, delta, None) {
+        let to = c.core.position.add_vector(delta);
+        let (moved, vertical) = self.move_cart_colliding(c, delta, None);
+        if !moved {
             return false;
         }
-        // `Entity.move`'s verticalCollision: the move's Y fell short.
-        let collided = c.ground.horizontal_collision || c.core.position.y != from.y + wanted.y;
+        let collided = c.ground.horizontal_collision || vertical;
         let mut go_on = false;
         if !self.with_ticked_cart_row(c, slot, |game, i| {
             go_on = game.push_and_pickup_new(i, collided, index);

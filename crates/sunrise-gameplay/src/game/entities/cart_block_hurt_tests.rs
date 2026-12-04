@@ -628,6 +628,8 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
             game.summon_with_nbt("minecraft:minecart", at, "{}")
                 .unwrap()
                 .expect("summon the cart");
+            // Taken damage: the lava of its move's own pass breaks it, so pass 2 never runs.
+            game.entities.carts.update(0, |c| c.damage = 10.0);
             game.tick_carts();
             assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
             let wire = game.world.block(x + 1, y, z);

@@ -9,6 +9,18 @@ impl ServerGame<'_> {
     /// among them (`CollisionGetter.borderCollision`, asked for every entity). `sense` is the
     /// cart's slot when an `OldMinecartBehavior` pass here senses blocks.
     pub fn move_cart(&mut self, c: &mut Minecart, delta: Vec3, sense: Option<usize>) -> bool {
+        self.move_cart_colliding(c, delta, sense).0
+    }
+    /// [`Self::move_cart`], and whether the move's Y was cut short
+    /// (`Entity.move`'s `verticalCollision`, on the move the gate and the
+    /// stuck multiplier left).
+    pub(in crate::game::server_side) fn move_cart_colliding(
+        &mut self,
+        c: &mut Minecart,
+        delta: Vec3,
+        sense: Option<usize>,
+    ) -> (bool, bool) {
+        let mut vertical = false;
         // The cart's own move is a self move (#2414: vanilla's
         // `AbstractMinecart.move` passes SELF for its own tick); PR 1a
         // records the movement unchanged.
@@ -56,6 +68,8 @@ impl ServerGame<'_> {
             c.ground.on_ground,
         ) {
             let from = c.core.position;
+            // `Mth.equal(movement.y, collided.y)`.
+            vertical = (delta.y - moved.y).abs() >= f64::from(1.0e-5_f32);
             c.core.position = Vec3::new(
                 c.core.position.x + moved.x,
                 c.core.position.y + moved.y,
@@ -116,7 +130,7 @@ impl ServerGame<'_> {
                         .removals
                         .contains(&super::commands::Target::Cart(id))
                 {
-                    return false;
+                    return (false, vertical);
                 }
             }
             let entity = (c.core.id, c.kind.id());
@@ -142,9 +156,9 @@ impl ServerGame<'_> {
         // A hurt that breaks the cart there ends the move.
         if !self.minecart_improvements() {
             let here = c.core.position;
-            return self.cart_block_effects(c, here, sense);
+            return (self.cart_block_effects(c, here, sense), vertical);
         }
-        true
+        (true, vertical)
     }
 }
 
