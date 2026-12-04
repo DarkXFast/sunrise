@@ -1,5 +1,4 @@
-//! What a client's new player takes from the old one at `handleRespawn`: all attributes when the
-//! packet keeps modifiers, bases otherwise. The server's attributes sent before its position wait here.
+//! What a respawn's new player takes from the old one, and the server's attributes sent before its position.
 use sunrise_protocol::packets::play::AttributeSnapshot;
 use sunrise_world::attributes::Instance;
 
