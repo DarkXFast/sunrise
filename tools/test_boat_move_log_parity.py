@@ -33,8 +33,7 @@ except ImportError:
 NAME = 'boat-move-log-parity'
 # The boats' height: their box (0.5625 high) overlaps the fire's cell, y -55 to -54.
 Y = -54.8
-# (step, lane z, wall x or None, the moves Alice's client sends as X,Y,Z,YAW,PITCH). The boat's box is 1.375 wide: at
-# x 5.3125 it ends at 6.0, the face of a wall at x 6.
+# (step, lane z, wall x or None, Alice's X,Y,Z,YAW,PITCH moves); a 1.375-wide box at x 5.3125 ends at x 6.
 LANES = [
     ('blocked-outright', 0, 6, [5.3125, 6.3125]),
     ('moved-then-put-back', 4, 7, [5.3125, 6.8]),

@@ -198,8 +198,7 @@ impl mod_api::Hooks for CancelVehicleDamage {
 static BIRCH_BOATS_KILLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// A mod whose first `vehicle_damage` kills every birch boat, which takes their rows out of the list.
-/// With `cancel`, it also cancels every vehicle's damage.
+/// A mod whose first `vehicle_damage` kills every birch boat; `cancel` cancels every vehicle's damage.
 struct KillBirchBoats {
     cancel: bool,
 }
