@@ -465,7 +465,8 @@ impl crate::game::ServerGame<'_> {
     ) -> Option<usize> {
         let b = &self.common.entities.boats[i];
         let (at, top, join) = (b.core.position, b.bounds().max_position().y, b.core.join);
-        let rain = self.in_rain(at, top);
+        // `isInRain`, asked once a pass ends with the boat burning: putting out one that isn't changes nothing.
+        let mut rain = None;
         let griefing = self
             .common
             .ui
@@ -493,7 +494,7 @@ impl crate::game::ServerGame<'_> {
                     fire,
                     frozen,
                 } => {
-                    let burning = fire > 0 && !rain;
+                    let burning = fire > 0 && !*rain.get_or_insert_with(|| self.in_rain(at, top));
                     if (before > 0 && !burning) || (was_freezing && frozen <= 0) {
                         let pitch = extinguish_pitch(&mut random);
                         self.extinguish_sound_at([at.x, at.y, at.z], pitch);
@@ -501,8 +502,10 @@ impl crate::game::ServerGame<'_> {
                     return None;
                 }
             };
+            let lit = self.common.entities.boats[i].fire_ticks > 0;
+            let put_out = lit && *rain.get_or_insert_with(|| self.in_rain(at, top));
             let (now, frozen) = self.common.entities.boats.update(i, |b| {
-                if rain {
+                if put_out {
                     b.fire_ticks = b.fire_ticks.min(0);
                 }
                 let now = b.fire_ticks;

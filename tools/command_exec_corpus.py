@@ -1506,6 +1506,45 @@ def lava_cauldron_entity_contacts():
                        f'/forceload remove {x0} {z0} {x0 + 15} {z0 + 31}')
 
 
+def vehicle_rain():
+    """Entity.applyEffectsFromBlocks' clearFire in rain (isInRain) for boats and minecarts.
+
+    Rain set and 21 ticks let pass, so Level.isRaining holds (the rain level is above 0.2). Then an Invulnerable
+    boat and minecart saved burning (Fire:300s) under the open sky, and the same pair under a stone roof. One tick
+    puts the open-sky pair out and leaves the roofed pair burning. Read after summoning and after the tick: whether
+    each is still there and its Fire. The rain is cleared and let fade before the next group.
+    """
+    x0, y0, z0 = 4288, 300, 4224
+    chunk = [[x0 >> 4, z0 >> 4]]
+    subjects = [('oak_boat', False), ('minecart', False), ('oak_boat', True), ('minecart', True)]
+    ops = setup('/weather clear') + [
+        cmd(f'/forceload add {x0} {z0} {x0 + 15} {z0 + 15}', False), {'op': 'wait_chunks', 'chunks': chunk},
+        cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    ops += setup('/weather rain')
+    ops.append({'op': 'tick', 'n': 21})
+    for n, (kind, roofed) in enumerate(subjects, 1):
+        x, z = x0 + 3 * n, z0 + 4
+        if roofed:
+            ops.append(cmd(f'/setblock {x} {y0 + 2} {z} minecraft:stone', expect_result=1))
+        ops.append(cmd(f'/summon {kind} {x}.5 {y0}.0 {z}.5 {{UUID:[I;12519,0,{n},1],Invulnerable:1b,Fire:300s}}',
+                       expect_result=1))
+
+    def reads():
+        for n in range(1, len(subjects) + 1):
+            entity = f'000030e7-0000-0000-0000-{n:04x}00000001'
+            ops.append(cmd(f'/execute if entity {entity}'))
+            ops.append(cmd(f'/execute as {entity} run data get entity @s Fire'))
+
+    reads()
+    ops.append({'op': 'tick', 'n': 1})
+    reads()
+    ops += setup('/weather clear', f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
+                 f'/fill {x0} {y0} {z0} {x0 + 15} {y0 + 2} {z0 + 15} air',
+                 f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air')
+    ops.append({'op': 'tick', 'n': 30})
+    return ops + setup(f'/forceload remove {x0} {z0} {x0 + 15} {z0 + 15}')
+
+
 def ravager_saved_movement_speed():
     """Ravager.aiStep sets the movement_speed base to 0.0 while biting, stunned or roaring, then lerps it back
     toward 0.3. The instance exists only from that first aiStep (AttributeMap.getInstance makes it lazily), and
@@ -9817,6 +9856,7 @@ def groups():
         ('vehicle ground and fall', vehicle_ground_and_fall()),
         ('vehicle saved ground and fall', vehicle_saved_ground_and_fall()),
         ('lava cauldron entity contacts', lava_cauldron_entity_contacts()),
+        ('vehicle rain', vehicle_rain()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         (STAND_LIVING_GROUP, armor_stand_living_counters()),
         ('summon custom name replies', summon_custom_name_replies()),

@@ -121,6 +121,22 @@ fn summon(game: &mut ServerGame<'_>, kind: &str, y: f64, nbt: &str) {
         .unwrap_or_else(|| panic!("summon {kind}"));
 }
 
+/// Rain over chunk (0, 0), whose biome is made plains, so `Level.isRainingAt` holds under the open sky.
+fn rain_over_the_level(game: &mut ServerGame<'_>) {
+    game.install_live_features();
+    let plains = world_biomes!(game).id("minecraft:plains");
+    let quarts = game.world.layout().height() / 4;
+    let chunk = std::sync::Arc::make_mut(game.world.chunks.get_mut(&(0, 0)).unwrap());
+    for (qx, qy, qz) in (0..4)
+        .flat_map(|x| (0..quarts).map(move |y| (x, y)))
+        .flat_map(|(x, y)| (0..4).map(move |z| (x, y, z)))
+    {
+        chunk.set_biome_cell(qx, qy, qz, plains);
+    }
+    game.world.weather.raining = true;
+    game.world.weather.rain_level = (1.0, 1.0);
+}
+
 /// Run `tick` with the server's sounds captured; how many `event` sounds it played.
 fn heard(game: &mut ServerGame<'_>, event: &str, tick: impl FnOnce(&mut ServerGame<'_>)) -> usize {
     game.start_audio_capture();
@@ -418,6 +434,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "boat_from_water_into_lava",
             "new_minecart_from_water_into_lava",
             "minecart_relit_by_its_own_lava_check",
+            "burning_boats_and_minecarts_in_rain",
             "minecart_broken_in_lava_still_burns",
             "tnt_minecart_draws_from_its_own_random",
             "walk_steps_across_axes",
@@ -641,12 +658,48 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!((b.core.id, b.damage, b.fire_ticks), (boat, 0.0, 19));
                 assert_eq!(b.core.position.x, from);
             }
+            // `vehicle rain`: rain puts a burning boat and minecart out under the open sky, not under a roof.
+            "burning_boats_and_minecarts_in_rain" => {
+                rain_over_the_level(game);
+                let at =
+                    |n: usize, roofed: bool| (2.0 + 3.0 * n as f64, if roofed { 8.5 } else { 2.5 });
+                for (n, kind) in ["minecraft:oak_boat", "minecraft:minecart"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    for roofed in [false, true] {
+                        let (x, z) = at(n, roofed);
+                        if roofed {
+                            set_block(game, [x as i32, 202, z as i32], "minecraft:stone");
+                        }
+                        let nbt = "{Fire:300s,Invulnerable:1b,NoGravity:1b}";
+                        game.summon_with_nbt(kind, [x, 200.0, z], nbt)
+                            .unwrap()
+                            .expect("summon the vehicle");
+                    }
+                }
+                game.tick_boats();
+                game.tick_carts();
+                let fire = |game: &ServerGame<'_>, roofed: bool| {
+                    let z = at(0, roofed).1;
+                    let boat = game.entities.boats.iter().find(|b| b.core.position.z == z);
+                    let cart = game.entities.carts.iter().find(|c| c.core.position.z == z);
+                    (boat.unwrap().fire_ticks, cart.unwrap().fire_ticks)
+                };
+                assert_eq!(fire(game, false), (0, 0), "the rain puts both out");
+                assert_eq!(fire(game, true), (299, 300), "the roof keeps both burning");
+            }
             // The burning boat melts powder snow; a hook kills the earlier boat; the snow still puts it out.
             "burning_boat_put_out_after_a_melt_hook_removes_an_earlier_one" => {
                 host_lan(game);
                 summon_birch_boat(game);
                 replace_cauldron(game, "minecraft:powder_snow");
-                summon(game, "minecraft:oak_boat", 64.0, "{Fire:100s,Invulnerable:1b,NoGravity:1b}");
+                summon(
+                    game,
+                    "minecraft:oak_boat",
+                    64.0,
+                    "{Fire:100s,Invulnerable:1b,NoGravity:1b}",
+                );
                 let oak = game.entities.boats[1].core.id;
                 let put_out = heard(game, "minecraft:entity.generic.extinguish_fire", |game| {
                     game.tick_boats()
