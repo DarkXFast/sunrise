@@ -160,8 +160,7 @@ impl crate::game::ClientGame<'_> {
         if let Some(multiplier) = stuck {
             f.stuck = multiplier;
         }
-        // Lava, fluid or a filled cauldron, lights the client's copy too
-        // (`Entity.lavaIgnite`); only the server's `lavaHurt` follows.
+        // Lava or a lava cauldron lights the client's copy too; only the server hurts it.
         let fluids = &self.common.res.motion().fluids;
         let in_lava = sunrise_sim::entities::lava_contacts(
             from,

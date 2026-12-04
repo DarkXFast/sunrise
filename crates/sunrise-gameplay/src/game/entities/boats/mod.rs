@@ -224,9 +224,9 @@ impl crate::game::ServerGame<'_> {
             return;
         }
         let moves = self.boat_pass_moves(i, driven.contains(&id));
-        if self.boat_fire_passes(i, moves) {
+        let Some(i) = self.boat_fire_passes(i, moves) else {
             return;
-        }
+        };
         self.boat_powder_snow_snowflakes(i);
         // `AbstractBoat.tick` counts submersion on the server even when
         // its controlling client owns the boat's movement. Its
@@ -447,43 +447,43 @@ impl crate::game::ServerGame<'_> {
     /// || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the
     /// boat's own random). Rain and the sound come after `applyAndClear`, so
     /// they follow a pass that broke the boat too. The boat this game's own
-    /// player rides meets lava like any other. True when the lava or the fire
-    /// broke it.
+    /// player rides meets lava like any other. Returns where the boat is in the
+    /// list afterwards (a hook in a hurt may have removed others), or `None`
+    /// when the lava or the fire broke it, or a hook took it out of the list.
     pub(in crate::game::server_side) fn boat_fire_passes(
         &mut self,
-        i: usize,
-        moves: [Vec<sunrise_sim::entities::Movement>; 2],
-    ) -> bool {
+        mut i: usize,
+        (mut recorded, straight): (
+            Vec<sunrise_sim::entities::Movement>,
+            sunrise_sim::entities::Movement,
+        ),
+    ) -> Option<usize> {
         let b = &self.common.entities.boats[i];
-        let (at, top) = (b.core.position, b.bounds().max_position().y);
+        let (at, top, join) = (b.core.position, b.bounds().max_position().y, b.core.join);
         let rain = self.in_rain(at, top);
         let griefing = self
             .common
             .ui
             .rules
             .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
-        for movement in moves {
+        for movement in [&recorded[..], std::slice::from_ref(&straight)] {
             let b = &self.common.entities.boats[i];
             let (before, was_freezing) = (b.fire_ticks, b.ticks_frozen > 0);
             let steps = self.vehicle_inside_steps(
-                &movement,
+                movement,
                 |p| b.bounds_at(p),
                 b.fall_distance,
                 true,
                 true,
             );
-            // `applyAndClear` stopped at the broken boat, but the rest of
-            // `applyEffectsFromBlocks` still runs: rain puts it out, then the
-            // extinguish sound for either transition, its pitch from the
-            // boat's `random` as the break left it. `fire` and `frozen` are
-            // the boat's when it broke (a hurt changes neither).
+            // After a break, rain and the extinguish sound still run, from the boat as it broke.
             let broke = |game: &mut Self, mut random: LegacyRandom, fire: i32, frozen: i32| {
                 let burning = fire > 0 && !rain;
                 if (before > 0 && !burning) || (was_freezing && frozen <= 0) {
                     let pitch = extinguish_pitch(&mut random);
                     game.extinguish_sound_at([at.x, at.y, at.z], pitch);
                 }
-                true
+                None
             };
             for step in &steps {
                 self.common.entities.boats.update(i, |b| {
@@ -510,14 +510,15 @@ impl crate::game::ServerGame<'_> {
                     if self.burn_boat(i, damage, "minecraft:in_fire") {
                         return broke(self, random, fire, frozen);
                     }
+                    i = self.common.entities.boats.locate(join)?;
                 }
                 if step.lava > 0
                     && let Some(random) = self.boat_lava_pass(i, step.lava)
                 {
-                    // Lava lit it (300 ticks at least) and thawed it before
-                    // the hurt that broke it.
+                    // Lava lit it (300 ticks at least) and thawed it before the hurt that broke it.
                     return broke(self, random, 300, 0);
                 }
+                i = self.common.entities.boats.locate(join)?;
                 if griefing && self.common.entities.boats[i].fire_ticks > 0 {
                     for &cell in &step.snow {
                         self.powder_snow_melt(cell);
@@ -549,8 +550,16 @@ impl crate::game::ServerGame<'_> {
                     .update(i, |b| extinguish_pitch(&mut b.random));
                 self.extinguish_sound_at([at.x, at.y, at.z], pitch);
             }
+            self.reuse_inside_steps(steps);
         }
-        false
+        // The log's buffer goes back to the boat, emptied, for its next moves.
+        recorded.clear();
+        self.common.entities.boats.update(i, |b| {
+            if b.recorded_moves.is_empty() {
+                b.recorded_moves = recorded;
+            }
+        });
+        Some(i)
     }
     /// `VehicleEntity.hurtServer` for fire (`inFire`, `onFire`), which an
     /// `Invulnerable` boat ignores. True when the boat broke.
@@ -570,8 +579,16 @@ impl crate::game::ServerGame<'_> {
             position: None,
             direct_type: None,
         };
-        !self.native_nonliving_invulnerable(id, &kind, source, invulnerable)
-            && self.hurt_boat(i, damage, false)
+        let join = self.common.entities.boats[i].core.join;
+        if self.native_nonliving_invulnerable(id, &kind, source, invulnerable) {
+            return false;
+        }
+        // The hook may have removed boats; one it removed takes no hurt.
+        self.common
+            .entities
+            .boats
+            .locate(join)
+            .is_some_and(|i| self.hurt_boat(i, damage, false))
     }
     /// `PowderSnowBlock.entityInside`'s `ServerLevel.sendParticles`: a boat that moved
     /// horizontally in powder snow throws snowflakes the players around see. `AbstractBoat.tick`
@@ -605,7 +622,10 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         i: usize,
         driven: bool,
-    ) -> [Vec<sunrise_sim::entities::Movement>; 2] {
+    ) -> (
+        Vec<sunrise_sim::entities::Movement>,
+        sunrise_sim::entities::Movement,
+    ) {
         use sunrise_sim::entities::Movement;
         let (recorded, to, previous) = self.common.entities.boats.update(i, |b| {
             let recorded = std::mem::take(&mut b.recorded_moves);
@@ -629,7 +649,7 @@ impl crate::game::ServerGame<'_> {
             }
             Some(_) => {}
         }
-        [first, vec![straight]]
+        (first, straight)
     }
     /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
     /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
@@ -644,17 +664,21 @@ impl crate::game::ServerGame<'_> {
     /// `CLEAR_FREEZE` has already thawed it; `lavaIgnite`'s `igniteForTicks`
     /// clears the frost too. When a hurt broke it, the boat's random as it
     /// was then (nothing draws from it while it breaks), for the pass's
-    /// extinguish sound.
+    /// extinguish sound. A boat a hook took out of the list takes no more
+    /// hurts; the caller finds that out by its `join`.
     pub(in crate::game::server_side) fn boat_lava_pass(
         &mut self,
         i: usize,
         count: usize,
     ) -> Option<LegacyRandom> {
-        self.common.entities.boats.update(i, |b| {
+        let join = self.common.entities.boats.update(i, |b| {
             b.ticks_frozen = 0;
             b.fire_ticks = b.fire_ticks.max(300);
+            b.core.join
         });
         for _ in 0..count {
+            // A hook in the last hurt may have removed boats.
+            let i = self.common.entities.boats.locate(join)?;
             let p = self.common.entities.boats[i].core.position;
             let id = self.common.entities.boats[i].core.id;
             let kind = self.common.entities.boats[i].entity_type();
@@ -662,6 +686,8 @@ impl crate::game::ServerGame<'_> {
             if self.refuses_lava_hurt(id, &kind, vanilla) {
                 continue;
             }
+            // So may the invulnerability hook.
+            let i = self.common.entities.boats.locate(join)?;
             // Breaking takes the boat out of the list; its random stays here.
             let mut random = self.common.entities.boats[i].random.clone();
             // A hit a mod cancels (`native_vehicle_damage`) is refused too.

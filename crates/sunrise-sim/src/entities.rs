@@ -1138,11 +1138,7 @@ impl ExperienceOrb {
         // `Entity.baseTick`'s fluid step, whose `updateFluidOnEyes` answer the
         // water branch below reads: the orb's eye, not its feet, decides.
         let (eye_in_water, in_water, in_lava) = self.update_fluids(world, fluids, context);
-        // `Entity.baseTick`'s fire step, right after the fluid step: an orb is
-        // not fire immune, so each 20th tick of a burn hurts it for 1 (out of
-        // lava; `isInLava` is false on the first tick) unless it refuses the
-        // hurt. The client only `clearFire`s (`min(0, ticks)`). A burn that
-        // empties its health discards it.
+        // `baseTick`'s fire step: each 20th burning tick out of lava hurts it for 1 unless refused.
         let mut burnt_out = false;
         if !server {
             self.fire_ticks = self.fire_ticks.min(0);
@@ -5554,10 +5550,7 @@ mod orb_lava_tests {
                     silent: &mut || false,
                 },
             ));
-            // `Entity.lavaHurt` plays the burn sound only when `hurtServer`
-            // returned true, and `ExperienceOrb.hurtServer` refuses an
-            // invulnerable orb: no sound, no pitch drawn. The lava still
-            // lights it (`LAVA_IGNITE`).
+            // An invulnerable orb refuses `lavaHurt`: no sound or pitch, but it is lit.
             assert_eq!(orb.health, 5);
             assert_eq!(orb.fire_ticks, 300);
             assert_eq!(calls, 1);

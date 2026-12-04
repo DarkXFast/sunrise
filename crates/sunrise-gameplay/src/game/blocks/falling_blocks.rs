@@ -339,12 +339,7 @@ impl crate::game::ServerGame<'_> {
         if let Some(multiplier) = stuck {
             f.stuck = multiplier;
         }
-        // The same walk's lava, fluid or a filled cauldron (LavaFluid and
-        // LavaCauldronBlock.entityInside): LAVA_IGNITE, then its lavaHurt,
-        // whose `FallingBlockEntity.hurtServer` harms nothing but marks the
-        // block hurt (`markHurt`, below); then WaterFluid's EXTINGUISH
-        // (`clearFire`). A block not on fire that nothing ignited is put at
-        // `-getFireImmuneTicks()`, 0.
+        // Lava or a lava cauldron: LAVA_IGNITE, `lavaHurt` (`markHurt`); then EXTINGUISH.
         let fluids = &self.common.res.motion().fluids;
         let in_lava = sunrise_sim::entities::lava_contacts(
             from,

@@ -60,9 +60,7 @@ impl ServerGame<'_> {
                 c.core.position.y + moved.y,
                 c.core.position.z + moved.z,
             );
-            // `Entity.move` records the move for the next
-            // `applyEffectsFromBlocks` unless it was blocked outright; only
-            // `NewMinecartBehavior`'s passes sweep it.
+            // `Entity.move` records it unless blocked; only `NewMinecartBehavior` sweeps it.
             if self.minecart_improvements()
                 && (moved.length_squared() > 1.0e-7
                     || delta.length_squared() - moved.length_squared() < 1.0e-7)

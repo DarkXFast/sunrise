@@ -592,6 +592,13 @@ impl crate::game::ServerGame<'_> {
         // like the hub's unobstructed-start check.
         if overridden || (free_before && (wrongly || !free_after)) {
             log::warn!("vehicle {id} moved wrongly");
+            if let Some(i) = boat {
+                // Recorded by `vehicle.move` unless blocked, then `removeLatestMovementRecording`.
+                self.common.entities.boats.update(i, |b| {
+                    b.record_move(old, wanted, resolved);
+                    b.remove_latest_move();
+                });
+            }
             back(self.server.lan.as_mut().unwrap(), old, yaw);
             return;
         }
@@ -723,8 +730,7 @@ impl crate::game::ServerGame<'_> {
         };
         self.common.entities.boats.update(i, |b| {
             b.previous = old;
-            // `vehicle.move` recorded the accepted move for the boat's next
-            // `applyEffectsFromBlocks`, which sweeps it.
+            // `vehicle.move` records the accepted move for the boat's next pass.
             b.record_move(old, wanted, resolved);
             b.core.velocity = target.subtract(old);
             b.core.position = target;
@@ -737,7 +743,17 @@ impl crate::game::ServerGame<'_> {
         // water (updateFluidInteraction), which this boat's skipped tick
         // doesn't run.
         use super::entity::Entity as _;
+        // The probe reads only where the boat is, so its copy leaves the recorded moves out.
+        let moves = self
+            .common
+            .entities
+            .boats
+            .update(i, |b| std::mem::take(&mut b.recorded_moves));
         let mut probe = self.common.entities.boats[i].clone();
+        self.common
+            .entities
+            .boats
+            .update(i, |b| b.recorded_moves = moves);
         let in_water = probe
             .push_by_fluid(
                 &self.common.world,

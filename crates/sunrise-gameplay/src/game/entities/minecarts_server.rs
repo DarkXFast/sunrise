@@ -494,6 +494,7 @@ impl crate::game::ServerGame<'_> {
                 c.fire_ticks = c.fire_ticks.min(0);
             }
         }
+        self.reuse_inside_steps(steps);
         if lava > 0 {
             self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
         }
@@ -1892,9 +1893,7 @@ impl crate::game::ServerGame<'_> {
             // stored cart keeps its slots for whatever reads them meanwhile.
             let (due, section_step) =
                 self.with_entity_held_out(id, |game| section_steps::tick(game, id, i, &mut index));
-            // A contact hurt lands on the stored row, not the ticked copy. A
-            // cart it removed is still told `entity_tick_post`, which fires for
-            // an entity removed in its tick, as boats are.
+            // A cart the hurt removed still gets `entity_tick_post`, as boats do.
             if self.apply_vehicle_contact_hurts(super::commands::Target::Cart(id)) {
                 self.native_tick_post_one(&round, id, kind);
                 continue;

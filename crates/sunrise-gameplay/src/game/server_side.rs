@@ -998,6 +998,9 @@ pub struct ServerState {
     pub(in crate::game) profile: crate::game::server_side::profile_capture_server::ServerProfile,
     /// Contact hurts a vehicle tick queued; applied once its copy is stored.
     pub(in crate::game) vehicle_contact_hurts: Vec<crate::game::entity_server::ContactHurt>,
+    /// The buffers a vehicle's block walk reuses from one pass to the next.
+    pub(in crate::game) vehicle_walk:
+        std::cell::Cell<crate::game::entity_server::VehicleWalkBuffers>,
     /// The registries native mods registered data map types for, as of the
     /// server tables' last build: what `data_maps_updated` fires for.
     pub(in crate::game::server_side) data_map_registries: Vec<String>,
@@ -1422,6 +1425,7 @@ impl ServerState {
             profile,
             structure_spawns,
             vehicle_contact_hurts: Vec::new(),
+            vehicle_walk: std::cell::Cell::default(),
             data_map_registries: Vec::new(),
             craft_table: None,
             open_container_slots: None,

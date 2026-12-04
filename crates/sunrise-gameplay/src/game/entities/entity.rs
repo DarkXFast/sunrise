@@ -968,6 +968,49 @@ impl sunrise_sim::block_contact::StepCollector for VehicleSteps {
     }
 }
 
+/// The inside shapes [`VehicleInside`] gives that are one full-width box in block space.
+#[derive(Clone, Copy)]
+enum Column {
+    /// `PowderSnowBlock.FALLING_COLLISION_SHAPE`.
+    FallingPowderSnow,
+    /// `EndPortalBlock.SHAPE`.
+    EndPortal,
+    /// `TripWireBlock.AABB` (attached).
+    AttachedTripwire,
+    /// `TripWireBlock.NOT_ATTACHED_AABB`.
+    Tripwire,
+}
+
+/// The shape of a [`Column`], built once, so a walk through one allocates nothing.
+fn column_shape(column: Column) -> &'static sunrise_core::geometry::VoxelShape {
+    use sunrise_core::geometry::VoxelShape;
+    static SHAPES: std::sync::OnceLock<[VoxelShape; 4]> = std::sync::OnceLock::new();
+    let shapes = SHAPES.get_or_init(|| {
+        [
+            (0.0, f64::from(0.9_f32)),
+            (6.0 / 16.0, 12.0 / 16.0),
+            (1.0 / 16.0, 2.5 / 16.0),
+            (0.0, 8.0 / 16.0),
+        ]
+        .map(|(low, high)| {
+            VoxelShape::from_box(Aabb::new(
+                Vec3::new(0.0, low, 0.0),
+                Vec3::new(1.0, high, 1.0),
+            ))
+            .expect("valid column box")
+        })
+    });
+    &shapes[column as usize]
+}
+
+/// What [`crate::game::ServerGame::vehicle_inside_steps`] keeps from one pass to the next.
+#[derive(Debug, Default)]
+pub(in crate::game) struct VehicleWalkBuffers {
+    movements: Vec<sunrise_world::entity_move::MovementRecord>,
+    visited: sunrise_level::fast_hash::FxHashSet<i64>,
+    steps: Vec<InsideStep>,
+}
+
 /// A boat's or minecart's view of the shared inside walk
 /// (`Entity.checkInsideBlocks`, [`sunrise_sim::block_contact::sweep_movements`]):
 /// the walk decides which cells the vehicle is inside and where its steps
@@ -1027,21 +1070,16 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for VehicleInsi
         let Some(def) = self.game.common.pack.assets.registry.state(state) else {
             return InsideShape::Full;
         };
-        let column = |low: f64, high: f64| {
-            let min = Vec3::from_block(at);
-            InsideShape::Boxes(vec![Aabb::new(
-                min.add_vector(Vec3::new(0.0, low, 0.0)),
-                min.add_vector(Vec3::new(1.0, high, 1.0)),
-            )])
-        };
         match def.name.as_str() {
-            "minecraft:powder_snow" if self.fall_distance > 2.5 => column(0.0, f64::from(0.9_f32)),
-            "minecraft:end_portal" => column(6.0 / 16.0, 12.0 / 16.0),
+            "minecraft:powder_snow" if self.fall_distance > 2.5 => {
+                InsideShape::Fixed(column_shape(Column::FallingPowderSnow))
+            }
+            "minecraft:end_portal" => InsideShape::Fixed(column_shape(Column::EndPortal)),
             "minecraft:tripwire" => {
                 if def.properties.get("attached").is_some_and(|v| v == "true") {
-                    column(1.0 / 16.0, 2.5 / 16.0)
+                    InsideShape::Fixed(column_shape(Column::AttachedTripwire))
                 } else {
-                    column(0.0, 8.0 / 16.0)
+                    InsideShape::Fixed(column_shape(Column::Tripwire))
                 }
             }
             _ => sunrise_sim::block_contact::cauldron_inside_shape(
@@ -1119,14 +1157,17 @@ impl crate::game::ServerGame<'_> {
         with_lava: bool,
         with_fire: bool,
     ) -> Vec<InsideStep> {
-        let movements: Vec<_> = moves
-            .iter()
-            .map(|m| sunrise_world::entity_move::MovementRecord {
+        // The buffers come back with their room, so a pass allocates only for what it meets.
+        let mut buffers = self.server.vehicle_walk.take();
+        buffers.movements.clear();
+        buffers.movements.extend(moves.iter().map(|m| {
+            sunrise_world::entity_move::MovementRecord {
                 from: m.from,
                 to: m.to,
                 original: m.wanted,
-            })
-            .collect();
+            }
+        }));
+        buffers.visited.clear();
         let mut walk = VehicleInside {
             game: self,
             bounds_at,
@@ -1134,15 +1175,26 @@ impl crate::game::ServerGame<'_> {
             with_fire,
             fall_distance,
         };
-        let mut steps = VehicleSteps::default();
-        let mut visited = sunrise_level::fast_hash::FxHashSet::default();
+        let mut steps = VehicleSteps {
+            steps: std::mem::take(&mut buffers.steps),
+            ..VehicleSteps::default()
+        };
         let _ = sunrise_sim::block_contact::sweep_movements(
             &mut walk,
-            &movements,
-            &mut visited,
+            &buffers.movements,
+            &mut buffers.visited,
             &mut steps,
         );
+        self.server.vehicle_walk.set(buffers);
         steps.steps
+    }
+
+    /// Hands the steps of [`Self::vehicle_inside_steps`] back, emptied, for the next pass.
+    pub(in crate::game) fn reuse_inside_steps(&self, mut steps: Vec<InsideStep>) {
+        steps.clear();
+        let mut buffers = self.server.vehicle_walk.take();
+        buffers.steps = steps;
+        self.server.vehicle_walk.set(buffers);
     }
 
     /// A contact hurt queued by a vehicle tick: [`Self::apply_vehicle_contact_hurts`]
@@ -1216,8 +1268,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             if gone {
-                // `VehicleEntity.hurtServer` returns true for the removed
-                // vehicle, so `lavaHurt` plays its sound.
+                // `hurtServer` returns true for the removed vehicle, so `lavaHurt` plays its sound.
                 if hurt.after_pass
                     && !silent
                     && let Some((p, random)) = last.as_mut()
@@ -1228,8 +1279,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             last = self.vehicle_sound_state(target);
-            // A block contact's own hurt keeps going through the replacement
-            // point it always had; only `lavaHurt` adds its sound.
+            // A block contact's own hurt keeps its replacement point; only `lavaHurt` adds a sound.
             gone = if hurt.lava {
                 self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, Some(&mut last))
             } else {
@@ -1334,8 +1384,7 @@ impl crate::game::ServerGame<'_> {
             return !present(self);
         }
         let sound = lava.is_some() && !self.entity_silent(id);
-        // Whether `hurtServer` returned true: a hit a mod cancels
-        // (`native_vehicle_damage`) is refused.
+        // Whether `hurtServer` returned true; a hit a mod cancels counts as refused.
         let accepted = match target {
             Target::Boat(_) => self
                 .common

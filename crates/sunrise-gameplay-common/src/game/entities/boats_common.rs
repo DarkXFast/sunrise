@@ -365,10 +365,7 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 
     fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
         b.previous = b.core.position;
-        // Only `applyEffectsFromBlocks` empties `movementThisTick`, so a
-        // server boat keeps the moves its driver's packets recorded before
-        // this tick (one who got out since). A client never runs the passes
-        // that empty it: it keeps only its own tick's move.
+        // Only the passes empty `movementThisTick`: a server boat keeps its driver's packet moves.
         if controlled {
             b.recorded_moves.clear();
         }
@@ -551,7 +548,10 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 b.core.position.y + moved.y,
                 b.core.position.z + moved.z,
             );
-            b.record_move(from, movement, moved);
+            // Only a server's `applyEffectsFromBlocks` reads the moves.
+            if self.is_logical_server() {
+                b.record_move(from, movement, moved);
+            }
             let side = game_side!(self, self.side_game_side_fields());
             let motion = sunrise_sim::motion::BodyMotion {
                 world: &self.world,
@@ -919,6 +919,10 @@ impl Boat {
             to: from.add_vector(moved),
             wanted: Some(wanted),
         });
+    }
+    /// `Entity.removeLatestMovementRecording`: drops the last recorded move, if any.
+    pub fn remove_latest_move(&mut self) {
+        self.recorded_moves.pop();
     }
     pub(in crate::game) fn apply_step_writes(
         &mut self,

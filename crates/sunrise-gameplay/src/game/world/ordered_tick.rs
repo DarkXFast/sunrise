@@ -368,9 +368,7 @@ impl crate::game::ServerGame<'_> {
                     let orb_id = self.common.entities.orbs[i].core.id;
                     let vanilla = self.saved_refuses_damage(orb_id, "minecraft:lava", false);
                     let server = self.common.is_logical_server();
-                    // `Entity.baseTick`'s burn goes through `ExperienceOrb.hurtServer`,
-                    // which refuses an invulnerable orb. Asked only on a tick the
-                    // burn happens: every 20th of a fire, not in lava fluid.
+                    // Asked only on a burn tick: `hurtServer` refuses an invulnerable orb.
                     let orb = &self.common.entities.orbs[i];
                     let fire = orb.fire_ticks;
                     let burns = server
