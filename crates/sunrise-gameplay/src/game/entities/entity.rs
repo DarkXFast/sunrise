@@ -919,7 +919,9 @@ impl InsideStep {
     }
 }
 
-/// A typed contact hurt a vehicle tick queued for the stored row.
+/// A typed contact hurt for a vehicle: queued by a boat's tick for the
+/// stored row, or landed on a minecart in the middle of its tick
+/// ([`crate::game::ServerGame::hurt_ticked_cart`]).
 #[derive(Clone, Copy, Debug)]
 pub(in crate::game) struct ContactHurt {
     pub(in crate::game) target: Target,
@@ -927,8 +929,42 @@ pub(in crate::game) struct ContactHurt {
     pub(in crate::game) amount: f32,
     /// `Entity.lavaHurt`: the burn sound follows a hurt that went through.
     pub(in crate::game) lava: bool,
-    /// `AbstractMinecart.tick`'s own `lavaHurt`, outside the collector: it runs after an earlier hurt broke the cart too, where `VehicleEntity.hurtServer` returns true for the removed vehicle and the burn sound plays.
-    pub(in crate::game) after_pass: bool,
+}
+
+impl ContactHurt {
+    /// `Entity.lavaHurt` on `target`: 4 lava damage.
+    pub(in crate::game) fn lava(target: Target) -> Self {
+        Self {
+            target,
+            damage_type: "minecraft:lava",
+            amount: 4.0,
+            lava: true,
+        }
+    }
+}
+
+/// A minecart that a block hurt took out of the level in the middle of its
+/// tick. Vanilla goes on with the removed cart's tick: past its later block
+/// passes and track steps, `AbstractMinecart.tick`'s own lava check (whose
+/// `lavaHurt` plays the burn sound, since `VehicleEntity.hurtServer`
+/// returns true for a removed vehicle) and the subclass ticks (a spawner
+/// minecart's spawn) still run.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::game) struct BrokenCart {
+    pub(in crate::game) id: u32,
+    /// `Silent`, read while the cart was still in the level.
+    pub(in crate::game) silent: bool,
+    /// Whether its row is still listed, removed, until its tick ends.
+    pub(in crate::game) kept: bool,
+}
+
+/// The ticked copy of a minecart and its stored row trade places; the row
+/// keeps its own attachment lifetime (as `join_seq::store_back` does), so
+/// trading twice puts both back.
+pub(in crate::game) fn trade_with_row(stored: &mut Minecart, ticked: &mut Minecart) {
+    use sunrise_mod_runtime::attachments::HasAttachmentLifetime as _;
+    std::mem::swap(stored, ticked);
+    std::mem::swap(stored.attachment_lifetime(), ticked.attachment_lifetime());
 }
 
 /// One vehicle walk's [`InsideStep`]s in order; steps past them keep their lists' room for reuse.
@@ -1239,78 +1275,160 @@ impl crate::game::ServerGame<'_> {
                 damage_type,
                 amount,
                 lava: false,
-                after_pass: false,
             }));
     }
 
-    /// [`Self::cart_in_lava`]'s `Entity.lavaHurt`, queued after the passes' hurts for the stored row.
-    pub(in crate::game) fn queue_vehicle_tick_lava_hurt(&mut self, target: Target) {
-        self.server.vehicle_contact_hurts.push(ContactHurt {
-            target,
-            damage_type: "minecraft:lava",
-            amount: 4.0,
-            lava: true,
-            after_pass: true,
-        });
-    }
-
-    /// `count` `Entity.lavaHurt`s an `applyEffectsFromBlocks` of a vehicle tick queued for the stored row (4 lava damage each, the burn sound after one that went through), run by [`Self::apply_vehicle_contact_hurts`] in order with the other contact hurts.
-    pub(in crate::game) fn queue_vehicle_lava_hurts(&mut self, target: Target, count: usize) {
-        self.server
-            .vehicle_contact_hurts
-            .extend(std::iter::repeat_n(
-                ContactHurt {
-                    target,
-                    damage_type: "minecraft:lava",
-                    amount: 4.0,
-                    lava: true,
-                    after_pass: false,
-                },
-                count,
-            ));
-    }
-
-    /// Run the contact hurts a vehicle tick queued for `target`, after `store_*_back`. Returns true when a hit took the vehicle out of the level, so its tick must stop. Once one has, only an [`ContactHurt::after_pass`] hurt still runs, for its sound.
+    /// Run the contact hurts a vehicle tick queued for `target`, after
+    /// `store_*_back`. Returns true when a hit took the vehicle out of the
+    /// level, so its tick must stop; the hurts after it don't run.
     pub(in crate::game) fn apply_vehicle_contact_hurts(&mut self, target: Target) -> bool {
         let mut queued = std::mem::take(&mut self.server.vehicle_contact_hurts);
-        let id = match target {
-            Target::Boat(id) | Target::Cart(id) => id,
-            _ => 0,
-        };
-        // Read while the vehicle is still in the level.
-        let silent =
-            queued.iter().any(|h| h.target == target && h.after_pass) && self.entity_silent(id);
         let mut gone = false;
-        // Where the vehicle was and its random, as the last hurt left them.
-        let mut last: Option<(Vec3, LegacyRandom)> = None;
         for hurt in queued.drain(..) {
             if hurt.target != target {
                 self.server.vehicle_contact_hurts.push(hurt);
-                continue;
+            } else if !gone {
+                gone = self.run_vehicle_hurt(hurt, &mut None);
             }
-            if gone {
-                // `hurtServer` returns true for the removed vehicle, so `lavaHurt` plays its sound.
-                if hurt.after_pass
-                    && !silent
-                    && let Some((p, random)) = last.as_mut()
-                {
-                    let pitch = super::boats::lava_hurt_pitch(random);
-                    self.burn_sound([p.x, p.y, p.z], pitch);
-                }
-                continue;
-            }
-            last = self.vehicle_sound_state(target);
-            // A block contact's own hurt keeps its replacement point; only `lavaHurt` adds a sound.
-            gone = if hurt.lava {
-                self.vehicle_block_hurt(target, hurt.damage_type, hurt.amount, Some(&mut last))
-            } else {
-                self.vehicle_contact_hurt(target, hurt.damage_type, hurt.amount)
-            };
         }
         gone
     }
 
-    /// The vehicle's position and its own random (`Entity.random`), which its sounds draw their pitch from.
+    /// One block-contact hurt on the stored vehicle. A block contact's own
+    /// hurt goes through the replacement point it always had
+    /// ([`Self::vehicle_contact_hurt`]); only `lavaHurt` adds its sound.
+    /// `last` becomes where the vehicle was and its random before the hit,
+    /// as the burn sound left them. Returns true when the vehicle is no
+    /// longer in the level.
+    fn run_vehicle_hurt(
+        &mut self,
+        hurt: ContactHurt,
+        last: &mut Option<(Vec3, LegacyRandom)>,
+    ) -> bool {
+        *last = self.vehicle_sound_state(hurt.target);
+        if hurt.lava {
+            self.vehicle_block_hurt(hurt.target, hurt.damage_type, hurt.amount, Some(last))
+        } else {
+            self.vehicle_contact_hurt(hurt.target, hurt.damage_type, hurt.amount)
+        }
+    }
+
+    /// `VehicleEntity.hurtServer` for the hurts a minecart's
+    /// `applyEffectsFromBlocks` (its `stepOn`, then each effect of
+    /// `InsideBlockEffectApplier.applyAndClear`) or its own lava check
+    /// applies, in the middle of its tick, in order, stopping at a broken cart
+    /// (`applyAndClear` stops at a dead entity). The ticked copy `c` trades
+    /// places with the stored row first, so the hurt, and the mods it calls,
+    /// work on the cart as its tick has left it, and trades back after, so
+    /// `c` has what the hurt changed: the damage and shake, a TNT cart's
+    /// primed fuse, and the draws from its random. Neither is cloned: the row
+    /// keeps the older state it had until the tick stores `c` back. The rest
+    /// of the tick goes on from there, so a fuse the hurt primed counts down
+    /// in the same tick (`MinecartTNT.tick`).
+    ///
+    /// The ticked copy carries the cart's rolled loot (`tick_carts_now` takes
+    /// it off the stored row for the tick): it goes to the stored row with
+    /// `c`, so a hurt that breaks a chest or hopper cart unpacks and drops it,
+    /// and comes back with `c` when the cart lives on.
+    ///
+    /// Returns false when a hurt took the cart out of the level. Its drops
+    /// and removal effects come at the hurt, but its row stays in the list,
+    /// removed (`persist.removals`), until its tick ends
+    /// (`take_destroyed_vehicle_row`): `c` takes it back as the hurts left it,
+    /// with where it was and its random as the last hurt left them, and
+    /// [`BrokenCart`] notes it for the rest of the tick, which goes on
+    /// ([`Self::tick_cart`]). A cart already on its way out (its removal
+    /// pending) takes no hurt and counts as gone too
+    /// (`Entity.isAffectedByBlocks`, `applyAndClear` stops at a dead entity).
+    /// A cart that is not in the level (a copy ticked on its own) takes no
+    /// hurt and lives on.
+    pub(in crate::game) fn hurt_ticked_cart(
+        &mut self,
+        c: &mut Minecart,
+        hurts: impl IntoIterator<Item = ContactHurt>,
+    ) -> bool {
+        let mut hurts = hurts.into_iter().peekable();
+        if hurts.peek().is_none() {
+            return true;
+        }
+        let (id, join) = (c.core.id, c.core.join);
+        let row = |game: &Self| {
+            game.common
+                .entities
+                .carts
+                .iter()
+                .position(|x| x.core.id == id && x.core.join == join)
+        };
+        let Some(i) = row(self) else {
+            return true;
+        };
+        if self.common.persist.removals.contains(&Target::Cart(id)) {
+            return false;
+        }
+        // Read while the cart is still in the level.
+        let silent = self.entity_silent(id);
+        // The row at `i` has this join: the ticked copy takes its place.
+        self.common
+            .entities
+            .carts
+            .update(i, |stored| trade_with_row(stored, c));
+        let outer = self.server.hurt_cart.replace((id, false));
+        // The stored row is the cart as it is now; `c` takes back a mod's changes from the hurt.
+        let held = self.server.held_out.last() == Some(&id);
+        if held {
+            self.server.held_out.pop();
+        }
+        let mut last = None;
+        let mut gone = false;
+        for hurt in hurts {
+            gone = self.run_vehicle_hurt(hurt, &mut last);
+            if gone {
+                break;
+            }
+        }
+        if held {
+            self.server.held_out.push(id);
+        }
+        let kept =
+            std::mem::replace(&mut self.server.hurt_cart, outer).is_some_and(|(_, kept)| kept);
+        let i = row(self);
+        if !gone || kept {
+            // A broken cart's row stays listed until its tick ends.
+            if let Some(i) = i {
+                self.common
+                    .entities
+                    .carts
+                    .update(i, |stored| trade_with_row(stored, c));
+            }
+            if !gone {
+                return true;
+            }
+        } else if let Some(i) = i {
+            // Removed some other way, still listed: the row keeps the cart and its loot for that.
+            *c = self.common.entities.carts.update(i, |stored| {
+                let loot = stored.loot.take();
+                let cart = stored.clone();
+                stored.loot = loot;
+                cart
+            });
+        } else if let Some(sunrise_gameplay_common::game::entity_memory::RemovedVehicle::Cart(
+            cart,
+        )) = self.common.persist.removed_vehicles.get(&id)
+        {
+            // Kept for the passengers it still has.
+            *c = cart.clone();
+        }
+        // A kept row drew the hurt's pitch from its own random, which `c` has.
+        if !kept && let Some((at, random)) = last {
+            c.core.position = at;
+            c.random = random;
+        }
+        self.server.broken_cart = Some(BrokenCart { id, silent, kept });
+        false
+    }
+
+    /// The vehicle's position and its own random (`Entity.random`), which
+    /// its sounds draw their pitch from.
     fn vehicle_sound_state(&self, target: Target) -> Option<(Vec3, LegacyRandom)> {
         match target {
             Target::Boat(id) => self
@@ -1348,15 +1466,22 @@ impl crate::game::ServerGame<'_> {
         amount: f32,
         lava: Option<&mut Option<(Vec3, LegacyRandom)>>,
     ) -> bool {
+        // A hurt-broken cart keeps its row until its tick ends, out of the level: no more hurts.
         let present = |game: &crate::game::ServerGame<'_>| match target {
             Target::Boat(id) => game.common.entities.boats.iter().any(|b| b.core.id == id),
-            Target::Cart(id) => game.common.entities.carts.iter().any(|c| c.core.id == id),
+            Target::Cart(id) => {
+                game.common.entities.carts.iter().any(|c| c.core.id == id)
+                    && !game.common.persist.removals.contains(&target)
+            }
             _ => false,
         };
         let id = match target {
             Target::Boat(id) | Target::Cart(id) => id,
             _ => return false,
         };
+        if !present(self) {
+            return true;
+        }
         let registry = &self.common.health_resources.damage;
         let Some(kind) = registry.id(damage_type) else {
             return !present(self);

@@ -10,10 +10,11 @@ use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 
 const CASE: &str = "SUNRISE_LAVA_CAULDRON_CONTACT_CASE";
 /// The cauldron's cell: inside the forceloaded chunk, away from the origin.
-const CAULDRON: [i32; 3] = [12, 64, 12];
+pub(super) const CAULDRON: [i32; 3] = [12, 64, 12];
 
-/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk entity-ticking. The fixture has no player for an orb to follow.
-fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
+/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk
+/// entity-ticking. The fixture has no player for an orb to follow.
+pub(super) fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
     let root = crate::prepared_test_root::prepared_root(&[
         sunrise_core::prepared_test_support::SERVER_INPUTS,
         sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
@@ -105,7 +106,7 @@ fn lift_driven_boat(game: &mut ServerGame<'_>) {
 }
 
 /// Summon `kind` at `y` in the middle of the cauldron's cell.
-fn summon(game: &mut ServerGame<'_>, kind: &str, y: f64, nbt: &str) {
+pub(super) fn summon(game: &mut ServerGame<'_>, kind: &str, y: f64, nbt: &str) {
     let [x, _, z] = CAULDRON.map(f64::from);
     game.summon_with_nbt(kind, [x + 0.5, y, z + 0.5], nbt)
         .unwrap()
@@ -177,7 +178,7 @@ fn burning_cart_in(game: &mut ServerGame<'_>, block: &str) -> (i32, usize) {
 }
 
 /// Turn on the `minecart_improvements` experiment (`NewMinecartBehavior`).
-fn with_new_minecarts(game: &mut ServerGame<'_>) {
+pub(super) fn with_new_minecarts(game: &mut ServerGame<'_>) {
     let mut features = game.level.enabled_features.to_vec();
     features.push("minecraft:minecart_improvements".into());
     game.level.enabled_features = features.into();
@@ -987,7 +988,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 assert_eq!(burns(game, |game| game.tick_carts()), 3);
                 assert!(game.entities.carts.is_empty());
             }
-            // A TNT cart's first `lavaHurt` primes its fuse from its own random (late, #7643).
+            // A TNT cart's first `lavaHurt` primes its fuse from its random; its tick counts it down.
             "tnt_minecart_draws_from_its_own_random" => {
                 use sunrise_core::random::RandomSource as _;
                 summon(
@@ -996,13 +997,18 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     f64::from(CAULDRON[1]) + 0.25,
                     "{}",
                 );
+                // A seed for fuse 25 (`nextInt(20) + nextInt(20)`); fuse 0 explodes on priming.
+                game.entities.carts.update(0, |cart| {
+                    cart.random = sunrise_core::random::LegacyRandom::new(7643);
+                });
                 let mut random = game.entities.carts[0].random.clone();
                 assert_eq!(burns(game, |game| game.tick_carts()), 2);
                 let fuse = random.next_int_bound(20).unwrap() + random.next_int_bound(20).unwrap();
+                assert_eq!(fuse, 25);
                 let _ = random.next_float();
                 let _ = random.next_float();
                 let cart = &game.entities.carts[0];
-                assert_eq!(cart.fuse, fuse);
+                assert_eq!(cart.fuse, fuse - 1);
                 assert_eq!(cart.random.clone().next_int(), random.next_int());
             }
             // Up through snow and stone, then east into lava: snow and lava stay in separate steps.

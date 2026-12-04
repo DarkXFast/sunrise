@@ -635,6 +635,16 @@ impl crate::game::ServerGame<'_> {
         id: u32,
     ) {
         use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
+        // A hurt-broken cart keeps its removed row until `tick_cart` ends, as vanilla ticks on.
+        if let Target::Cart(_) = target
+            && let Some((hurt, kept @ false)) = &mut self.server.hurt_cart
+            && *hurt == id
+        {
+            *kept = true;
+            self.common.persist.removals.push(target);
+            self.common.persist.notified_vehicle_removals.insert(id);
+            return;
+        }
         let vehicle = match target {
             Target::Boat(_) => self
                 .common

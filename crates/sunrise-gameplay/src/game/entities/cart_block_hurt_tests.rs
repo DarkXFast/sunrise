@@ -1,0 +1,365 @@
+//! A minecart's block hurts land in the middle of its tick, as
+//! `Entity.applyEffectsFromBlocks` applies them (`stepOn`, then
+//! `InsideBlockEffectApplier.applyAndClear`), not after it (#7643): the burn
+//! sound comes before the pass's extinguish sound, and a cart a hurt breaks
+//! takes no later block pass but runs the rest of its tick: a spawner
+//! minecart still spawns, a minecart still pushes and picks up a mob, a
+//! primed TNT minecart still explodes, and a command block minecart still
+//! runs its command. The TNT fuse a lava hurt primes is counted down
+//! in the same tick in `lava_cauldron_contact_tests`'s
+//! `tnt_minecart_draws_from_its_own_random` and in
+//! `tools/command_exec_corpus.py`'s `tnt cart lava fuse` group, which reads it
+//! from a vanilla 26.3 server.
+use super::{
+    ServerGame,
+    lava_cauldron_contact_tests::{CAULDRON, summon, with_cauldron, with_new_minecarts},
+    native_entity_refs::tests::{run_fresh_cases, with_game_at},
+};
+use mod_api::{BlockPart, Hooks, ModEntry, Registrar, RegistrationContext};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use sunrise_core::geometry::Vec3;
+use sunrise_gameplay_common::game::minecarts::{CartKind, Minecart};
+use sunrise_level::chunk::Chunk;
+
+const CASE: &str = "SUNRISE_CART_BLOCK_HURT_CASE";
+
+/// How many times the stone's `step_on` Part ran.
+static STEPPED_ON: AtomicUsize = AtomicUsize::new(0);
+
+/// A `step_on` Part that hurts the stepping body for 5 cactus damage, which
+/// a vehicle takes ten times over: 50, past `VehicleEntity.hurtServer`'s 40,
+/// so the first one breaks a cart.
+#[derive(Clone)]
+struct Spikes {
+    damage_type: mod_api::DamageTypeKey,
+}
+
+#[mod_api::sunrise_part]
+impl BlockPart for Spikes {
+    fn step_on(&self, _: mod_api::LevelRandomSide<'_>, event: &mut mod_api::StepOnEvent<'_>) {
+        STEPPED_ON.fetch_add(1, Ordering::SeqCst);
+        event.write_entity(mod_api::EntityWrite::Hurt {
+            damage_type: self.damage_type,
+            amount: 5.0,
+        });
+    }
+}
+
+#[derive(Clone)]
+struct SpikedStone;
+
+#[mod_api::__subscriptions]
+impl Hooks for SpikedStone {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let stone = r.block_key("minecraft:stone");
+        let damage_type = r.damage_type_key("minecraft:cactus");
+        r.block_part(stone, Spikes { damage_type });
+    }
+}
+
+/// Run `test` with [`SpikedStone`] loaded.
+fn with_spiked_stone(test: impl FnOnce()) {
+    let mods: mod_api::Mods = vec![ModEntry::new("spiked_stone", Box::new(SpikedStone))].into();
+    mod_platform::testing::with_mods(mods.clone(), || {
+        sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+        sunrise_gameplay_common::game::native_hooks::bounce_restitution::install_block_contact_hooks();
+        test();
+    });
+}
+
+/// A level with spiked stone at (8, 63, 8), and a `kind` cart standing on
+/// it, given `fuse`, which `test` then runs on.
+fn with_cart_on_spikes(
+    kind: CartKind,
+    fuse: i32,
+    new_minecarts: bool,
+    test: impl FnOnce(&mut ServerGame<'_>),
+) {
+    let root = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+        sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
+    ]);
+    with_spiked_stone(|| {
+        with_game_at(root, |game: &mut ServerGame<'_>| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(8, 63, 8, stone).unwrap();
+            if new_minecarts {
+                with_new_minecarts(game);
+            }
+            let mut cart = Minecart::new(2, kind, Vec3::new(8.5, 64.0, 8.5));
+            cart.ground.on_ground = true;
+            cart.fuse = fuse;
+            game.entities.carts.push(cart);
+            test(game);
+        });
+    });
+}
+
+/// A cart standing on spiked stone through one real tick: how many times
+/// the stone's `step_on` ran, and whether the cart is still there.
+fn cart_on_spikes(new_minecarts: bool) -> (usize, bool) {
+    let mut seen = (0, true);
+    with_cart_on_spikes(CartKind::Rideable, -1, new_minecarts, |game| {
+        game.tick_carts();
+        seen = (
+            STEPPED_ON.load(Ordering::SeqCst),
+            !game.entities.carts.is_empty(),
+        );
+    });
+    seen
+}
+
+/// The burn and extinguish sounds one `tick_carts` played, in order.
+fn burn_and_extinguish_order(game: &mut ServerGame<'_>) -> Vec<&'static str> {
+    game.start_audio_capture();
+    game.tick_carts();
+    let sounds = std::mem::take(&mut game.server.pending_sounds);
+    game.stop_audio_capture();
+    sounds
+        .iter()
+        .filter_map(|sound| match sound.event.as_str() {
+            "minecraft:entity.generic.burn" => Some("burn"),
+            "minecraft:entity.generic.extinguish_fire" => Some("extinguish"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A command block minecart at the south end of a powered activator rail,
+/// its box reaching into a lava source past the end. It rides out its first
+/// ticks with the lava away, until its command has run once
+/// (`MinecartCommandBlock.activateMinecart` runs it at most every 4 ticks).
+/// Four ticks after that run, the lava is there and the cart has `damage`:
+/// each of its tick's two passes hurts it in the lava (`lavaHurt`, 40 each),
+/// which breaks it in the same tick, and the command still runs.
+fn command_cart_into_lava(game: &mut ServerGame<'_>, damage: f32) {
+    let command = |game: &mut ServerGame<'_>, command: &str| {
+        assert!(game.as_console(|g| g.run_command(command)), "{command}");
+    };
+    command(game, "setblock 4 63 4 minecraft:stone");
+    command(game, "setblock 5 64 4 minecraft:redstone_block");
+    command(game, "setblock 4 64 4 minecraft:activator_rail");
+    let state = |game: &mut ServerGame<'_>, name: &str| {
+        game.pack.assets.registry.default_state(name).unwrap()
+    };
+    let (gold, lava, air) = (
+        state(game, "minecraft:gold_block"),
+        state(game, "minecraft:lava"),
+        state(game, "minecraft:air"),
+    );
+    let nbt = r#"{Command:"setblock 4 70 4 minecraft:gold_block"}"#;
+    game.summon_with_nbt("minecraft:command_block_minecart", [4.5, 64.0, 4.6], nbt)
+        .unwrap()
+        .expect("summon the command block minecart");
+    let mut ticks = 0;
+    while game.world.block(4, 70, 4) != gold {
+        ticks += 1;
+        assert!(ticks < 20, "the command runs on the powered rail");
+        game.world.game_time += 1;
+        game.tick_carts();
+    }
+    game.world.set(4, 70, 4, air).unwrap();
+    for _ in 0..3 {
+        game.world.game_time += 1;
+        game.tick_carts();
+    }
+    assert_ne!(game.world.block(4, 70, 4), gold, "not due yet");
+    game.world.set(4, 64, 5, lava).unwrap();
+    game.entities.carts.update(0, |c| c.damage = damage);
+    game.world.game_time += 1;
+    game.tick_carts();
+    assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+    assert_eq!(
+        game.world.block(4, 70, 4),
+        gold,
+        "the broken cart still runs its command"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_minecart_takes_its_block_hurts_in_its_tick() {
+    if run_fresh_cases(
+        "game::cart_block_hurt_tests::a_minecart_takes_its_block_hurts_in_its_tick",
+        CASE,
+        &[
+            "frozen_minecart_burns_before_it_thaws",
+            "broken_cart_takes_no_later_pass",
+            "broken_new_cart_takes_no_later_pass",
+            "chest_minecart_broken_in_lava_drops_its_loot",
+            "broken_spawner_minecart_still_spawns",
+            "broken_minecart_still_pushes",
+            "broken_minecart_keeps_the_mob_it_picks_up",
+            "broken_primed_tnt_minecart_still_explodes",
+            "broken_command_block_minecart_still_runs_its_command",
+            "command_block_minecart_its_move_breaks_still_runs_its_command",
+        ],
+    ) {
+        return;
+    }
+    match std::env::var(CASE).unwrap_or_default().as_str() {
+        // Frozen cart: `applyAndClear` burns, then thaws (extinguish); the second pass breaks it.
+        "frozen_minecart_burns_before_it_thaws" => with_cauldron(|game| {
+            summon(game, "minecraft:minecart", 64.25, "{TicksFrozen:100}");
+            assert_eq!(
+                burn_and_extinguish_order(game),
+                ["burn", "extinguish", "burn"]
+            );
+            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+        }),
+        // `OldMinecartBehavior`: `move`'s pass breaks it; `isAffectedByBlocks` skips the tick's.
+        "broken_cart_takes_no_later_pass" => {
+            assert_eq!(cart_on_spikes(false), (1, false));
+        }
+        // `NewMinecartBehavior`: a step's first pass breaks the cart, the second finds it removed.
+        "broken_new_cart_takes_no_later_pass" => {
+            assert_eq!(cart_on_spikes(true), (1, false));
+        }
+        // Lava breaks a chest cart mid-tick; its removal drops the loot too (`unpackLootTable`).
+        "chest_minecart_broken_in_lava_drops_its_loot" => with_cauldron(|game| {
+            game.load_server_loot();
+            let nbt = r#"{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:7643L}"#;
+            summon(game, "minecraft:chest_minecart", 64.25, nbt);
+            assert!(game.entities.carts[0].loot.is_some());
+            game.tick_carts();
+            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+            let dropped: Vec<_> = game
+                .entities
+                .dropped
+                .iter()
+                .map(|item| item.stack.item.to_string())
+                .collect();
+            // The cart's own drop is its item (or a minecart and a chest).
+            let cart_drop = [
+                "minecraft:chest_minecart",
+                "minecraft:minecart",
+                "minecraft:chest",
+            ];
+            assert!(
+                dropped
+                    .iter()
+                    .any(|item| !cart_drop.contains(&item.as_str())),
+                "the loot table's items drop too: {dropped:?}"
+            );
+        }),
+        // A broken spawner cart still spawns: `MinecartSpawner.tick` has no `isAlive` check.
+        "broken_spawner_minecart_still_spawns" => with_cauldron(|game| {
+            let [x, y, z] = CAULDRON.map(f64::from);
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::new(x + 0.5, y, z + 3.5),
+            ));
+            let nbt = r#"{SpawnData:{entity:{id:"minecraft:armor_stand"}},Delay:0s,SpawnCount:4s,SpawnRange:1s,RequiredPlayerRange:16s}"#;
+            summon(game, "minecraft:spawner_minecart", 64.25, nbt);
+            assert_eq!(
+                game.entities.carts[0].spawner.as_ref().unwrap().spawn_delay,
+                0
+            );
+            assert!(game.entities.armor_stands.is_empty());
+            game.tick_carts();
+            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+            assert!(
+                !game.entities.armor_stands.is_empty(),
+                "the broken cart's spawner still spawns in its tick"
+            );
+        }),
+        // `pushAndPickupEntities` has no `isAlive` check: the broken `burnt` still pushes `pushed`.
+        "broken_minecart_still_pushes" => with_cauldron(|game| {
+            let [x, y, z] = CAULDRON.map(f64::from);
+            game.summon_with_nbt("minecraft:minecart", [x + 1.5, y + 0.25, z + 0.5], "{}")
+                .unwrap()
+                .expect("summon the pushed cart");
+            summon(game, "minecraft:minecart", 64.25, "{Rotation:[90f,0f]}");
+            let pushed = game.entities.carts[0].core.id;
+            game.tick_carts();
+            assert_eq!(game.entities.carts.len(), 1, "the lava breaks the cart");
+            let pushed = game
+                .entities
+                .carts
+                .iter()
+                .find(|c| c.core.id == pushed)
+                .unwrap();
+            assert!(
+                pushed.core.velocity.x > 0.0,
+                "the broken cart still pushes: {:?}",
+                pushed.core.velocity
+            );
+        }),
+        // The broken cart still takes the pig (`startRiding`), which keeps it as the tick left it.
+        "broken_minecart_keeps_the_mob_it_picks_up" => {
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                game.entities
+                    .carts
+                    .update(0, |c| c.core.velocity = Vec3::new(0.3, 0.0, 0.0));
+                let (id, from) = (
+                    game.entities.carts[0].core.id,
+                    game.entities.carts[0].core.position,
+                );
+                let pig = game
+                    .summon_with_nbt("minecraft:pig", [9.7, 64.0, 8.5], "{NoAI:1b}")
+                    .unwrap()
+                    .expect("summon the pig");
+                assert_ne!(pig, crate::game::commands::Target::Cart(id));
+                assert_ne!(pig, crate::game::commands::Target::Mob(id), "its own id");
+                game.tick_carts();
+                assert!(game.entities.carts.is_empty(), "the stone breaks the cart");
+                let pig = game
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| &*m.kind.id == "minecraft:pig")
+                    .unwrap();
+                assert_eq!(
+                    pig.extra.mount,
+                    Some(id),
+                    "the broken cart still picks the pig up"
+                );
+                use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
+                let Some(RemovedVehicle::Cart(kept)) = game.persist.removed_vehicles.get(&id)
+                else {
+                    panic!("the cart is kept for the pig");
+                };
+                assert!(
+                    kept.core.position.x > from.x && kept.damage > 40.0,
+                    "the cart is kept as its tick left it: {:?}, damage {}",
+                    kept.core.position,
+                    kept.damage
+                );
+            });
+        }
+        // A broken fuse-0 TNT cart still explodes: `MinecartTNT.tick` has no `isAlive` check.
+        "broken_primed_tnt_minecart_still_explodes" => {
+            with_cart_on_spikes(CartKind::Tnt, 0, false, |game| {
+                game.start_audio_capture();
+                game.tick_carts();
+                let sounds = std::mem::take(&mut game.server.pending_sounds);
+                game.stop_audio_capture();
+                assert!(game.entities.carts.is_empty(), "the stone breaks the cart");
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|sound| sound.event == "minecraft:entity.generic.explode"),
+                    "the broken cart still explodes"
+                );
+            });
+        }
+        // Lava breaks the command cart at tick end, after `activateMinecart` has run its command.
+        "broken_command_block_minecart_still_runs_its_command" => {
+            with_cauldron(|game| command_cart_into_lava(game, 0.0));
+        }
+        // Hit for 10, it breaks in `moveAlongTrack`; `activateMinecart` has no `isAlive` check.
+        "command_block_minecart_its_move_breaks_still_runs_its_command" => {
+            with_cauldron(|game| command_cart_into_lava(game, 10.0));
+        }
+        case => panic!("unknown case {case:?}"),
+    }
+}

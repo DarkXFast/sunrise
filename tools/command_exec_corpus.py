@@ -1584,6 +1584,33 @@ def cart_fire_block():
                        f'/forceload remove {x0} {z0}')
 
 
+def tnt_cart_lava_fuse():
+    """MinecartTNT.tick counts the fuse down after super.tick(), whose block passes primed it (#7643).
+
+    A plain TNT minecart in a filled lava cauldron and one in lava fluid, each on a stone floor, summoned with no
+    NBT after the randoms are synchronised. The first lavaHurt of a pass destroys a TNT cart
+    (MinecartTNT.shouldSourceDestroy), and MinecartTNT.destroy primes the fuse with two nextInt(20) from the cart's
+    own random, which Entity.<init> has already drawn the cart's UUID from. The fuse is read after summoning and
+    after each of three ticks.
+    """
+    x0, y0, z0 = 4224, 300, 4224
+    carts = [(x0 + 3, 'lava_cauldron'), (x0 + 6, 'lava')]
+    sel = [f'@e[type=tnt_minecart,x={x}.5,y={y0},z={z0 + 2}.5,distance=..2,limit=1]' for x, _ in carts]
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': [[x0 >> 4, z0 >> 4]]},
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    ops += [cmd(f'/setblock {x} {y0} {z0 + 2} minecraft:{block}', expect_result=1) for x, block in carts]
+    ops.append({'op': 'sync_randoms', 'uniquifier': 7528, 'entity_id': 7528000, 'level_seed': 7528})
+    ops += [cmd(f'/summon tnt_minecart {x}.5 {y0}.25 {z0 + 2}.5', expect_result=1) for x, _ in carts]
+    ops += [cmd(f'/execute as {s} run data get entity @s fuse') for s in sel]
+    for _ in range(3):
+        ops.append({'op': 'tick', 'n': 1})
+        ops += [cmd(f'/execute as {s} run data get entity @s fuse') for s in sel]
+    return ops + setup(f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
+                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
+                       f'/forceload remove {x0} {z0}')
+
+
 def ravager_saved_movement_speed():
     """Ravager.aiStep sets the movement_speed base to 0.0 while biting, stunned or roaring, then lerps it back
     toward 0.3. The instance exists only from that first aiStep (AttributeMap.getInstance makes it lazily), and
@@ -9897,6 +9924,7 @@ def groups():
         ('lava cauldron entity contacts', lava_cauldron_entity_contacts()),
         ('vehicle rain', vehicle_rain()),
         ('cart fire block', cart_fire_block()),
+        ('tnt cart lava fuse', tnt_cart_lava_fuse()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         (STAND_LIVING_GROUP, armor_stand_living_counters()),
         ('summon custom name replies', summon_custom_name_replies()),

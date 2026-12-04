@@ -138,9 +138,10 @@ impl ServerGame<'_> {
         }
         // OldMinecartBehavior applies block effects here and at tick end.
         // NewMinecartBehavior applies them after recording each track step.
+        // A hurt that breaks the cart there ends the move.
         if !self.minecart_improvements() {
             let here = c.core.position;
-            self.cart_block_effects(c, here);
+            return self.cart_block_effects(c, here);
         }
         true
     }
