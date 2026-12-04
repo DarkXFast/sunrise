@@ -620,7 +620,7 @@ impl crate::game::ServerGame<'_> {
         let mut first = recorded;
         match first.last() {
             None => first.push(straight),
-            Some(last) if last.to.distance_squared(to) > 9.999_999_4e-11 => {
+            Some(last) if last.to.distance_squared(to) > f64::from(9.999_999_4e-11_f32) => {
                 first.push(Movement {
                     from: last.to,
                     to,

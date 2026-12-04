@@ -83,6 +83,25 @@ fn drive(game: &mut ServerGame<'_>, boat: u32) {
     game.server.lan.as_mut().unwrap().hub.guests.push(driver);
 }
 
+/// A `NoGravity` boat in the cauldron that a guest's packet lifts clear of it.
+fn lift_driven_boat(game: &mut ServerGame<'_>) {
+    summon(game, "minecraft:oak_boat", 64.5, "{NoGravity:1b}");
+    let boat = game.entities.boats[0].core.id;
+    drive(game, boat);
+    let at = game.entities.boats[0].core.position;
+    game.guest_move_vehicle(
+        1,
+        &sunrise_protocol::packets::play::MoveVehicleRequest {
+            position: [at.x, 65.2, at.z],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        },
+    );
+    let b = &game.entities.boats[0];
+    assert!(b.bounds().min_position().y > 65.0, "{:?}", b.core.position);
+}
+
 /// Summon `kind` at `y` in the middle of the cauldron's cell.
 fn summon(game: &mut ServerGame<'_>, kind: &str, y: f64, nbt: &str) {
     let [x, _, z] = CAULDRON.map(f64::from);
@@ -222,6 +241,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "rising_boat",
             "rising_invulnerable_boat",
             "driven_boat_leaving_the_cauldron",
+            "driven_boat_teleported_after_its_move",
+            "boat_left_by_its_driver_after_its_move",
             "ridden_boat",
             "rising_minecart",
             "rising_new_minecart",
@@ -381,24 +402,31 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             // second looks only where the boat is (`commonTick` set its
             // `oldPosition` there), clear of the cauldron.
             "driven_boat_leaving_the_cauldron" => {
-                summon(game, "minecraft:oak_boat", 64.5, "{NoGravity:1b}");
-                let boat = game.entities.boats[0].core.id;
-                drive(game, boat);
-                let at = game.entities.boats[0].core.position;
-                game.guest_move_vehicle(
-                    1,
-                    &sunrise_protocol::packets::play::MoveVehicleRequest {
-                        position: [at.x, 65.2, at.z],
-                        yaw: 0.0,
-                        pitch: 0.0,
-                        on_ground: false,
-                    },
-                );
-                let b = &game.entities.boats[0];
-                assert!(b.bounds().min_position().y > 65.0, "{:?}", b.core.position);
+                lift_driven_boat(game);
                 assert_eq!(burns(game, |game| game.tick_boats()), 1);
                 let b = &game.entities.boats[0];
                 assert_eq!(b.fire_ticks, 300);
+            }
+            // Teleporting the boat after that move drops it
+            // (`teleportSetPosition`'s `clearMovementThisTick`): its passes
+            // look only where it was sent, clear of the cauldron.
+            "driven_boat_teleported_after_its_move" => {
+                lift_driven_boat(game);
+                let [x, _, z] = CAULDRON;
+                let command = format!("tp @e[type=minecraft:oak_boat] {} 66 {}", x + 3, z);
+                assert!(game.as_console(|g| g.run_command(&command)));
+                assert_eq!(burns(game, |game| game.tick_boats()), 0);
+                assert_eq!(game.entities.boats[0].fire_ticks, 0);
+            }
+            // A driver who gets out after that move leaves it recorded: only
+            // `applyEffectsFromBlocks` empties `movementThisTick`, so the
+            // boat's own tick sweeps it.
+            "boat_left_by_its_driver_after_its_move" => {
+                lift_driven_boat(game);
+                let host = game.server.lan.as_mut().unwrap();
+                host.hub.guests.update(0, |g| g.vehicle = None);
+                assert_eq!(burns(game, |game| game.tick_boats()), 1);
+                assert_eq!(game.entities.boats[0].fire_ticks, 300);
             }
             // The boat this game's own player rides meets the lava like any
             // other: its two passes break it and put the player off.

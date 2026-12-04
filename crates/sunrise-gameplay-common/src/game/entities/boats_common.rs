@@ -365,7 +365,13 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 
     fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
         b.previous = b.core.position;
-        b.recorded_moves.clear();
+        // Only `applyEffectsFromBlocks` empties `movementThisTick`, so a
+        // server boat keeps the moves its driver's packets recorded before
+        // this tick (one who got out since). A client never runs the passes
+        // that empty it: it keeps only its own tick's move.
+        if controlled {
+            b.recorded_moves.clear();
+        }
         b.previous_yaw = b.yaw;
         // Entity.commonTick: the client's interpolation, before the boat ticks.
         if controlled {
