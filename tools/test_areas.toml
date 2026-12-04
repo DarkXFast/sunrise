@@ -396,6 +396,10 @@ paths = [
 cargo = [
   { package = "sunrise-assets", target = "lib", filter = "" },
   { package = "sunrise-client-render", target = "lib", filter = "hud" },
+  { package = "sunrise-client-render", target = "lib", filter = "extras" },
+  { package = "sunrise-client-render", target = "test:vanilla_settings", filter = "" },
+  { package = "sunrise-client-render", target = "test:own_store_files", filter = "" },
+  { package = "sunrise-client-gameplay", target = "lib", filter = "native_shaders::tests::the_frame_and_pack_switches" },
   { package = "sunrise-client-render", target = "test:standard_pack_gpu_entities", filter = "" },
   { package = "sunrise-client", target = "lib", filter = "game::server_side::advancements::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::server_side::advancements::" }, { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::advancements::" },
   { package = "sunrise-client", target = "lib", filter = "game::client_side::advancements_client::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::advancements_client::" },
