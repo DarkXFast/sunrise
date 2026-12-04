@@ -209,6 +209,17 @@ impl crate::game::CommonGame<'_> {
     }
 
     /// Refuse a removed tick target before carrying its slot into the clone.
+    /// A copy of boat `index` for its tick that takes the row's move log along, buffer and all,
+    /// instead of cloning it; [`Self::store_boat_back`] gives it back with the copy.
+    pub fn boat_for_tick(&mut self, index: usize) -> Boat {
+        let moves = self
+            .entities
+            .boats
+            .update(index, |b| std::mem::take(&mut b.recorded_moves));
+        let mut boat = self.entities.boats[index].clone();
+        boat.recorded_moves = moves;
+        boat
+    }
     pub fn store_boat_back(&mut self, index: usize, boat: Boat) -> bool {
         if self
             .persist

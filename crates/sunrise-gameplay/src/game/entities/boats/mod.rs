@@ -122,7 +122,7 @@ impl crate::game::ServerGame<'_> {
                     // The lead still ticks too.
                     if ticking(p.x.floor() as i32, p.z.floor() as i32) {
                         self.with_entity_held_out(id, |game| {
-                            let mut b = game.entities.boats[i].clone();
+                            let mut b = game.boat_for_tick(i);
                             game.tick_boat_leash(&mut b);
                             game.store_boat_back(i, b);
                         });
@@ -168,7 +168,7 @@ impl crate::game::ServerGame<'_> {
                 // Entity.baseTick burns it before it moves; the fire may break it.
                 if !self.boat_fire_tick(i) && !self.boat_below_world(i) {
                     let section_step = self.with_entity_held_out(id, |game| {
-                        let b = game.entities.boats[i].clone();
+                        let b = game.boat_for_tick(i);
                         let from = b.core.position;
                         let b = game.tick_boat(b, false);
                         let to = b.core.position;
@@ -224,7 +224,7 @@ impl crate::game::ServerGame<'_> {
             return;
         }
         let moves = self.boat_pass_moves(i, driven.contains(&id));
-        let Some(i) = self.boat_fire_passes(i, moves) else {
+        let Some(mut i) = self.boat_fire_passes(i, moves) else {
             return;
         };
         self.boat_powder_snow_snowflakes(i);
@@ -246,7 +246,7 @@ impl crate::game::ServerGame<'_> {
                 return;
             }
             // A hook may have removed an earlier boat and shifted this one.
-            let Some(i) = self
+            let Some(at) = self
                 .common
                 .entities
                 .boats
@@ -255,6 +255,7 @@ impl crate::game::ServerGame<'_> {
             else {
                 return;
             };
+            i = at;
             self.refresh_boat_status(i);
         }
         if self.common.entities.boats[i].out_of_control >= 60.0 {
