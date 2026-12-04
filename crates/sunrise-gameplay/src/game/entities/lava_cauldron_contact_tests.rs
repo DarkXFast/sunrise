@@ -53,7 +53,7 @@ fn drive(game: &mut ServerGame<'_>, boat: u32) {
 }
 
 /// Open the level to LAN, which a mod's command service needs.
-fn host_lan(game: &mut ServerGame<'_>) {
+pub(super) fn host_lan(game: &mut ServerGame<'_>) {
     use crate::game::server_side::lan::LanSettings;
     use sunrise_sim::lan::{NetConfig, hub::HubConfig};
     game.lan_host(

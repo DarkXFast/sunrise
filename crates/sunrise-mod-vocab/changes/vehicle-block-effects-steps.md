@@ -14,7 +14,7 @@ Changed signatures:
 
 New targets: `boat_pass_moves`, `boat_lava_pass`, `cart_fire_pass`, `cart_in_lava` (the end-of-tick lava check), `burn_sound` and `extinguish_sound_at` on `ServerGame`. A vehicle's burn and extinguish sounds now draw their pitch from the vehicle's own random, as vanilla's do. The boat this game's own player rides now meets lava too; the guard around the old `boat_lava_tick` call used to skip it.
 
-`vehicle_contact_hurt` still runs for every block-contact hurt (`EntityWrite::Hurt`) a vehicle's tick queues. A vehicle's lava hurt goes through the private `vehicle_block_hurt` instead, which adds the burn sound. To observe or cancel lava damage on a boat or minecart, use the `vehicle_damage` hook, or `entity_invulnerability_check` to refuse it.
+`vehicle_contact_hurt` still runs for every block-contact hurt (`EntityWrite::Hurt`) a vehicle's tick meets: a boat's after its tick, a minecart's in the middle of it. A vehicle's lava hurt goes through the private `vehicle_block_hurt` instead, which adds the burn sound. To observe or cancel lava damage on a boat or minecart, use the `vehicle_damage` hook, or `entity_invulnerability_check` to refuse it.
 
 Public Rust items of the gameplay crates that changed with it (not `mod_api`):
 - New fields: `Boat::recorded_moves` (with `Boat::record_move`, which only a server records and a guest's vehicle packet calls too, and `Boat::remove_latest_move`, `removeLatestMovementRecording` for a move `vehicle.move` made and the server put back; a move a mod's `entity_move` cancels records nothing), `Minecart::recorded_moves`, and `OrbLavaEffects::silent`, a callback asked only after a lava hurt went through.

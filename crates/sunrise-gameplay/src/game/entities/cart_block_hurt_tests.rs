@@ -12,7 +12,7 @@
 //! from a vanilla 26.3 server.
 use super::{
     ServerGame,
-    lava_cauldron_contact_tests::{CAULDRON, summon, with_cauldron, with_new_minecarts},
+    lava_cauldron_contact_tests::{CAULDRON, host_lan, summon, with_cauldron, with_new_minecarts},
     native_entity_refs::tests::{run_fresh_cases, with_game_at},
 };
 use mod_api::{BlockPart, Hooks, ModEntry, Registrar, RegistrationContext};
@@ -58,9 +58,46 @@ impl Hooks for SpikedStone {
     }
 }
 
-/// Run `test` with [`SpikedStone`] loaded.
+/// The game event whose first telling [`KillFurnaceCarts`] answers; loaded only when set.
+static KILL_ON: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// A mod that kills every furnace minecart the first time it hears [`KILL_ON`]'s game event.
+struct KillFurnaceCarts;
+
+#[mod_api::__subscriptions]
+impl Hooks for KillFurnaceCarts {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        let heard: &str = event.event;
+        let due = {
+            let mut on = KILL_ON.lock().unwrap();
+            let due = *on == Some(heard);
+            if due {
+                *on = None;
+            }
+            due
+        };
+        if due {
+            let kill = "kill @e[type=minecraft:furnace_minecart]";
+            assert!(host.commands().run_command(kill));
+        }
+        mod_api::Flow::Continue
+    }
+}
+
+/// Run `test` with [`SpikedStone`] loaded, and [`KillFurnaceCarts`] when [`KILL_ON`] is set.
 fn with_spiked_stone(test: impl FnOnce()) {
-    let mods: mod_api::Mods = vec![ModEntry::new("spiked_stone", Box::new(SpikedStone))].into();
+    let mut mods = vec![ModEntry::new("spiked_stone", Box::new(SpikedStone))];
+    if KILL_ON.lock().unwrap().is_some() {
+        mods.push(ModEntry::new(
+            "kill_furnace_carts",
+            Box::new(KillFurnaceCarts),
+        ));
+    }
+    let mods: mod_api::Mods = mods.into();
     mod_platform::testing::with_mods(mods.clone(), || {
         sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
         sunrise_gameplay_common::game::native_hooks::bounce_restitution::install_block_contact_hooks();
@@ -116,6 +153,68 @@ fn cart_on_spikes(new_minecarts: bool) -> (usize, bool) {
         );
     });
     seen
+}
+
+/// Hosts LAN (mod commands need it) and puts a furnace minecart ahead of the spiked one.
+fn furnace_cart_first(game: &mut ServerGame<'_>) {
+    host_lan(game);
+    game.summon_with_nbt("minecraft:furnace_minecart", [2.5, 64.0, 2.5], "{}")
+        .unwrap()
+        .expect("summon the furnace minecart");
+    // The spiked cart's raw id moves out of the way of the ids summons hand out.
+    let mut spiked = game.entities.carts.remove(0);
+    spiked.core.id = 900;
+    game.entities.carts.push(spiked);
+}
+
+/// The spiked cart rolls toward a pig through one tick that breaks it; returns its id and start.
+fn cart_rolls_at_pig(game: &mut ServerGame<'_>) -> (u32, Vec3) {
+    let i = game.entities.carts.len() - 1;
+    game.entities
+        .carts
+        .update(i, |c| c.core.velocity = Vec3::new(0.3, 0.0, 0.0));
+    let (id, from) = (
+        game.entities.carts[i].core.id,
+        game.entities.carts[i].core.position,
+    );
+    let pig = game
+        .summon_with_nbt("minecraft:pig", [9.7, 64.0, 8.5], "{NoAI:1b}")
+        .unwrap()
+        .expect("summon the pig");
+    assert_ne!(pig, crate::game::commands::Target::Cart(id));
+    assert_ne!(pig, crate::game::commands::Target::Mob(id), "its own id");
+    game.tick_carts();
+    assert!(game.entities.carts.is_empty(), "the stone breaks the cart");
+    (id, from)
+}
+
+/// The vehicle the pig [`cart_rolls_at_pig`] summoned rides.
+fn pig_mount(game: &ServerGame<'_>) -> Option<u32> {
+    let pig = game
+        .entities
+        .mobs
+        .iter()
+        .find(|m| &*m.kind.id == "minecraft:pig");
+    pig.unwrap().extra.mount
+}
+
+/// The pig rides the broken cart `id`, which is kept as its tick left it, past `from`.
+fn pig_keeps_broken_cart(game: &ServerGame<'_>, id: u32, from: Vec3) {
+    assert_eq!(
+        pig_mount(game),
+        Some(id),
+        "the broken cart still picks the pig up"
+    );
+    use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
+    let Some(RemovedVehicle::Cart(kept)) = game.persist.removed_vehicles.get(&id) else {
+        panic!("the cart is kept for the pig");
+    };
+    assert!(
+        kept.core.position.x > from.x && kept.damage > 40.0,
+        "the cart is kept as its tick left it: {:?}, damage {}",
+        kept.core.position,
+        kept.damage
+    );
 }
 
 /// The burn and extinguish sounds one `tick_carts` played, in order.
@@ -202,6 +301,11 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
             "broken_primed_tnt_minecart_still_explodes",
             "broken_command_block_minecart_still_runs_its_command",
             "command_block_minecart_its_move_breaks_still_runs_its_command",
+            "hurt_cart_after_a_hook_removes_an_earlier_cart",
+            "broken_cart_row_outlives_a_nested_sweep",
+            "broken_new_minecart_picks_up_no_mob",
+            "broken_burning_minecart_in_rain_is_put_out",
+            "broken_cart_lava_check_still_ignites",
         ],
     ) {
         return;
@@ -297,42 +401,90 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
         // The broken cart still takes the pig (`startRiding`), which keeps it as the tick left it.
         "broken_minecart_keeps_the_mob_it_picks_up" => {
             with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
-                game.entities
-                    .carts
-                    .update(0, |c| c.core.velocity = Vec3::new(0.3, 0.0, 0.0));
-                let (id, from) = (
-                    game.entities.carts[0].core.id,
-                    game.entities.carts[0].core.position,
-                );
-                let pig = game
-                    .summon_with_nbt("minecraft:pig", [9.7, 64.0, 8.5], "{NoAI:1b}")
-                    .unwrap()
-                    .expect("summon the pig");
-                assert_ne!(pig, crate::game::commands::Target::Cart(id));
-                assert_ne!(pig, crate::game::commands::Target::Mob(id), "its own id");
+                let (id, from) = cart_rolls_at_pig(game);
+                pig_keeps_broken_cart(game, id, from);
+            });
+        }
+        // A `vanilla_game_event` hook on the hurt's `ENTITY_DAMAGE` removes an earlier cart.
+        "hurt_cart_after_a_hook_removes_an_earlier_cart" => {
+            *KILL_ON.lock().unwrap() = Some("minecraft:entity_damage");
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                furnace_cart_first(game);
                 game.tick_carts();
-                assert!(game.entities.carts.is_empty(), "the stone breaks the cart");
-                let pig = game
-                    .entities
-                    .mobs
-                    .iter()
-                    .find(|m| &*m.kind.id == "minecraft:pig")
-                    .unwrap();
-                assert_eq!(
-                    pig.extra.mount,
-                    Some(id),
-                    "the broken cart still picks the pig up"
-                );
-                use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
-                let Some(RemovedVehicle::Cart(kept)) = game.persist.removed_vehicles.get(&id)
-                else {
-                    panic!("the cart is kept for the pig");
-                };
+                assert!(KILL_ON.lock().unwrap().is_none(), "the hook ran");
                 assert!(
-                    kept.core.position.x > from.x && kept.damage > 40.0,
-                    "the cart is kept as its tick left it: {:?}, damage {}",
-                    kept.core.position,
-                    kept.damage
+                    game.entities.carts.is_empty(),
+                    "the hook's kill and the stone's hurt"
+                );
+            });
+        }
+        // A hook on the broken cart's `ENTITY_DIE` sweeps removals; the cart's row outlives it.
+        "broken_cart_row_outlives_a_nested_sweep" => {
+            *KILL_ON.lock().unwrap() = Some("minecraft:entity_die");
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                furnace_cart_first(game);
+                let (id, from) = cart_rolls_at_pig(game);
+                assert!(KILL_ON.lock().unwrap().is_none(), "the hook ran");
+                assert!(
+                    game.entities.carts.is_empty(),
+                    "the hook kills the furnace cart"
+                );
+                pig_keeps_broken_cart(game, id, from);
+            });
+        }
+        // `NewMinecartBehavior.moveAlongTrack` stops at a dead cart: no later move, so no pickup.
+        "broken_new_minecart_picks_up_no_mob" => {
+            with_cart_on_spikes(CartKind::Rideable, -1, true, |game| {
+                cart_rolls_at_pig(game);
+                assert_eq!(pig_mount(game), None, "the broken cart picks nothing up");
+            });
+        }
+        // `applyEffectsFromBlocks` ends the pass `stepOn` broke the cart in: rain puts it out.
+        "broken_burning_minecart_in_rain_is_put_out" => {
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                // Plains over the cart: an empty chunk's biome is badlands, which is dry.
+                game.install_live_features();
+                let plains = world_biomes!(game).id("minecraft:plains");
+                let quarts = game.world.layout().height() / 4;
+                let chunk = Arc::make_mut(game.world.chunks.get_mut(&(0, 0)).unwrap());
+                for (qx, qy, qz) in (1..=3)
+                    .flat_map(|x| (0..quarts).map(move |y| (x, y)))
+                    .flat_map(|(x, y)| (1..=3).map(move |z| (x, y, z)))
+                {
+                    chunk.set_biome_cell(qx, qy, qz, plains);
+                }
+                game.world.weather.raining = true;
+                game.world.weather.rain_level = (1.0, 1.0);
+                game.entities.carts.update(0, |c| c.fire_ticks = 100);
+                let at = game.entities.carts[0].core.position;
+                assert!(game.in_rain(at, at.y + 0.7), "it rains on the cart");
+                game.start_audio_capture();
+                game.tick_carts();
+                let sounds = std::mem::take(&mut game.server.pending_sounds);
+                game.stop_audio_capture();
+                assert!(game.entities.carts.is_empty(), "the stone breaks the cart");
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|sound| sound.event == "minecraft:entity.generic.extinguish_fire"),
+                    "the rain puts the broken cart out"
+                );
+            });
+        }
+        // `AbstractMinecart.tick`'s lava check on a broken cart: `lavaIgnite`, then half the fall.
+        "broken_cart_lava_check_still_ignites" => {
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                let mut c = game.entities.carts[0].clone();
+                (c.fire_ticks, c.ticks_frozen, c.fall_distance) = (0, 50, 8.0);
+                game.server.broken_cart = Some(crate::game::entity_server::BrokenCart {
+                    id: c.core.id,
+                    silent: false,
+                    kept: true,
+                });
+                game.broken_cart_lava_hurt(&mut c);
+                assert_eq!(
+                    (c.fire_ticks, c.ticks_frozen, c.fall_distance),
+                    (300, 0, 4.0)
                 );
             });
         }

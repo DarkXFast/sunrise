@@ -1345,9 +1345,9 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn hurt_ticked_cart(
         &mut self,
         c: &mut Minecart,
-        hurts: impl IntoIterator<Item = ContactHurt>,
+        hurts: &mut dyn Iterator<Item = ContactHurt>,
     ) -> bool {
-        let mut hurts = hurts.into_iter().peekable();
+        let mut hurts = hurts.peekable();
         if hurts.peek().is_none() {
             return true;
         }

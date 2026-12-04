@@ -377,7 +377,7 @@ impl crate::game::ServerGame<'_> {
             Some(&mut c.fire_ticks),
         );
         let target = super::commands::Target::Cart(c.core.id);
-        let hurts = hurts.into_iter().map(|(damage_type, amount)| {
+        let mut hurts = hurts.into_iter().map(|(damage_type, amount)| {
             crate::game::entity_server::ContactHurt {
                 target,
                 damage_type,
@@ -385,7 +385,12 @@ impl crate::game::ServerGame<'_> {
                 lava: false,
             }
         });
-        if !self.hurt_ticked_cart(c, hurts) {
+        if !self.hurt_ticked_cart(c, &mut hurts) {
+            // A `stepOn` that broke the cart skips its inside blocks but still ends the pass.
+            if self.hurt_broke(c) {
+                self.cart_pass_finish(c, c.fire_ticks, c.ticks_frozen > 0);
+                c.recorded_moves.clear();
+            }
             return false;
         }
         if c.push_by_bubble_column(
@@ -427,7 +432,7 @@ impl crate::game::ServerGame<'_> {
         c.ticks_frozen = 0;
         let lava =
             crate::game::entity_server::ContactHurt::lava(super::commands::Target::Cart(c.core.id));
-        let alive = self.hurt_ticked_cart(c, [lava]);
+        let alive = self.hurt_ticked_cart(c, &mut std::iter::once(lava));
         c.fall_distance *= 0.5;
         alive
     }
@@ -436,11 +441,10 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn hurt_broke(&self, c: &Minecart) -> bool {
         self.server.broken_cart.is_some_and(|b| b.id == c.core.id)
     }
-    /// `AbstractMinecart.tick`'s own lava check for a cart a block hurt has
-    /// already taken out of the level in this tick: `VehicleEntity.hurtServer`
-    /// returns true for the removed cart, so `lavaHurt` plays the burn sound
-    /// (unless the cart is silent), its pitch from the cart's own random.
-    fn broken_cart_lava_hurt(&mut self, c: &mut Minecart) {
+    /// `AbstractMinecart.tick`'s lava check on a cart a hurt broke: ignite, burn sound, half fall.
+    pub(in crate::game) fn broken_cart_lava_hurt(&mut self, c: &mut Minecart) {
+        c.fire_ticks = c.fire_ticks.max(300);
+        c.ticks_frozen = 0;
         if self
             .server
             .broken_cart
@@ -450,6 +454,7 @@ impl crate::game::ServerGame<'_> {
             let at = c.core.position;
             self.burn_sound([at.x, at.y, at.z], pitch);
         }
+        c.fall_distance *= 0.5;
     }
     /// Runs `action` with the ticked copy of a cart a block hurt broke in
     /// its place in the list (at the index it is given), where its row stays,
@@ -548,7 +553,7 @@ impl crate::game::ServerGame<'_> {
                 if c.fire_ticks >= 0 {
                     c.fire_ticks = c.fire_ticks.max(160);
                 }
-                let hurts =
+                let mut hurts =
                     step.fire
                         .iter()
                         .map(|&amount| crate::game::entity_server::ContactHurt {
@@ -557,7 +562,7 @@ impl crate::game::ServerGame<'_> {
                             amount,
                             lava: false,
                         });
-                if !self.hurt_ticked_cart(c, hurts) {
+                if !self.hurt_ticked_cart(c, &mut hurts) {
                     alive = false;
                     break;
                 }
@@ -565,7 +570,7 @@ impl crate::game::ServerGame<'_> {
             if step.lava > 0 {
                 // `igniteForTicks` clears the frost too; then each block's `lavaHurt`.
                 c.fire_ticks = c.fire_ticks.max(300);
-                if !self.hurt_ticked_cart(c, std::iter::repeat_n(lava_hurt, step.lava)) {
+                if !self.hurt_ticked_cart(c, &mut std::iter::repeat_n(lava_hurt, step.lava)) {
                     alive = false;
                     break;
                 }
@@ -581,6 +586,18 @@ impl crate::game::ServerGame<'_> {
             }
         }
         self.reuse_inside_steps(steps);
+        self.cart_pass_finish(c, before, was_freezing);
+        swept.clear();
+        c.recorded_moves = swept;
+        alive
+    }
+    /// The end of `Entity.applyEffectsFromBlocks`, run even when the pass broke the cart.
+    pub(in crate::game::server_side) fn cart_pass_finish(
+        &mut self,
+        c: &mut Minecart,
+        before: i32,
+        was_freezing: bool,
+    ) {
         // Where the cart is now: a mod a hurt called may have moved it.
         let at = c.core.position;
         // Rain (`clearFire`); a cart not burning has nothing to put out.
@@ -593,9 +610,6 @@ impl crate::game::ServerGame<'_> {
         }
         // Not burning and not lit this pass: `setRemainingFireTicks(-getFireImmuneTicks())`.
         c.settle_fire(before);
-        swept.clear();
-        c.recorded_moves = swept;
-        alive
     }
     /// `Entity.checkInsideBlocks` for a recorded move of the cart from `from`
     /// to `to`: the entity-sensing blocks (plates, buttons, tripwires, detector
@@ -1658,8 +1672,8 @@ impl crate::game::ServerGame<'_> {
     /// push and `c` takes back what the push changed. The rolled loot stays
     /// with `c`: the stored cart is without it for the whole tick
     /// (`tick_carts_now`), and a mineshaft's chest cart carries its whole roll
-    /// as NBT. A cart a block hurt broke in this tick pushes from its row,
-    /// still listed but removed ([`Self::with_broken_cart_row`]).
+    /// as NBT. A legacy cart a block hurt broke in this tick pushes from its
+    /// row, still listed but removed ([`Self::with_broken_cart_row`]).
     pub(in crate::game::server_side) fn push_from_ticked_cart(
         &mut self,
         c: &mut Minecart,
@@ -1667,7 +1681,10 @@ impl crate::game::ServerGame<'_> {
         index: &mut CartIndex,
     ) {
         if self.hurt_broke(c) {
-            self.with_broken_cart_row(c, |game, i| game.push_from_cart(i, index));
+            // `NewMinecartBehavior` pushes only in a step's move and stops stepping at a dead cart.
+            if !self.minecart_improvements() {
+                self.with_broken_cart_row(c, |game, i| game.push_from_cart(i, index));
+            }
             return;
         }
         let Some(i) = cart_at(&self.common.entities.carts, c.core.id, slot) else {
@@ -1772,9 +1789,12 @@ impl crate::game::ServerGame<'_> {
                 .notified_vehicle_removals
                 .remove(&broken.id)
             {
+                // The tick has ended: the row may leave now.
+                let held = self.server.broken_cart.take();
                 self.with_broken_cart_row(c, |game, _| {
                     game.take_destroyed_vehicle_row(target, broken.id);
                 });
+                self.server.broken_cart = held;
             }
         }
         alive
@@ -1860,7 +1880,7 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        // A broken cart still pushes and picks up (`pushAndPickupEntities`).
+        // A broken legacy cart still pushes and picks up (`pushAndPickupEntities`).
         let broken = self.hurt_broke(c);
         self.push_from_ticked_cart(c, slot, index);
         let (water, lava) = c.push_by_fluid(
