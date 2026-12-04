@@ -2,6 +2,7 @@
 use std::io::{BufRead, Write};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use super::{Startup, TICKET_ACTIVATION, start};
@@ -13,6 +14,7 @@ const CHILD: &str = "SUNRISE_TEST_STARTUP_ROLE_CHILD";
 const TEST: &str = "entry::startup_role_tests::a_dedicated_launch_reads_its_settings_once";
 const GRAPHICS: &str = "hdr:true\nworkers:3\n";
 const MARKER: &str = "sunrise-hdr-pending";
+const LIMIT: Duration = Duration::from_secs(600);
 
 /// A store with a file of its own: every settings load of the launch passes its one line here.
 struct Probe;
@@ -45,8 +47,12 @@ fn a_dedicated_launch_reads_its_settings_once() {
     if std::env::var_os(CHILD).is_some() {
         return child();
     }
-    // Any missing input fails here, by name, before a child starts.
-    prepared_root();
+    // Any missing input fails here, by name, before a child starts; the child gets this absolute root.
+    let resources = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+    ])
+    .canonicalize()
+    .unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let game = scratch.path().join("server");
     std::fs::create_dir_all(&game).unwrap();
@@ -76,7 +82,7 @@ fn a_dedicated_launch_reads_its_settings_once() {
             "--test-threads=1",
         ])
         .current_dir(&game)
-        .env(CHILD, "1")
+        .env(CHILD, &resources)
         .env("SUNRISE_NO_AUDIO", "1")
         .env("SUNRISE_LAUNCHER_NO_SELF_UPDATE", "1")
         .env_remove("SUNRISE_JOB_THREADS")
@@ -92,11 +98,11 @@ fn a_dedicated_launch_reads_its_settings_once() {
     ] {
         command.env(key, scratch.path().join(folder));
     }
-    let mut server = command.spawn().unwrap();
+    let mut server = Reaped(command.spawn().unwrap());
     let (lines, read) = std::sync::mpsc::channel::<String>();
     for stream in [
-        Box::new(server.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
-        Box::new(server.stderr.take().unwrap()),
+        Box::new(server.0.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+        Box::new(server.0.stderr.take().unwrap()),
     ] {
         let lines = lines.clone();
         std::thread::spawn(move || {
@@ -109,21 +115,37 @@ fn a_dedicated_launch_reads_its_settings_once() {
         });
     }
     drop(lines);
-    let mut console = server.stdin.take().unwrap();
+    let mut console = server.0.stdin.take().unwrap();
     let mut log = Vec::new();
     let started = Instant::now();
     let mut stopped = false;
-    while let Ok(line) =
-        read.recv_timeout(Duration::from_secs(600).saturating_sub(started.elapsed()))
-    {
-        // The console's `stop` ends the server as vanilla's does, so `run_with` returns.
-        if !stopped && line.contains("Done (") {
-            console.write_all(b"stop\n").unwrap();
-            stopped = true;
+    loop {
+        match read.recv_timeout(LIMIT.saturating_sub(started.elapsed())) {
+            Ok(line) => {
+                // The console's `stop` ends the server as vanilla's does, so `run_with` returns.
+                if !stopped && line.contains("Done (") {
+                    console.write_all(b"stop\n").unwrap();
+                    stopped = true;
+                }
+                log.push(line);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("the launch did not end in time:\n{}", log.join("\n"))
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
         }
-        log.push(line);
     }
-    let status = server.wait().unwrap();
+    let status = loop {
+        if let Some(status) = server.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            started.elapsed() < LIMIT,
+            "the launch did not exit in time:\n{}",
+            log.join("\n")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let log = log.join("\n");
     assert!(stopped, "the server never finished starting:\n{log}");
     assert!(status.success(), "the dedicated launch failed:\n{log}");
@@ -142,18 +164,21 @@ fn a_dedicated_launch_reads_its_settings_once() {
     );
 }
 
-/// The prepared data both processes start from, through the one accessor.
-fn prepared_root() -> std::path::PathBuf {
-    crate::prepared_test_root::prepared_root(&[sunrise_core::prepared_test_support::SERVER_INPUTS])
-        .canonicalize()
-        .unwrap()
+/// The child server, killed and reaped however the test ends, so no wait outlives it.
+struct Reaped(std::process::Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// The launch itself, in the server's folder: `--dedicated` through the real entry and `run_with`.
 fn child() {
     sunrise_hooks::settings::register(&PROBE).unwrap();
     let cwd = std::env::current_dir().unwrap();
-    let resources = prepared_root().to_string_lossy().into_owned();
+    let resources = std::env::var(CHILD).unwrap();
     let home = std::env::var_os("SUNRISE_HOME");
     let args = ["--resources", &resources, "--dedicated", "--nogui"].map(str::to_owned);
     let launch = LaunchArguments::parse(args.into_iter(), &cwd, &cwd, home.as_deref()).unwrap();

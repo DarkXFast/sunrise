@@ -190,8 +190,7 @@ def leg_jobs(jobs, legs):
 
 
 def expected_shards():
-    """The `shards` leg's matrix jobs the daily run must have, from the matrix's own source
-    (tools/ci/ignored_shards.py --matrix --all): every package shard, every daily-rows leg and the extras-off leg."""
+    """The `shards` leg's matrix jobs the daily run must have: every leg of `ignored_shards.full_matrix()`, which `--matrix --all` prints."""
     return [f"shards / ignored-tests-shards ({shard})" for shard in ignored_shards.full_matrix()]
 
 
