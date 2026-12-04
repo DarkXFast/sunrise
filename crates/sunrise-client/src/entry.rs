@@ -301,6 +301,9 @@ fn raise_open_file_limit() {
     }
 }
 
+#[cfg(all(test, feature = "client"))]
+mod startup_role_tests;
+
 #[cfg(test)]
 mod installation_tests {
     #[test]

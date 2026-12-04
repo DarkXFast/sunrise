@@ -716,7 +716,7 @@ jobs:
         run: |
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tools/ci/network_guard.c -o target/network_guard.so
           python3 tools/ci/run_test_binaries.py --jobs 3 --time-limits 2,5 --network-guard target/network_guard.so --no-data-skips -- cargo test $JOBS --profile test --workspace --lib --bins --tests
-      # The builds without Sunrise's extras (docs/forking.md), and both legs of the two switch tests, whose daily shards build without them.
+      # The builds without Sunrise's extras (docs/forking.md), and both legs of the three switch tests.
       - name: Test the builds without Sunrise's extras
         id: no-extras-tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && (needs.changes.outputs.rust_required != 'false') && steps.core_build.outcome == 'success' }}

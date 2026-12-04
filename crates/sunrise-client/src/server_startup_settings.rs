@@ -242,14 +242,36 @@ mod tests {
         assert_eq!(workers.count(), 3);
     }
 
-    /// A client-enabled binary started as a dedicated server reads them too, with or without extras.
-    #[cfg(feature = "client")]
+    /// With no worker count set, battery mode halves the automatic one, rounding up.
     #[test]
-    fn a_client_binary_run_as_a_server_reads_its_speed_ups_with_or_without_extras() {
-        let (_dir, path) = extras_folder();
-        let (settings, workers) = super::super::dedicated_settings(&path);
+    fn every_server_build_halves_its_automatic_workers_in_battery_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("sunrise-graphics.txt"),
+            "batteryMode:true\n",
+        )
+        .unwrap();
+        let (_, workers) = load(&dir.path().join("options.txt"));
+        let auto = sunrise_threads::jobs::default_threads();
+        assert_eq!(workers.count(), auto.div_ceil(2));
+    }
+
+    /// A dedicated launch, client-enabled binaries included, starts from this reader and leaves the desktop's HDR marker.
+    #[test]
+    fn every_server_build_starts_a_dedicated_launch_from_the_server_reader() {
+        use super::super::StartupSettings;
+        let (dir, path) = extras_folder();
+        let marker = dir.path().join("sunrise-hdr-pending");
+        std::fs::write(&marker, "driver\n").unwrap();
+        let role = sunrise_gameplay_common::execution_role::ExecutionRole::DedicatedServer;
+        let (settings, workers) = match StartupSettings::load(role, &path) {
+            StartupSettings::Server(settings, workers) => (settings, workers),
+            #[cfg(feature = "client")]
+            StartupSettings::Desktop(_) => panic!("a dedicated launch took the desktop's reader"),
+        };
         assert!(settings.no_ai && settings.agent_control);
         assert_eq!(settings.parallel_tick, ParallelTickMode::On);
-        assert_eq!(workers, 3);
+        assert_eq!(workers.count(), 3);
+        assert!(marker.is_file());
     }
 }
