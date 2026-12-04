@@ -441,6 +441,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "game::load_conditions::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::load_conditions::" },
   { package = "sunrise-client", target = "lib", filter = "game::creatures::pending_birth_matrix_tests" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::game_mode::adventure_gate_tests::" },
+  { package = "sunrise-mod-vocab", target = "lib", filter = "world::tags::tests::" },
 ]
 harnesses = []
 lan = ["recipes-smod"]

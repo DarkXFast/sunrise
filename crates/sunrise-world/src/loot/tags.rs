@@ -43,9 +43,7 @@ pub trait LootTags {
     fn members(&self, registry: &str, tag: &str) -> Option<Vec<String>>;
     /// The bound item tags, including empty tags, or `None` before the registry binds.
     fn item_tag_names(&self) -> Option<&ItemTagNames>;
-    /// The names of every bound tag in `registry` (`item`, `block`, `fluid`) that contains `id`,
-    /// or `None` if that registry's authoritative tags are unavailable or a matching tag name is
-    /// not a valid identifier.
+    #[doc = "The names of every bound tag in `registry` (`item`, `block`, `fluid`) that contains `id`, or `None` if that registry's authoritative tags are unavailable or a matching tag name is not a valid identifier."]
     fn tags_containing(&self, _registry: &str, _id: &str) -> Option<Vec<Identifier>> {
         None
     }
@@ -81,7 +79,10 @@ impl LootTags for super::LootData {
     fn tags_containing(&self, registry: &str, id: &str) -> Option<Vec<Identifier>> {
         let tags = self.tags.get(registry)?;
         tags.iter()
-            .filter(|(_, members)| members.iter().any(|member| member == id))
+            .filter(|(name, members)| {
+                !(registry == "block" && crate::level::classes::is_generated_tag(name))
+                    && members.iter().any(|member| member == id)
+            })
             .map(|(name, _)| Identifier::parse(name).ok())
             .collect()
     }

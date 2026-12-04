@@ -37,7 +37,10 @@ impl sunrise_world::loot::LootTags for Items {
             return None;
         }
         self.tag_names(tag_registry)
-            .filter(|name| self.contains(registry, name, id))
+            .filter(|name| {
+                !(registry == "block" && sunrise_world::level::classes::is_generated_tag(name))
+                    && self.contains(registry, name, id)
+            })
             .map(|name| sunrise_core::identifier::Identifier::parse(name).ok())
             .collect()
     }
@@ -170,6 +173,22 @@ mod tests {
         );
         assert_eq!(
             items.tags_containing("fluid", "minecraft:lava"),
+            Some(Vec::new())
+        );
+
+        // Locally generated `sunrise:class/*` block tags stay hidden from `tags_containing`.
+        items.set_tags(TagRegistry::Block, HashMap::new());
+        items.block_tags.insert(
+            "sunrise:class/fence".into(),
+            std::collections::HashSet::from(["minecraft:oak_fence".into()]),
+        );
+        items.block_tag_order.insert(
+            "sunrise:class/fence".into(),
+            vec!["minecraft:oak_fence".into()],
+        );
+        assert!(items.contains("block", "sunrise:class/fence", "minecraft:oak_fence"));
+        assert_eq!(
+            items.tags_containing("block", "minecraft:oak_fence"),
             Some(Vec::new())
         );
 
