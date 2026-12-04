@@ -17,7 +17,7 @@ use super::{
 };
 use mod_api::{BlockPart, Hooks, ModEntry, Registrar, RegistrationContext};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use sunrise_core::geometry::Vec3;
 use sunrise_gameplay_common::game::minecarts::{CartKind, Minecart};
 use sunrise_level::chunk::Chunk;
@@ -39,6 +39,7 @@ struct Spikes {
 impl BlockPart for Spikes {
     fn step_on(&self, _: mod_api::LevelRandomSide<'_>, event: &mut mod_api::StepOnEvent<'_>) {
         STEPPED_ON.fetch_add(1, Ordering::SeqCst);
+        note("step_on");
         event.write_entity(mod_api::EntityWrite::Hurt {
             damage_type: self.damage_type,
             amount: 5.0,
@@ -88,6 +89,52 @@ impl Hooks for KillFurnaceCarts {
     }
 }
 
+/// Whether [`KillFurnaceCarts`] kills the furnace carts at the first `vehicle_damage`.
+static KILL_ON_DAMAGE: AtomicBool = AtomicBool::new(false);
+
+/// A mod that kills every furnace minecart at the first `vehicle_damage`, while [`KILL_ON_DAMAGE`] is set.
+struct KillFurnaceCartsOnDamage;
+
+#[mod_api::__subscriptions]
+impl Hooks for KillFurnaceCartsOnDamage {
+    fn vehicle_damage(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        _: &mut mod_api::VehicleDamageEvent<'_>,
+    ) -> mod_api::Flow {
+        if KILL_ON_DAMAGE.swap(false, Ordering::SeqCst) {
+            let kill = "kill @e[type=minecraft:furnace_minecart]";
+            assert!(host.commands().run_command(kill));
+        }
+        mod_api::Flow::Continue
+    }
+}
+
+/// What [`NoteMounts`] and the spikes saw, in order, while [`NOTING`] is set.
+static NOTED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+static NOTING: AtomicBool = AtomicBool::new(false);
+
+fn note(what: &'static str) {
+    if NOTING.load(Ordering::SeqCst) {
+        NOTED.lock().unwrap().push(what);
+    }
+}
+
+/// A mod that notes each mount and dismount.
+struct NoteMounts;
+
+#[mod_api::__subscriptions]
+impl Hooks for NoteMounts {
+    fn entity_mount(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::EntityMountEvent<'_>,
+    ) -> mod_api::Flow {
+        note(if event.mounting { "mount" } else { "dismount" });
+        mod_api::Flow::Continue
+    }
+}
+
 /// Run `test` with [`SpikedStone`] loaded, and [`KillFurnaceCarts`] when [`KILL_ON`] is set.
 fn with_spiked_stone(test: impl FnOnce()) {
     let mut mods = vec![ModEntry::new("spiked_stone", Box::new(SpikedStone))];
@@ -96,6 +143,15 @@ fn with_spiked_stone(test: impl FnOnce()) {
             "kill_furnace_carts",
             Box::new(KillFurnaceCarts),
         ));
+    }
+    if KILL_ON_DAMAGE.load(Ordering::SeqCst) {
+        mods.push(ModEntry::new(
+            "kill_furnace_carts_on_damage",
+            Box::new(KillFurnaceCartsOnDamage),
+        ));
+    }
+    if NOTING.load(Ordering::SeqCst) {
+        mods.push(ModEntry::new("note_mounts", Box::new(NoteMounts)));
     }
     let mods: mod_api::Mods = mods.into();
     mod_platform::testing::with_mods(mods.clone(), || {
@@ -284,6 +340,90 @@ fn command_cart_into_lava(game: &mut ServerGame<'_>, damage: f32) {
     );
 }
 
+/// A command block minecart on a powered activator rail whose command
+/// takes away the lava source its box reaches. Once its command has run (with
+/// no lava there) and four ticks have passed, the lava is put back: the move's
+/// pass hurts the cart (40), `activateMinecart` runs the command, which takes
+/// the lava away, and the tick's own pass finds none, so the cart survives.
+fn command_cart_takes_the_lava_away(game: &mut ServerGame<'_>) {
+    let command = |game: &mut ServerGame<'_>, command: &str| {
+        assert!(game.as_console(|g| g.run_command(command)), "{command}");
+    };
+    command(game, "setblock 4 63 4 minecraft:stone");
+    command(game, "setblock 5 64 4 minecraft:redstone_block");
+    command(game, "setblock 4 64 4 minecraft:activator_rail");
+    let (lava, air) = {
+        let registry = game.pack.assets.registry;
+        (
+            registry.default_state("minecraft:lava").unwrap(),
+            registry.default_state("minecraft:air").unwrap(),
+        )
+    };
+    let nbt = r#"{Command:"setblock 4 64 5 minecraft:air"}"#;
+    game.summon_with_nbt("minecraft:command_block_minecart", [4.5, 64.0, 4.6], nbt)
+        .unwrap()
+        .expect("summon the command block minecart");
+    let ran = |game: &ServerGame<'_>| {
+        game.entities.carts[0].command.last_execution == game.world.game_time
+    };
+    let mut ticks = 0;
+    loop {
+        ticks += 1;
+        assert!(ticks < 20, "the command runs on the powered rail");
+        game.world.game_time += 1;
+        game.tick_carts();
+        if ran(game) {
+            break;
+        }
+    }
+    for _ in 0..3 {
+        game.world.game_time += 1;
+        game.tick_carts();
+        assert!(!ran(game), "not due yet");
+    }
+    game.world.set(4, 64, 5, lava).unwrap();
+    game.world.game_time += 1;
+    game.tick_carts();
+    assert!(ran(game), "the command runs");
+    assert_eq!(
+        game.world.block(4, 64, 5),
+        air,
+        "the command took the lava away"
+    );
+    assert_eq!(
+        game.entities.carts.len(),
+        1,
+        "the tick's own pass finds no lava"
+    );
+    assert_eq!(
+        game.entities.carts[0].damage, 40.0,
+        "only the move's pass hurt it"
+    );
+}
+
+/// An experimental cart near the top of an ascending rail, `damage` taken,
+/// rolling up it; lava past the top. Its first track step ends at the top,
+/// where its box reaches the lava, whose hurt breaks it; a step on from
+/// there would come off the rail and reach the pig the case put past it.
+fn new_cart_up_into_lava(game: &mut ServerGame<'_>) {
+    with_new_minecarts(game);
+    let command = |game: &mut ServerGame<'_>, command: &str| {
+        assert!(game.as_console(|g| g.run_command(command)), "{command}");
+    };
+    command(game, "setblock 5 63 4 minecraft:stone");
+    command(game, "setblock 5 64 4 minecraft:rail[shape=ascending_east]");
+    command(game, "setblock 6 65 4 minecraft:lava");
+    game.summon_with_nbt(
+        "minecraft:minecart",
+        [5.8, 64.8, 4.5],
+        "{Motion:[0.4d,0.0d,0.0d],HasTicked:1b}",
+    )
+    .unwrap()
+    .expect("summon the cart");
+    game.entities.carts.update(0, |c| c.damage = 2.0);
+    game.tick_carts();
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_minecart_takes_its_block_hurts_in_its_tick() {
@@ -303,7 +443,11 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
             "command_block_minecart_its_move_breaks_still_runs_its_command",
             "hurt_cart_after_a_hook_removes_an_earlier_cart",
             "broken_cart_row_outlives_a_nested_sweep",
-            "broken_new_minecart_picks_up_no_mob",
+            "new_minecart_picks_up_before_its_hurt_breaks_it",
+            "broken_new_minecart_takes_no_later_track_step",
+            "tripwire_senses_a_cart_before_lava_breaks_it",
+            "command_cart_takes_the_lava_away_before_its_tick_pass",
+            "hurt_cart_after_a_vehicle_damage_hook_removes_an_earlier_cart",
             "broken_burning_minecart_in_rain_is_put_out",
             "broken_cart_lava_check_still_ignites",
         ],
@@ -432,11 +576,82 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
                 pig_keeps_broken_cart(game, id, from);
             });
         }
-        // `NewMinecartBehavior.moveAlongTrack` stops at a dead cart: no later move, so no pickup.
-        "broken_new_minecart_picks_up_no_mob" => {
+        // `AbstractMinecart.move` picks the pig up before the pass's `stepOn` breaks the cart, which ejects it.
+        "new_minecart_picks_up_before_its_hurt_breaks_it" => {
+            NOTING.store(true, Ordering::SeqCst);
             with_cart_on_spikes(CartKind::Rideable, -1, true, |game| {
+                // Mount hooks are heard only in a served level.
+                game.options.dedicated = Some(Vec::new());
                 cart_rolls_at_pig(game);
-                assert_eq!(pig_mount(game), None, "the broken cart picks nothing up");
+                assert_eq!(pig_mount(game), None, "the broken cart lets the pig out");
+            });
+            assert_eq!(*NOTED.lock().unwrap(), ["mount", "step_on", "dismount"]);
+        }
+        // `NewMinecartBehavior.moveAlongTrack` stops at a dead cart: no later step picks the pig up.
+        "broken_new_minecart_takes_no_later_track_step" => {
+            NOTING.store(true, Ordering::SeqCst);
+            with_spiked_stone(|| {
+                with_cauldron(|game| {
+                    game.summon_with_nbt("minecraft:pig", [7.4, 65.0, 4.5], "{NoAI:1b}")
+                        .unwrap()
+                        .expect("summon the pig");
+                    new_cart_up_into_lava(game);
+                    assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+                    assert_eq!(pig_mount(game), None, "the pig stays out");
+                });
+            });
+            assert!(
+                !NOTED.lock().unwrap().contains(&"mount"),
+                "no later step picks the pig up"
+            );
+        }
+        // `checkInsideBlocks` runs the tripwire's `entityInside` before `applyAndClear`'s lethal lava.
+        "tripwire_senses_a_cart_before_lava_breaks_it" => with_cauldron(|game| {
+            let [x, y, z] = CAULDRON;
+            let command = |game: &mut ServerGame<'_>, command: String| {
+                assert!(game.as_console(|g| g.run_command(&command)), "{command}");
+            };
+            command(
+                game,
+                format!(
+                    "fill {x} {} {z} {} {} {z} minecraft:stone",
+                    y - 1,
+                    x + 1,
+                    y - 1
+                ),
+            );
+            command(
+                game,
+                format!("setblock {} {y} {z} minecraft:tripwire", x + 1),
+            );
+            let at = [f64::from(x) + 1.0, f64::from(y) + 0.25, f64::from(z) + 0.5];
+            game.summon_with_nbt("minecraft:minecart", at, "{}")
+                .unwrap()
+                .expect("summon the cart");
+            game.tick_carts();
+            assert!(game.entities.carts.is_empty(), "the lava breaks the cart");
+            let wire = game.world.block(x + 1, y, z);
+            assert_eq!(
+                game.prop(wire, "powered").as_deref(),
+                Some("true"),
+                "the tripwire sensed it"
+            );
+        }),
+        // `activateMinecart` runs the command between the move's pass and the tick's.
+        "command_cart_takes_the_lava_away_before_its_tick_pass" => {
+            with_cauldron(command_cart_takes_the_lava_away);
+        }
+        // A `vehicle_damage` hook on the stone's hurt removes an earlier cart; the hurt finds its cart again.
+        "hurt_cart_after_a_vehicle_damage_hook_removes_an_earlier_cart" => {
+            KILL_ON_DAMAGE.store(true, Ordering::SeqCst);
+            with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
+                furnace_cart_first(game);
+                game.tick_carts();
+                assert!(!KILL_ON_DAMAGE.load(Ordering::SeqCst), "the hook ran");
+                assert!(
+                    game.entities.carts.is_empty(),
+                    "the hook's kill and the stone's hurt"
+                );
             });
         }
         // `applyEffectsFromBlocks` ends the pass `stepOn` broke the cart in: rain puts it out.
