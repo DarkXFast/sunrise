@@ -1656,6 +1656,59 @@ fn a_lecterns_page_loads_within_its_book() {
         &Default::default(),
     );
     assert_eq!(number(saved.get("Page")), Some(1));
+    // Saved from the disk tag it loaded, the clamped page is what reaches the chunk, then reloads.
+    let disk = format!(
+        r#"{{id:"minecraft:lectern",x:1,y:64,z:2,Page:7,Book:{{{}}}}}"#,
+        book(r#""one","two""#)
+    );
+    let disk = sunrise_core::nbt::parse_snbt(&disk).unwrap().0;
+    let save = |original: &Tag| {
+        let (pos, entity) = decode_block_entity(original).expect("lectern");
+        let current =
+            block_entity_encode::encode(pos, &entity, "minecraft:lectern", &Default::default());
+        overlay_block_entity_source(
+            original,
+            &entity,
+            "minecraft:lectern",
+            &current,
+            &Default::default(),
+        )
+    };
+    let saved = save(&disk);
+    assert_eq!(saved.get("Page"), Some(&Tag::Int(1)));
+    assert_eq!(save(&saved).get("Page"), Some(&Tag::Int(1)));
+}
+/// `BeaconBlockEntity.loadAdditional` skips `Levels`: 0 until `updateBase`, and after a restart.
+#[test]
+fn a_beacons_levels_are_never_loaded() {
+    use crate::containers::BlockEntity;
+    let save = |original: &Tag, entity: &BlockEntity| {
+        let items = Default::default();
+        let current = block_entity_encode::encode((1, 64, 2), entity, "minecraft:beacon", &items);
+        overlay_block_entity_source(original, entity, "minecraft:beacon", &current, &items)
+    };
+    let load = |tag: &Tag| match decode_block_entity(tag).expect("beacon") {
+        (_, BlockEntity::Beacon(beacon)) => beacon,
+        _ => panic!("not a beacon"),
+    };
+    let disk = sunrise_core::nbt::parse_snbt(
+        r#"{id:"minecraft:beacon",x:1,y:64,z:2,Levels:4,primary_effect:"minecraft:speed"}"#,
+    )
+    .unwrap()
+    .0;
+    let mut beacon = load(&disk);
+    assert_eq!(beacon.levels, 0);
+    // Saved before its first `updateBase`, it holds vanilla's 0, not the 4 on disk.
+    let before = save(&disk, &BlockEntity::Beacon(beacon.clone()));
+    assert_eq!(before.get("Levels"), Some(&Tag::Int(0)));
+    assert_eq!(before.get("primary_effect"), disk.get("primary_effect"));
+    beacon.levels = 4;
+    let recomputed = save(&disk, &BlockEntity::Beacon(beacon));
+    assert_eq!(recomputed.get("Levels"), Some(&Tag::Int(4)));
+    let restarted = load(&recomputed);
+    assert_eq!(restarted.levels, 0);
+    let saved = save(&recomputed, &BlockEntity::Beacon(restarted));
+    assert_eq!(saved.get("Levels"), Some(&Tag::Int(0)));
 }
 #[test]
 fn a_chest_loot_table_takes_precedence_over_saved_items() {
