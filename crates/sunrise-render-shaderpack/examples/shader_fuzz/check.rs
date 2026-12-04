@@ -126,11 +126,25 @@ pub fn load_with_post(dir: &Path, request: &Request) -> (Observed, Post) {
         .map(|entry| (entry.key.as_str(), entry.value.as_str()))
         .collect();
     let all_paths = pack.all_files();
-    let source_texts: BTreeMap<String, String> = all_paths
+    let mut source_texts: BTreeMap<String, String> = all_paths
         .iter()
         .filter(|path| *path == "shaders.properties" || shader_text_source(path))
         .filter_map(|path| Some((path.clone(), pack.read_text(path)?)))
         .collect();
+    let mut pending: Vec<String> = source_texts
+        .iter()
+        .flat_map(|(path, text)| sunrise_shaders::include_targets(path, text))
+        .collect();
+    while let Some(path) = pending.pop() {
+        if source_texts.contains_key(&path) {
+            continue;
+        }
+        let Some(text) = pack.read_text(&path) else {
+            continue;
+        };
+        pending.extend(sunrise_shaders::include_targets(&path, &text));
+        source_texts.insert(path, text);
+    }
     let mut ungrounded_diagnostics = Vec::new();
     for note in &feature_notes {
         if !feature_note_has_subject(note, &properties) {
@@ -1424,6 +1438,52 @@ mod tests {
             }),
             "expected split terrain fallback note in {:?}",
             first.notes
+        );
+        let out = judge(Ok(first), Ok(second), &req);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+    }
+
+    #[test]
+    fn included_cfg_warning_is_grounded_through_load_and_judge() {
+        let files = BTreeMap::from([
+            ("lib/settings.cfg".to_owned(), b"#endif\n".to_vec()),
+            (
+                "final.vsh".to_owned(),
+                b"#version 150\nvoid main() { gl_Position = vec4(0.0); }\n".to_vec(),
+            ),
+            (
+                "final.fsh".to_owned(),
+                b"#version 150\n#include \"lib/settings.cfg\"\nout vec4 col;\nvoid main() { col = vec4(1.0); }\n"
+                    .to_vec(),
+            ),
+        ]);
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-shader-fuzz-cfg-warning-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::write_pack(&dir, &files).unwrap();
+        let req = request(&["final"]);
+        let first = load(&dir, &req);
+        let second = load(&dir, &req);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            first.loaded.iter().any(|name| name == "final"),
+            "final should still load on a nonfatal include warning: {:?}",
+            first.loaded
+        );
+        assert!(
+            first
+                .notes
+                .iter()
+                .any(|note| note.starts_with("lib/settings.cfg:1: ")),
+            "expected a located warning from lib/settings.cfg:1 in {:?}",
+            first.notes
+        );
+        assert!(
+            first.ungrounded_diagnostics.is_empty(),
+            "included .cfg warning should be grounded: {:?}",
+            first.ungrounded_diagnostics
         );
         let out = judge(Ok(first), Ok(second), &req);
         assert!(out.failures.is_empty(), "{:?}", out.failures);

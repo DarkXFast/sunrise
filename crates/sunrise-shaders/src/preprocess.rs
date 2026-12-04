@@ -301,33 +301,135 @@ struct Scan<'n> {
     found: Option<(usize, u32)>,
 }
 
-/// The pack-relative targets of `#include` directives in `text`, resolved exactly as
-/// [`preprocess`] resolves them. Comments and non-include directives are ignored.
+#[doc = "The pack-relative targets of `#include` directives in `text`, resolved as [`preprocess`] resolves them while streaming lines without copying the file."]
 pub fn include_targets(from_file: &str, text: &str) -> Vec<String> {
-    let (text, _) = strip_comments(text);
-    let lines: Vec<&str> = text
-        .split('\n')
-        .map(|line| line.trim_end_matches('\r'))
-        .collect();
+    if !text.contains("include") && !text.contains('\\') {
+        return Vec::new();
+    }
     let mut targets = Vec::new();
-    let mut n = 0;
-    while n < lines.len() {
-        let (line, next) = logical_line(&lines, n);
-        n = next;
-        if let Some(target) = (|| {
-            let line = line.as_str();
-            let after = line.trim_start().strip_prefix('#')?;
-            let (word, rest) = split_directive(after)?;
-            if word != "include" {
-                return None;
+    let mut lines = text.split('\n').map(|line| line.trim_end_matches('\r'));
+    let (mut in_block, mut in_line, mut continued_non_directive) = (false, false, false);
+    let mut scratch = String::new();
+    while let Some(raw) = lines.next() {
+        if in_line {
+            in_line = raw.ends_with('\\');
+            continue;
+        }
+        if continued_non_directive {
+            continued_non_directive = scan_line_comments(raw, &mut in_block, &mut in_line, None);
+            continue;
+        }
+        let bytes = raw.as_bytes();
+        let has_hash = bytes.contains(&b'#');
+        if !has_hash {
+            if in_block || bytes.contains(&b'/') {
+                continued_non_directive =
+                    scan_line_comments(raw, &mut in_block, &mut in_line, None);
+            } else {
+                continued_non_directive = bytes.last() == Some(&b'\\');
             }
-            let target = rest.trim_matches(|c| c == '"' || c == '<' || c == '>');
-            resolve(from_file, target)
-        })() {
+            continue;
+        }
+        let has_slash = bytes.contains(&b'/');
+        let ends_bs = bytes.last() == Some(&b'\\');
+        if !in_block && !has_slash && !ends_bs {
+            if let Some(target) = parse_include_directive(from_file, raw) {
+                targets.push(target);
+            }
+            continue;
+        }
+        scratch.clear();
+        let mut continued =
+            scan_line_comments(raw, &mut in_block, &mut in_line, Some(&mut scratch));
+        while continued {
+            scratch.pop();
+            let Some(next) = lines.next() else {
+                break;
+            };
+            continued = scan_line_comments(next, &mut in_block, &mut in_line, Some(&mut scratch));
+        }
+        if let Some(target) = parse_include_directive(from_file, &scratch) {
             targets.push(target);
         }
     }
     targets
+}
+
+fn parse_include_directive(from_file: &str, line: &str) -> Option<String> {
+    let after = line.trim_start().strip_prefix('#')?;
+    let (word, rest) = split_directive(after)?;
+    if word != "include" {
+        return None;
+    }
+    let target = rest.trim_matches(|c| c == '"' || c == '<' || c == '>');
+    resolve(from_file, target)
+}
+
+fn scan_line_comments(
+    raw: &str,
+    in_block: &mut bool,
+    in_line: &mut bool,
+    mut out: Option<&mut String>,
+) -> bool {
+    if *in_line {
+        *in_line = raw.ends_with('\\');
+        return false;
+    }
+    let mut rest = raw;
+    let mut last_byte: Option<u8> = None;
+    while !rest.is_empty() {
+        if *in_block {
+            if let Some(end) = rest.find("*/") {
+                *in_block = false;
+                if let Some(buf) = out.as_deref_mut() {
+                    buf.push(' ');
+                }
+                last_byte = Some(b' ');
+                rest = &rest[end + 2..];
+            } else {
+                return false;
+            }
+        } else if let Some(at) = rest.find('/') {
+            let (before, from) = rest.split_at(at);
+            if !before.is_empty() {
+                if let Some(buf) = out.as_deref_mut() {
+                    buf.push_str(before);
+                }
+                last_byte = before.as_bytes().last().copied();
+            }
+            if from.starts_with("//") {
+                *in_line = from.ends_with('\\');
+                return last_byte == Some(b'\\');
+            } else if let Some(after) = from.strip_prefix("/*") {
+                if let Some(end) = after.find("*/") {
+                    if let Some(buf) = out.as_deref_mut() {
+                        buf.push(' ');
+                    }
+                    last_byte = Some(b' ');
+                    rest = &after[end + 2..];
+                } else {
+                    *in_block = true;
+                    if let Some(buf) = out.as_deref_mut() {
+                        buf.push(' ');
+                    }
+                    return false;
+                }
+            } else {
+                if let Some(buf) = out.as_deref_mut() {
+                    buf.push('/');
+                }
+                last_byte = Some(b'/');
+                rest = &from[1..];
+            }
+        } else {
+            if let Some(buf) = out.as_deref_mut() {
+                buf.push_str(rest);
+            }
+            last_byte = rest.as_bytes().last().copied();
+            break;
+        }
+    }
+    last_byte == Some(b'\\')
 }
 
 /// Join one preprocessor logical line, returning the next physical line after it. Both include
@@ -1295,5 +1397,32 @@ mod tests {
         let at: Vec<u32> = p.warnings.iter().map(|d| d.origin.line).collect();
         assert_eq!(at, [1, 4]);
         assert!(code_lines(&p).is_empty());
+    }
+
+    #[test]
+    fn streaming_include_targets_matches_comment_and_continuation_rules() {
+        let source = "\
+            #version 150\n\
+            #include \"plain.glsl\"\n\
+            #include \\\n  \"sub/continued.cfg\" // trailing comment\n\
+            /* block comment\n\
+            #include \"inside_block.glsl\"\n\
+            */ #include \"after_block.glsl\"\n\
+            // line comment \\\n\
+            #include \"after_continued_comment.glsl\"\n\
+            int x = 1; \\\n\
+            #include \"after_continued_code.glsl\"\n\
+            #define FOO 1 \\\n\
+            #include \"after_continued_define.glsl\"\n\
+            #include \"with_inline.glsl\" /* ok */ // trailing\n";
+        assert_eq!(
+            include_targets("world0/final.fsh", source),
+            vec![
+                "world0/plain.glsl",
+                "world0/sub/continued.cfg",
+                "world0/after_block.glsl",
+                "world0/with_inline.glsl",
+            ]
+        );
     }
 }
