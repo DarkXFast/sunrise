@@ -505,4 +505,58 @@ pub(crate) mod tests {
             assert_ne!(game.world.random.next_long(), before.next_long());
         });
     }
+
+    /// `TrialSpawner.spawnMob` (#7135) creates any entity its spawn data names, as
+    /// `BaseSpawner` does: an armor stand, which is no mob, spawns from an active trial and
+    /// joins its `currentMobs` by UUID. It is tracked while it stays, so the trial spawns no
+    /// other before `ticks_between_spawn`, and the trial lets it go once it is gone.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trial_spawner_adds_and_tracks_an_armor_stand() {
+        use sunrise_core::java_hash_set::JavaUuid;
+        use sunrise_gameplay_common::game::commands_common::Target;
+        use sunrise_sim::mobs::trial_spawner::{TrialSpawner, TrialSpawnerExt as _, TrialState};
+        with_spawner_game(|game| {
+            let (tag, _) = sunrise_core::nbt::parse_snbt(
+                "{spawn_data:{entity:{id:\"minecraft:armor_stand\"}}}",
+            )
+            .expect("snbt");
+            let mut spawner = TrialSpawner::load(&tag, None);
+            game.server_tick_trial_spawner(AT, &mut spawner, TrialState::Active, false)
+                .unwrap();
+            assert_eq!(
+                game.entities.armor_stands.len(),
+                1,
+                "the trial spawns a stand"
+            );
+            assert!(game.entities.mobs.is_empty());
+            let id = game.entities.armor_stands[0].core.id;
+            let uuid = game.persist.uuids[&id];
+            assert_eq!(
+                spawner.current_mobs.iter().copied().collect::<Vec<_>>(),
+                [JavaUuid(uuid)],
+                "and tracks it by UUID"
+            );
+            assert_eq!(spawner.total_mobs_spawned, 1);
+
+            game.world.game_time += 1;
+            game.server_tick_trial_spawner(AT, &mut spawner, TrialState::Active, false)
+                .unwrap();
+            assert_eq!(
+                spawner.current_mobs.len(),
+                1,
+                "still tracked while it stays"
+            );
+            assert_eq!(game.entities.armor_stands.len(), 1);
+
+            assert!(game.kill_target(Target::Stand(id)));
+            game.world.game_time += 1;
+            game.server_tick_trial_spawner(AT, &mut spawner, TrialState::Active, false)
+                .unwrap();
+            assert!(
+                spawner.current_mobs.is_empty(),
+                "a stand that is gone leaves the trial"
+            );
+        });
+    }
 }
