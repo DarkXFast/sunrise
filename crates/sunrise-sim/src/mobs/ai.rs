@@ -1830,6 +1830,11 @@ fn ai_and_finish_tick(
     events: &mut Vec<MobEvent>,
     movement: Option<&mut Option<MobMovement>>,
 ) -> TickProgress {
+    // `AbstractFish.aiStep` (and the tadpole's `super.aiStep()`) flops before
+    // the `LivingEntity.aiStep` it wraps, so before the tiny-motion drop, the
+    // move control and the travel: its kick is what this tick moves with. NoAI
+    // skips only the server AI step, so a fish without AI still flops.
+    super::aquatic::abstract_fish_ai_step(m, events);
     if super::creaking::is_creaking(m) {
         super::creaking::update(m, w, events);
     }

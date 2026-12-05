@@ -314,6 +314,35 @@ fn grow_up(m: &mut Mob, events: &mut Vec<MobEvent>) {
         }
     }
 }
+/// `AbstractFish.aiStep`'s own body, which runs before the `super.aiStep()` it
+/// wraps (`LivingEntity.aiStep` and the travel inside it). A fish out of water
+/// that stands on a block flops: two floats kick it sideways, it hops `0.4f` (widened to a double) up,
+/// stops being on the ground and plays its flop sound through `makeSound`.
+///
+/// A tadpole is an `AbstractFish` that inherits this unchanged, so it flops too.
+pub(super) fn abstract_fish_ai_step(m: &mut Mob, events: &mut Vec<MobEvent>) {
+    let flop = match m.species() {
+        Species::Tadpole => "entity.tadpole.flop",
+        Species::Cod => "entity.cod.flop",
+        Species::Salmon => "entity.salmon.flop",
+        Species::TropicalFish => "entity.tropical_fish.flop",
+        Species::Pufferfish => "entity.puffer_fish.flop",
+        _ => return,
+    };
+    if m.fluids.in_water || !m.ground.on_ground || !m.vertical_collision_below {
+        return;
+    }
+    let (a, b) = (m.random.next_float(), m.random.next_float());
+    m.core.velocity = Vec3::new(
+        m.core.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
+        m.core.velocity.y + f64::from(0.4_f32),
+        m.core.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
+    );
+    m.ground.on_ground = false;
+    m.needs_sync = true;
+    m.voice(flop, events);
+}
+
 /// Species aiStep additions. True leaves a dry dolphin's hop to the tick tail,
 /// so the owner can settle its dry-out hurt first.
 pub(super) fn ai_step(
@@ -330,42 +359,15 @@ pub(super) fn ai_step(
             glow_squid_ai_step(m, events);
         }
         S::Tadpole => {
+            // `Tadpole.aiStep`: the age, then the age lock's particles. Its
+            // `super.aiStep()`, the flop, ran at the head of the tick.
             grow_up(m, events);
-            if !m.fluids.in_water && m.ground.on_ground && m.vertical_collision_below {
-                let (a, b) = (m.random.next_float(), m.random.next_float());
-                m.core.velocity = Vec3::new(
-                    m.core.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
-                    m.core.velocity.y + 0.4,
-                    m.core.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
-                );
-                m.ground.on_ground = false;
-                m.voice("entity.tadpole.flop", events);
-            }
-            // Tadpole.aiStep: the age lock's particles, after the age.
             super::ai::make_age_locked_particle(m, events);
         }
-        S::Cod | S::Salmon | S::TropicalFish | S::Pufferfish => {
-            // AbstractFish.aiStep flops on land (applied before travel next tick).
-            if !m.fluids.in_water && m.ground.on_ground && m.vertical_collision_below {
-                let (a, b) = (m.random.next_float(), m.random.next_float());
-                m.core.velocity = Vec3::new(
-                    m.core.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
-                    m.core.velocity.y + 0.4,
-                    m.core.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
-                );
-                m.ground.on_ground = false;
-                let flop = match m.species() {
-                    S::Cod => "entity.cod.flop",
-                    S::Salmon => "entity.salmon.flop",
-                    S::TropicalFish => "entity.tropical_fish.flop",
-                    _ => "entity.puffer_fish.flop",
-                };
-                m.voice(flop, events);
-            }
-            if m.species() == S::Pufferfish {
-                sting_touching_mobs(m, w, events);
-            }
-        }
+        // `Pufferfish.aiStep`: its `super.aiStep()` ran at the head of the tick
+        // (`AbstractFish.aiStep`'s flop, then `LivingEntity.aiStep`), so the
+        // sting that follows it is the tail's.
+        S::Pufferfish => sting_touching_mobs(m, w, events),
         S::Dolphin => {
             // Dolphin.tick: moisture out of water, hop on land.
             if m.fluids.in_water || super::ai::in_rain(m, w) {
@@ -1854,3 +1856,171 @@ mod squid_tests {
 mod countdown_tests;
 #[cfg(test)]
 mod pufferfish_sound_tests;
+
+#[cfg(test)]
+mod tadpole_flop_tests {
+    use super::*;
+    use crate::mobs::MobWorld;
+    use crate::mobs::world::with_built_test_world;
+    use std::sync::Arc;
+
+    /// `LivingEntity.travelInAir` for a body that is not on the ground: it
+    /// moves with the motion it has, then keeps that motion less
+    /// `getEffectiveGravity`, times the `0.98F` vertical drag.
+    fn after_air_travel(y: f64) -> f64 {
+        (y - 0.08) * f64::from(0.98_f32)
+    }
+
+    fn stone_floor(
+        world: &mut crate::world::World,
+        registry: &sunrise_world::registry::BlockRegistry,
+    ) {
+        for (cx, cz) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+            world
+                .chunks
+                .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+        }
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        for x in -2..=3 {
+            for z in -2..=3 {
+                world.set(x, 0, z, stone).unwrap();
+            }
+        }
+    }
+
+    /// The flop sounds a tick posted, as their `(position, volume)`; the pitch
+    /// is the voice's own draws, pinned by `a_flopping_fish_plays_at_its_voice_pitch_or_in_silence`.
+    fn flop_sounds(events: &[MobEvent]) -> Vec<([f64; 3], f32)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                MobEvent::Sound("entity.tadpole.flop", at, volume, _) => Some((*at, *volume)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// #7486: `AbstractFish.aiStep` flops at the head of the tick, before the
+    /// `LivingEntity.aiStep` whose travel moves the mob, so it kicks the motion
+    /// that tick's travel then uses.
+    ///
+    /// A tadpole saved before its first tick carries `OnGround: 0b`, so its first
+    /// tick moves with a zero motion and cannot collide, and only its second
+    /// tick's fall meets the floor. That landing's restitution zeroes the fall
+    /// (`Entity.restituteMovementAfterCollisions` with a bounciness of 0) and the
+    /// travel then adds gravity to nothing, so vanilla's read after the reload
+    /// and those two ticks is still `[0.0d, -0.0784000015258789d, 0.0d]`. The
+    /// flop waits for the third tick, whose motion it adds its `0.4` to before
+    /// travel: `(-0.0784 + 0.4 - 0.08) * 0.98`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_reloaded_tadpole_flops_before_travel_with_the_motion_it_had() {
+        let ran = with_built_test_world(&[], stone_floor, |w, types| {
+            let none: [crate::mobs::Seen; 0] = [];
+            let world = MobWorld {
+                side: crate::motion::dry_side(),
+                variant_tables: None,
+                goal_host: None,
+                others: &none,
+                ..w.clone()
+            };
+            // What the reload saved: `OnGround: 0b` and a `Motion` of zero. At
+            // `0.0` on each horizontal axis the position a move leaves is the
+            // hop's kick exactly, since `0.0 + kick` is `kick`.
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:tadpole"].clone()),
+                Vec3::new(0.0, 1.0, 0.0),
+                0.0,
+            );
+            m.ground.on_ground = false;
+            m.persistent = true;
+            let mut test_level = crate::health::TestLevel::new(0);
+            let level = &mut test_level.level();
+            let mut events = Vec::new();
+
+            m.tick(&world, level, &mut events);
+            assert_eq!(
+                m.core.velocity,
+                Vec3::new(0.0, after_air_travel(0.0), 0.0),
+                "a zero-motion move cannot collide, so the first tick only falls"
+            );
+            assert!(!m.ground.on_ground);
+
+            events.clear();
+            m.tick(&world, level, &mut events);
+            assert_eq!(
+                m.core.velocity,
+                Vec3::new(0.0, after_air_travel(0.0), 0.0),
+                "the landing zeroes the fall, so only gravity is left"
+            );
+            assert!(m.ground.on_ground, "the second tick's fall lands it");
+            assert!(
+                flop_sounds(&events).is_empty(),
+                "the tick that ends on the floor has not flopped yet"
+            );
+
+            let falling = m.core.velocity.y;
+            events.clear();
+            m.tick(&world, level, &mut events);
+            // The hop's `0.4` is in the motion this tick's travel uses, and its
+            // sideways kicks are the distance this tick's move covered, dragged:
+            // a flop placed after travel would leave the position at rest.
+            assert_eq!(
+                m.core.velocity.y,
+                after_air_travel(falling + f64::from(0.4_f32)),
+                "the hop is part of this tick's motion"
+            );
+            let drag = f64::from(0.91_f32);
+            assert_eq!(m.core.velocity.x, drag * m.core.position.x);
+            assert_eq!(m.core.velocity.z, drag * m.core.position.z);
+            assert!(
+                m.core.position.x.abs() <= 0.05 && m.core.position.z.abs() <= 0.05,
+                "two floats of `(nextFloat() * 2 - 1) * 0.05`"
+            );
+            assert_eq!(
+                flop_sounds(&events),
+                vec![([0.0, 1.0, 0.0], 1.0)],
+                "makeSound at the feet, before the travel moves it"
+            );
+            assert!(!m.ground.on_ground);
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `AbstractFish.aiStep` is not `serverAiStep`: a fish without AI still
+    /// flops, though it has no goals to give it a motion.
+    #[test]
+    #[ignore = "daily"]
+    fn a_noai_fish_on_land_still_flops() {
+        let ran = with_built_test_world(&[], stone_floor, |w, types| {
+            let none: [crate::mobs::Seen; 0] = [];
+            let world = MobWorld {
+                side: crate::motion::dry_side(),
+                variant_tables: None,
+                goal_host: None,
+                others: &none,
+                ..w.clone()
+            };
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:tadpole"].clone()),
+                Vec3::new(1.5, 1.0, 1.5),
+                0.0,
+            );
+            m.no_ai = true;
+            m.persistent = true;
+            m.ground.on_ground = true;
+            m.vertical_collision_below = true;
+            let mut events = Vec::new();
+            m.tick(
+                &world,
+                &mut crate::health::TestLevel::new(0).level(),
+                &mut events,
+            );
+            assert_eq!(flop_sounds(&events).len(), 1, "a NoAI tadpole flops");
+            assert!(m.core.velocity.y > 0.0, "the hop is in its motion");
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+}
