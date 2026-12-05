@@ -314,6 +314,42 @@ impl BlockRegistry {
         self.id(&state)
             .ok_or_else(|| invalid("invalid block property value"))
     }
+
+    /// `BlockState.CODEC`: a block name, or `id` with its `properties` (see [`Self::state_with`]).
+    pub fn codec_state(&self, tag: &Tag) -> Option<BlockStateId> {
+        match tag {
+            Tag::String(name) => self.state_with(&name.to_string_lossy(), None),
+            Tag::Compound(_) => match tag.get("id") {
+                Some(Tag::String(name)) => {
+                    self.state_with(&name.to_string_lossy(), tag.get("properties"))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `StateDefinition.appendPropertyCodec`: each property alone; a bad or unknown one is skipped.
+    pub fn state_with(&self, name: &str, properties: Option<&Tag>) -> Option<BlockStateId> {
+        let name = sunrise_core::identifier::Identifier::parse(name).ok()?;
+        let default = self.default_state(name.as_str())?;
+        let Some(Tag::Compound(properties)) = properties else {
+            return Some(default);
+        };
+        let mut state = self.state(default)?.clone();
+        for (key, value) in properties {
+            let (Tag::String(value), key) = (value, key.to_string_lossy()) else {
+                continue;
+            };
+            if let Some(slot) = state.properties.get_mut(&key) {
+                let previous = std::mem::replace(slot, value.to_string_lossy());
+                if self.id(&state).is_none() {
+                    *state.properties.get_mut(&key).unwrap() = previous;
+                }
+            }
+        }
+        self.id(&state).or(Some(default))
+    }
 }
 
 /// A per-state table (`occlusion.nbt`, `cached-collision.nbt`, ...) whose

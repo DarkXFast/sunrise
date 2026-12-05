@@ -241,6 +241,7 @@ harnesses = [
   "save_roundtrip", "world_reopen", "world", "datafix", "*_save_reload", "*_save", "*_load", "*_saved_*",
   "saved_empty_tags", "player_save_fields", "display_save", "trident_save", "stand_fall_save", "dedicated_crash_save",
   "save_kill", "save_corruption", "structure_start_nbt", "entity_nbt_boolean", "nbt_path_reader", "snbt_unicode", "java_*", "string_hash", "modified_utf8",
+  "structure_block_state_keys",
 ]
 lan = ["sleep-reload", "leash_reload", "reopen_player"]
 
@@ -346,6 +347,7 @@ harnesses = [
   "folder_datapack_metadata", "world_pack_enchantment_loader", "entity_type_tags", "world_test_def*", "vehicle_command_damage",
   "stand_command_hurt", "stand_living_counters", "dialog_codec", "clone_dimensions", "inline_object", "entity_lookup_order", "eye_item",
   "cloud_falling_loaded_rotation", "summon_custom_name", "entity_fire_ticks", "summon_bolt_nbt",
+  "structure_block_state_keys",
 ]
 lan = [
   "commands", "feedback", "styles", "tag-query", "selector-tags", "entity-tags", "data_uuid", "command-block-chat",

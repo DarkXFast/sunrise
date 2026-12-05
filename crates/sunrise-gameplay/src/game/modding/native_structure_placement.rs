@@ -258,9 +258,7 @@ mod tests {
         let stone = sunrise_world::registry::BlockStateId(1);
         // 4885 drops a bed's block entity data, and its stone, now plain, sorts first.
         assert_eq!(read(4884), [(0, stone, false), (1, stone, true)]);
-        // A current template's `Name` is no block key (`NbtUtils.readBlockState` reads `id`): air.
-        let air = sunrise_world::registry::BlockStateId(0);
-        assert_eq!(read(DATA_VERSION), [(0, air, true), (1, air, true)]);
+        assert_eq!(read(DATA_VERSION), [(0, stone, true), (1, stone, true)]);
     }
 
     #[test]

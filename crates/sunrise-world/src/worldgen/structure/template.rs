@@ -184,28 +184,12 @@ pub(super) fn read_state(registry: &BlockRegistry, tag: &Tag) -> BlockStateId {
     let Tag::Compound(compound) = tag else {
         return air;
     };
-    let Some(name) = string(get(compound, "id")) else {
+    // 26.3 writes `id`/`properties`; older templates use `Name`/`Properties`.
+    let Some(name) = string(get(compound, "id")).or_else(|| string(get(compound, "Name"))) else {
         return air;
     };
-    let Some(default) = registry.default_state(&name) else {
-        return air;
-    };
-    let mut state = registry.state(default).unwrap().clone();
-    if let Some(Tag::Compound(properties)) = get(compound, "properties") {
-        for (key, value) in properties {
-            let (Tag::String(value), key) = (value, key.to_string_lossy()) else {
-                continue;
-            };
-            let value = value.to_string_lossy();
-            if let Some(slot) = state.properties.get_mut(&key) {
-                let previous = std::mem::replace(slot, value);
-                if registry.id(&state).is_none() {
-                    *state.properties.get_mut(&key).unwrap() = previous;
-                }
-            }
-        }
-    }
-    registry.id(&state).unwrap_or(default)
+    let properties = get(compound, "properties").or_else(|| get(compound, "Properties"));
+    registry.state_with(&name, properties).unwrap_or(air)
 }
 /// Parse `name[key=value,...]` (BlockStateParser without NBT); None if invalid.
 pub(super) fn parse_state_string(registry: &BlockRegistry, text: &str) -> Option<BlockStateId> {

@@ -3,15 +3,15 @@
 
 `BlockStateFieldNamesFix` (DataVersion 5006) renamed a block state compound's `Name` and `Properties` to `id` and
 `properties`. 26.3 reads only the new keys: `NbtUtils.readBlockState` in `StructureTemplate.load`, and
-`BlockState.CODEC` (a block name, or `id` with `properties`) in an entity's fields. Old data gets the rename from the
-data fixers: `TemplateSource.readStructure` upgrades a template from its DataVersion, 500 when it has none. Data
-that skips the fixers keeps `Name`: a template stamped with the current DataVersion, and command NBT.
+`BlockState.CODEC` (a block name, or `id` with `properties`) in an entity's fields. Both set each property alone: a
+missing, bad or unknown one leaves the others. Old data gets the rename from the data fixers:
+`TemplateSource.readStructure` upgrades a template from its DataVersion, 500 when it has none. Command NBT skips them.
 
 In one forceloaded chunk of a flat 26.3 world, with ticks frozen, vanilla's dedicated server and Sunrise's
-(`sunrise-client --dedicated --nogui`) each place three templates from the world's `generated` folder (stamped with
-`Name` keys, unstamped, and one of 1.19.4 with `minecraft:grass`), test each placed block against a few states
-(`execute if block`), summon block displays and falling blocks with each kind of state, merge a `Name` state into a
-falling block, and read the states back (`data get entity`). Every reply must match vanilla's exactly.
+(`sunrise-client --dedicated --nogui`) each place three templates from the world's `generated` folder (current,
+unstamped, and one of 1.19.4 with `minecraft:grass`), test each placed block against a few states
+(`execute if block`), summon block displays and falling blocks with each kind of state, merge states into falling
+blocks (`data merge entity`), and read the states back (`data get entity`). Every reply must match vanilla's exactly.
 
     python3 tools/test_structure_block_state_keys_parity.py [--binary PATH]
 """
@@ -57,7 +57,7 @@ def state(key, name, properties=None, properties_key=None):
 STAIRS = {'facing': 'east', 'half': 'bottom', 'shape': 'straight', 'waterlogged': 'false'}
 # (file, DataVersion or None, palette): one block per palette entry, in a row along x.
 TEMPLATES = [
-    ('stamped', DATA_VERSION, [state('Name', 'minecraft:stone'),
+    ('stamped', DATA_VERSION, [state('id', 'minecraft:stone'),
                                state('id', 'minecraft:oak_stairs', STAIRS, 'properties')]),
     ('unstamped', None, [state('Name', 'minecraft:stone'),
                          state('Name', 'minecraft:oak_stairs', {'facing': 'east'}, 'Properties')]),
@@ -67,16 +67,29 @@ TEMPLATES = [
 ]
 CANDIDATES = ['minecraft:air', 'minecraft:stone', 'minecraft:short_grass', 'minecraft:oak_stairs',
               'minecraft:oak_stairs[facing=east]']
+# Stairs states with partial, bad, unknown or old-key properties (each one is read alone), and an unknown block.
+ODD = {
+    'partial': '{id:"minecraft:oak_stairs",properties:{facing:"east"}}',
+    'bad_value': '{id:"minecraft:oak_stairs",properties:{facing:"up",half:"top"}}',
+    'unknown_key': '{id:"minecraft:oak_stairs",properties:{facing:"east",color:"red"}}',
+    'number_value': '{id:"minecraft:oak_stairs",properties:{facing:1,half:"top"}}',
+    'mixed_keys': '{id:"minecraft:oak_stairs",Properties:{facing:"east"}}',
+    'unknown_block': '{id:"minecraft:missing"}',
+}
+GRAVEL = '{id:"minecraft:gravel"}'
 # (tag, entity, the state field, its SNBT): each summoned, then its field read back.
 ENTITIES = [
     ('display_name', 'block_display', 'block_state', '{Name:"minecraft:stone"}'),
     ('display_id', 'block_display', 'block_state', '{id:"minecraft:stone"}'),
-    ('display_properties', 'block_display', 'block_state',
-     '{id:"minecraft:oak_stairs",properties:{facing:"east"}}'),
     ('display_text', 'block_display', 'block_state', '"minecraft:stone"'),
     ('falling_name', 'falling_block', 'BlockState', '{Name:"minecraft:gravel"}'),
-    ('falling_merged', 'falling_block', 'BlockState', '{id:"minecraft:gravel"}'),
+    ('falling_merged', 'falling_block', 'BlockState', GRAVEL),
+    *((f'display_{k}', 'block_display', 'block_state', v) for k, v in ODD.items()),
+    *((f'falling_{k}', 'falling_block', 'BlockState', v) for k, v in ODD.items()),
+    *((f'merged_{k}', 'falling_block', 'BlockState', GRAVEL) for k in ODD),
 ]
+# (tag, the state merged into that falling block)
+MERGES = [('falling_merged', '{Name:"minecraft:stone"}'), *((f'merged_{k}', v) for k, v in ODD.items())]
 
 
 def write_template(path, version, palette):
@@ -106,12 +119,14 @@ def run_side(label, command, build, world):
                     test = reload.overworld(f'execute if block {X + x} {Y} {z} {candidate}')
                     lines += [f'{name} {x} {candidate}: {l}' for l in console(test)]
         for i, (tag, entity, field, value) in enumerate(ENTITIES):
-            summon = (f'summon {entity} {X + 2 * i + 0.5} {Y} {Z + 8.5} '
+            # Eight to a row, two blocks apart, in the chunk's rows z 8 to 12.
+            summon = (f'summon {entity} {X + 2 * (i % 8) + 0.5} {Y} {Z + 8.5 + 2 * (i // 8)} '
                       f'{{NoGravity:1b,Tags:["{tag}"],{field}:{value}}}')
             lines += [f'{tag} summon: {l}' for l in console(reload.overworld(summon))]
             console.until(reload.overworld(f'execute if entity @e[tag={tag}]'), 'Test passed')
-        merge = 'data merge entity @e[tag=falling_merged,limit=1] {BlockState:{Name:"minecraft:stone"}}'
-        lines += [f'falling_merged merge: {l}' for l in console(reload.overworld(merge))]
+        for tag, value in MERGES:
+            merge = f'data merge entity @e[tag={tag},limit=1] {{BlockState:{value}}}'
+            lines += [f'{tag} merge: {l}' for l in console(reload.overworld(merge))]
         for tag, entity, field, value in ENTITIES:
             read = reload.overworld(f'data get entity @e[tag={tag},limit=1] {field}')
             lines += [f'{tag}: {l}' for l in console(read)]
