@@ -364,7 +364,7 @@ impl crate::game::ServerGame<'_> {
             &mut c.core.velocity,
             Some(&mut c.fall_distance),
             Some(&mut c.stuck),
-            None,
+            Some(&mut c.fire_ticks),
         );
         self.queue_vehicle_contact_hurts(super::commands::Target::Cart(c.core.id), hurts);
         if c.push_by_bubble_column(
@@ -401,6 +401,7 @@ impl crate::game::ServerGame<'_> {
             c.ticks_frozen = (c.ticks_frozen + 1)
                 .min(sunrise_sim::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
         }
+        c.settle_fire();
     }
     /// `Entity.checkInsideBlocks` for a recorded move of the cart from `from`
     /// to `to`: the entity-sensing blocks (plates, buttons, tripwires, detector
