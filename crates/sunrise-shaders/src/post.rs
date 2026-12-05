@@ -2415,9 +2415,7 @@ fn enabled(
     eval_condition(&condition, macros).ok() != Some(0)
 }
 
-/// Whether the real loader would consider `name` enabled using this candidate's source options.
-/// The fuzzer uses this when recomputing expected programs after mutations; its in-memory files
-/// are decoded the same way `Pack::read_text` decodes the loader's inputs.
+/// Whether the loader considers `name` enabled using the candidate's already-admitted option texts.
 pub fn program_enabled_from_sources(
     properties_text: &str,
     folder: &str,
@@ -2427,7 +2425,7 @@ pub fn program_enabled_from_sources(
 ) -> bool {
     let mut resolved = macros.clone();
     resolved.drop_feature_answers();
-    let (switches, values) = crate::options::source_options_and_switches(files);
+    let (switches, values) = crate::options::admitted_options_and_switches(files);
     let base_options = crate::options::apply_options_to_macros(&resolved, &switches, &values);
     let (properties, _, options) =
         crate::options::read_properties_with_options(properties_text, base_options, &mut resolved);

@@ -703,8 +703,7 @@ impl BlockEntity {
             return Some(Self::Campfire(Box::default()));
         }
         if name == "minecraft:structure_block" {
-            // The entity's mode is the state's (`StructureBlock.MODE`); the block's
-            // state is not known here, so a new one starts in its default, LOAD.
+            // The block state is unknown here, so start with vanilla's default LOAD mode.
             return Some(Self::StructureBlock(Box::new(
                 crate::structure_block::StructureBlock::new(
                     crate::structure_block::StructureMode::Load,
@@ -728,8 +727,7 @@ impl BlockEntity {
         }
         None
     }
-    /// The fields `TestBlockEntity` and `StructureBlockEntity` take from their block
-    /// state's `mode` when they are made. Other kinds keep theirs.
+    /// Copies the block state's `mode` property onto a newly created test or structure block entity.
     pub fn take_state_mode(&mut self, mode: &str) {
         match self {
             Self::TestBlock(test) => {

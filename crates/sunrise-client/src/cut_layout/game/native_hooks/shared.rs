@@ -463,8 +463,7 @@ pub(in crate::game) mod tests {
             game.new_block_entity("minecraft:white_banner"),
             Some(sunrise_level::containers::BlockEntity::Banner(_))
         ));
-        // `new StructureBlockEntity` takes its mode from the block state; the block's
-        // default state is LOAD.
+        // `StructureBlockEntity` takes its mode from the block state (default LOAD).
         let registry = game.pack.assets.registry;
         let default = registry.default_state("minecraft:structure_block").unwrap();
         for mode in ["load", "save", "corner", "data"] {

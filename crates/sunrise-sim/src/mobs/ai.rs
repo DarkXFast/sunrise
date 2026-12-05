@@ -6336,11 +6336,13 @@ fn tick_effects_until_hurt(
         }
     };
     let mut i = pass.index;
+    if pass.interrupted.is_none() {
+        for (index, stored) in m.extra.effects.iter_mut().enumerate() {
+            stored.pass_slot = index + 1;
+        }
+    }
     while pass.interrupted.is_some() || (i < m.extra.effects.len() && i < first) {
-        // The slot, revision and length the ordinary instance starts its tick at:
-        // a structural edit the tick (its actions, or the callback settling its hurt)
-        // makes relocates this instance by its `pass_slot` (never a brand-new replacement
-        // of the same id) and ends the pass once its countdown is done (#4190).
+        // Track slot, revision, and len so structural edits relocate by `pass_slot` and stop the pass (#4190).
         let mut tick_edit: Option<(usize, u64, usize)> = None;
         let reconcile_tick_edit =
             |m: &Mob, pass: &mut EffectPass, i: &mut usize, edit: Option<(usize, u64, usize)>| {
@@ -6351,9 +6353,8 @@ fn tick_effects_until_hurt(
                 let changed = m.extra.effects_revision != revision
                     || effects.len() != instances
                     || effects
-                        .iter()
-                        .enumerate()
-                        .any(|(index, effect)| effect.pass_slot != index + 1);
+                        .get(*i)
+                        .is_none_or(|effect| effect.pass_slot != instance_slot);
                 if changed {
                     pass.stop_after_current = true;
                     *i = effects
@@ -6401,10 +6402,11 @@ fn tick_effects_until_hurt(
             }
             let detached_if_expiring = EffectPass::detached_expiry_of(m, i, effect, false);
             let detached_if_refused = m.extra.effects[i].registry_index.map(|index| (index, amp));
-            for (index, stored) in m.extra.effects.iter_mut().enumerate() {
-                stored.pass_slot = index + 1;
-            }
-            tick_edit = Some((i + 1, m.extra.effects_revision, m.extra.effects.len()));
+            tick_edit = Some((
+                m.extra.effects[i].pass_slot,
+                m.extra.effects_revision,
+                m.extra.effects.len(),
+            ));
             let count = if infinite {
                 m.age as i32
             } else {
@@ -6505,13 +6507,7 @@ fn tick_effects_until_hurt(
                 }
             }
         }
-        // `LivingEntity.tickEffects`: a structural edit made while this instance
-        // ticked (a totem's clear-and-add, a mod effect changing the list) makes
-        // the iterator throw the `ConcurrentModificationException` vanilla
-        // swallows. The current instance still finishes its countdown (relocated
-        // by its `pass_slot` if an earlier entry left, and skipped if it was
-        // itself removed or replaced), its `iterator.remove()` fails, and no
-        // effect after it ticks.
+        // LivingEntity.tickEffects catches CME: finish current countdown by `pass_slot`, skip removal, end pass.
         reconcile_tick_edit(m, &mut pass, &mut i, tick_edit);
         if m.extra.effects.get(i).is_some_and(|e| e.id == effect) {
             if !expired {
@@ -11145,11 +11141,7 @@ mod hidden_speed_causal_tests {
     }
 }
 
-/// #4190: `LivingEntity.tickEffects` swallows the `ConcurrentModificationException`
-/// its `HashMap` iterator throws when an effect's tick edits `activeEffects`. The
-/// instance that was ticking finishes its countdown, its `iterator.remove()` fails
-/// (so it stays, and `onEffectsRemoved` never runs), and the effects behind it do
-/// not tick this pass. An in-place update of an existing key is not structural.
+/// #4190: `LivingEntity.tickEffects` stops the pass after a structural edit while finishing the current instance.
 #[cfg(test)]
 mod effect_pass_structural_tests {
     use super::*;
@@ -11163,9 +11155,7 @@ mod effect_pass_structural_tests {
         Mob::new(4190, Arc::new(kind), Vec3::ZERO, 0.0)
     }
 
-    /// The ordinary server pass (`pause_hurt` as production has it), with `after`
-    /// standing in for whatever an effect's tick resolves against the list. A pig
-    /// has no hurt owner to pause for.
+    /// Runs the production server pass (`pause_hurt = true`) with `after` mutating the mob's effects.
     fn run_pass(m: &mut Mob, after: &mut dyn FnMut(&mut Mob)) {
         let mut level = crate::health::TestLevel::new(0);
         let pass = EffectPass::new(m);
@@ -11188,9 +11178,6 @@ mod effect_pass_structural_tests {
             .collect()
     }
 
-    /// (a) An effect's tick appends a new effect: the ticking instance finishes
-    /// its countdown, but the appended effect and the original effects behind it
-    /// do not tick.
     #[test]
     fn an_effect_tick_that_adds_an_effect_ends_the_pass() {
         let mut m = mob();
@@ -11210,8 +11197,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// (b) An effect's tick removes an effect: the instance that ticked counts
-    /// down, and the original effects behind the edit do not tick.
     #[test]
     fn an_effect_tick_that_removes_an_effect_ends_the_pass() {
         let mut m = mob();
@@ -11228,8 +11213,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// (b) A clear-and-add, as a totem of undying's `removeAllEffects` then its
-    /// death effects make, ends the pass like any other structural edit.
     #[test]
     fn an_effect_tick_that_clears_and_adds_ends_the_pass() {
         let mut m = mob();
@@ -11246,9 +11229,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// (c) An expiring instance whose tick edits the list still counts to 0 but
-    /// is not removed: `iterator.remove()` throws before `onEffectsRemoved`, so the
-    /// zero-duration instance stays for the next tick.
     #[test]
     fn an_expiring_effect_whose_tick_edits_the_list_is_not_removed() {
         let mut m = mob();
@@ -11268,9 +11248,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// (c) A mod effect whose tick returns `keep == false` and edits the list
-    /// stays too: `applyEffectTick` returning false runs before `tickDownDuration`,
-    /// so its duration is untouched and its removal fails.
     #[test]
     fn an_expiring_mod_effect_that_edits_the_list_is_not_removed() {
         struct Refuser;
@@ -11318,9 +11295,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// (d) Updating an existing key in place is not a structural edit: Java's
-    /// `HashMap.modCount` is untouched, so the pass goes on and the next effect
-    /// ticks normally.
     #[test]
     fn an_in_place_effect_update_does_not_end_the_pass() {
         let mut m = mob();
@@ -11341,9 +11315,27 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// Removing an earlier effect while a later effect is ticking shifts the
-    /// ticking instance's vector index, yet it must still finish its own
-    /// countdown before ending the pass.
+    #[test]
+    fn rolling_back_an_in_place_effect_update_does_not_end_the_pass() {
+        let mut m = mob();
+        m.add_effect("minecraft:speed", 10, 0);
+        m.add_effect("minecraft:slowness", 10, 0);
+        let mut rolled_back = false;
+        run_pass(&mut m, &mut |m| {
+            if !rolled_back {
+                rolled_back = true;
+                let snapshot = m.extra.effects.clone();
+                m.add_effect("minecraft:speed", 10, 1);
+                m.restore_effects_snapshot(snapshot);
+            }
+        });
+        assert_eq!(
+            durations(&m),
+            [("minecraft:speed", 9, 0), ("minecraft:slowness", 9, 0)],
+            "restoring an aborted in-place refresh does not invalidate the pass"
+        );
+    }
+
     #[test]
     fn removing_an_earlier_effect_still_counts_down_the_ticking_instance() {
         let mut m = mob();
@@ -11365,9 +11357,6 @@ mod effect_pass_structural_tests {
         );
     }
 
-    /// Clearing and re-adding the same effect id during its tick installs a brand-new
-    /// `MobEffectInstance`: the detached old instance finished, not the replacement, so
-    /// the replacement keeps its full initial duration.
     #[test]
     fn clearing_and_re_adding_same_effect_does_not_tick_down_the_replacement() {
         let mut m = mob();

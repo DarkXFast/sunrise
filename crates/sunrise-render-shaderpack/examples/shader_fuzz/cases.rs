@@ -220,8 +220,7 @@ fn is_option_source(path: &str) -> bool {
         .contains(&path.rsplit_once('.').map_or("", |(_, extension)| extension))
 }
 
-/// Stage pairs and compute stages that can be mutated. This deliberately ignores dispatch and
-/// enable gates: even a disabled stage is part of the pack's size audit.
+/// Stage pairs and compute stages eligible for mutation (ignores dispatch/enable gates for size audits).
 pub fn mutation_targets_in_files(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
     let prefix = if folder.is_empty() {
         String::new()
@@ -402,7 +401,7 @@ pub fn is_shadowcomp_program(name: &str) -> bool {
 fn loader_properties(properties_text: &str, sources: &BTreeMap<String, String>) -> Properties {
     let mut macros = Macros::standard();
     macros.define_renderer(4);
-    sunrise_shaders::properties_from_sources(properties_text, sources, &macros)
+    sunrise_shaders::properties_from_admitted(properties_text, sources, &macros)
 }
 
 fn program_enabled(

@@ -615,13 +615,13 @@ fn effective_properties_from_sources(
 ) -> sunrise_shaders::Properties {
     let mut macros = Macros::standard();
     macros.define_renderer(4);
-    sunrise_shaders::properties_from_sources(properties_text, sources, &macros)
+    sunrise_shaders::properties_from_admitted(properties_text, sources, &macros)
 }
 
 fn effective_option_macros_from_sources(sources: &BTreeMap<String, String>) -> Macros {
     let mut macros = Macros::standard();
     macros.define_renderer(4);
-    sunrise_shaders::options_from_sources(sources, &macros)
+    sunrise_shaders::options_from_admitted(sources, &macros)
 }
 
 fn image_settings(properties: &sunrise_shaders::Properties) -> Vec<(String, String)> {
@@ -633,8 +633,7 @@ fn image_settings(properties: &sunrise_shaders::Properties) -> Vec<(String, Stri
         .collect()
 }
 
-/// Expected refusals are based on this candidate's active folder, loader-recognized stage files,
-/// and effective enabled state. Comments and unrelated properties do not suppress checks.
+/// Expected refusals follow this candidate's active folder, stage files, and effective enable state.
 struct CandidateInputs {
     folder: String,
     sources: BTreeMap<String, String>,
@@ -652,14 +651,14 @@ impl CandidateInputs {
     fn new(dim: usize, files: &Files) -> Self {
         let sources = source_texts(files);
         let properties_text = cases::properties_text(files);
-        let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
+        let option_inputs = sunrise_shaders::admitted_options_and_switches(&sources);
         Self::build(dim, files, sources, properties_text, option_inputs)
     }
 
     fn for_candidate(dim: usize, files: &Files, previous_files: &Files, previous: &Self) -> Self {
         let sources = source_texts(files);
         let properties_text = cases::properties_text(files);
-        let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
+        let option_inputs = sunrise_shaders::admitted_options_and_switches(&sources);
         if previous.eligibility_unchanged(dim, files, previous_files, &sources, &option_inputs) {
             let properties = effective_properties_from_sources(&sources, &properties_text);
             return Self {

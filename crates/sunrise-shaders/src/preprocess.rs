@@ -565,8 +565,7 @@ fn push_include_chunk(
         }
     }
     if *state == IncludeLineState::DirectivePrefix {
-        // Match `split_directive`: skip leading whitespace, read ASCII alphabetic keyword, and
-        // require whitespace after `include` (not `"` or another punctuation character).
+        // Match `split_directive`: skip leading whitespace, read ASCII keyword, require separator space.
         if scratch.len() == 1 {
             rest = rest.trim_start();
             if rest.is_empty() {
@@ -822,6 +821,12 @@ impl<'p> Run<'p> {
             "define" => self.define(rest, origin),
             "undef" => self.macros.undef(rest),
             "include" => {
+                if rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+                    return self.diagnose(
+                        origin,
+                        &format!("include directive exceeds {MAX_INCLUDE_DIRECTIVE_BYTES} bytes"),
+                    );
+                }
                 let target = rest.trim_matches(|c| c == '"' || c == '<' || c == '>');
                 match resolve(path, target) {
                     _ if depth + 1 >= MAX_DEPTH => self.diagnose(

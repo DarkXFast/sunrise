@@ -48,16 +48,36 @@ fn switch_test(line: &str) -> Option<&str> {
         .flatten()
 }
 
-/// The default switches and value options read from decoded candidate sources using the same scan
-/// as [`switches_on`] and [`value_options`].
+/// Default switches and value options scanned from decoded candidate sources.
 pub fn source_options_and_switches(
     files: &BTreeMap<String, String>,
 ) -> (BTreeSet<String>, BTreeMap<String, String>) {
     let texts = option_texts_from_sources(files);
-    let scan = scan_texts(&texts);
+    options_and_switches_from_texts(&texts)
+}
+
+/// Default switches and value options scanned once from already-admitted option texts.
+pub fn admitted_options_and_switches(
+    files: &BTreeMap<String, String>,
+) -> (BTreeSet<String>, BTreeMap<String, String>) {
+    let texts = admitted_option_texts(files);
+    options_and_switches_from_texts(&texts)
+}
+
+fn options_and_switches_from_texts(texts: &[&str]) -> (BTreeSet<String>, BTreeMap<String, String>) {
+    let scan = scan_texts(texts);
     let switches = switches_on_from_scan(&scan, &BTreeMap::new());
-    let values = value_options_texts(&texts);
+    let values = value_options_texts(texts);
     (switches, values)
+}
+
+fn admitted_option_texts(files: &BTreeMap<String, String>) -> Vec<&str> {
+    files
+        .iter()
+        .filter(|(path, _)| source(path))
+        .chain(files.iter().filter(|(path, _)| !source(path)))
+        .map(|(_, text)| text.as_str())
+        .collect()
 }
 
 /// The value options and their defaults: `#define NAME VALUE // [A B C]`, a value and the list
@@ -128,6 +148,27 @@ pub(crate) fn apply_options_to_macros(
         out.define(name, value);
     }
     out
+}
+
+/// Pack option macros over `macros`, from already-admitted candidate texts (single-pass).
+pub fn options_from_admitted(
+    files: &BTreeMap<String, String>,
+    macros: &crate::Macros,
+) -> crate::Macros {
+    let (switches, values) = admitted_options_and_switches(files);
+    apply_options_to_macros(macros, &switches, &values)
+}
+
+/// Parses `shaders.properties` with already-admitted candidate option texts (single-pass).
+pub fn properties_from_admitted(
+    properties_text: &str,
+    files: &BTreeMap<String, String>,
+    macros: &crate::Macros,
+) -> crate::Properties {
+    let mut resolved = macros.clone();
+    resolved.drop_feature_answers();
+    let options = options_from_admitted(files, &resolved);
+    read_properties_with_options(properties_text, options, &mut resolved).0
 }
 
 /// The pack's option macros over `macros`, from the decoded source files of a candidate pack.
@@ -568,7 +609,22 @@ fn defined_names(line: &str) -> Vec<String> {
 /// values replaced. Lines keep their place. Declarations are read as the scan reads them, and
 /// the `#define NAME` that closes an include guard is not an option, so it stays as written.
 pub fn apply(text: &str, chosen: &BTreeMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len() + 64);
+    apply_inner(text, chosen, usize::MAX).expect("unbounded apply never exceeds usize::MAX")
+}
+
+pub(crate) fn apply_capped(
+    text: &str,
+    chosen: &BTreeMap<String, String>,
+    max_bytes: usize,
+) -> Option<String> {
+    apply_inner(text, chosen, max_bytes)
+}
+
+fn apply_inner(text: &str, chosen: &BTreeMap<String, String>, max_bytes: usize) -> Option<String> {
+    if text.len() > max_bytes {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len().saturating_add(64).min(max_bytes));
     let mut lines = Lines::default();
     for raw in text.split_inclusive('\n') {
         let content = raw.trim_end_matches(['\r', '\n']);
@@ -601,10 +657,19 @@ pub fn apply(text: &str, chosen: &BTreeMap<String, String>) -> String {
                 _ => None,
             }
         });
-        out.push_str(replaced.as_deref().unwrap_or(content));
+        let piece = replaced.as_deref().unwrap_or(content);
+        if out
+            .len()
+            .saturating_add(piece.len())
+            .saturating_add(end.len())
+            > max_bytes
+        {
+            return None;
+        }
+        out.push_str(piece);
         out.push_str(end);
     }
-    out
+    Some(out)
 }
 
 /// Sets option `name` to `value` in `chosen` as the options screen does: a value the option doesn't
@@ -646,13 +711,6 @@ pub fn chosen_text(chosen: &BTreeMap<String, String>) -> String {
     chosen.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
 }
 
-fn strip_bom(mut text: String) -> String {
-    if text.starts_with('\u{feff}') {
-        text.drain(..'\u{feff}'.len_utf8());
-    }
-    text
-}
-
 /// Maximum aggregate bytes read from transitively included non-source option files.
 pub const MAX_OPTION_INCLUDE_BYTES: usize = 64 << 20;
 
@@ -664,6 +722,8 @@ pub enum OptionRead<T> {
     Missing,
     /// File exceeds the remaining byte budget (traversal stops immediately).
     OverBudget,
+    /// Read failed after consuming `usize` bytes (deducted from budget; stops if exhausted).
+    ReadError(usize),
 }
 
 #[doc = "Traverse non-source files transitively included from `roots` (depth 0) in shortest-depth breadth-first order up to `preprocess::MAX_DEPTH - 1` and `MAX_OPTION_INCLUDE_BYTES`, enforcing the remaining byte budget before reading each file."]
@@ -703,6 +763,13 @@ fn walk_included_option_files_with_cap<'a, T>(
                 OptionRead::Ok(result) => result,
                 OptionRead::Missing => continue,
                 OptionRead::OverBudget => return,
+                OptionRead::ReadError(consumed) => {
+                    if consumed >= remaining {
+                        return;
+                    }
+                    remaining -= consumed;
+                    continue;
+                }
             };
             if byte_len > remaining {
                 return;
@@ -733,7 +800,7 @@ fn option_texts_with_cap(pack: &Pack, apply_chosen: bool, max_bytes: usize) -> V
             pack.read_text_as_written(path)
         };
         if let Some(text) = text {
-            root_pairs.push((path.as_str(), strip_bom(text)));
+            root_pairs.push((path.as_str(), text));
         }
     }
     let mut extra = Vec::new();
@@ -1955,9 +2022,7 @@ mod tests {
 
     #[test]
     fn transitive_option_discovery_respects_depth_limit_cycles_and_shortest_path() {
-        // `a.fsh` reaches `shared.cfg` at depth 9 (eligible, so its child `child.cfg` would be at
-        // depth 10, out of bounds); `z.fsh` reaches `shared.cfg` at depth 2 (so `child.cfg` is at
-        // depth 3, eligible). Also includes a cycle `cyc_a.cfg <-> cyc_b.cfg`.
+        // Depth 9 vs depth 2 shortest path to `shared.cfg` -> `child.cfg`, plus cycle `cyc_a <-> cyc_b`.
         let mut entries: Vec<(String, String)> = vec![
             (
                 "shaders/a.fsh".to_owned(),
@@ -2060,5 +2125,32 @@ mod tests {
         assert!(cand_texts.iter().any(|t| t.contains("OPT_A")));
         assert!(!cand_texts.iter().any(|t| t.contains("OPT_B")));
         assert!(!cand_texts.iter().any(|t| t.contains("OPT_C")));
+    }
+
+    #[test]
+    fn double_bom_and_chosen_expansion_budget_match_production_and_candidate_paths() {
+        let double_bom =
+            "\u{feff}\u{feff}#define LEVEL 2 // [1 2]\n#define USE_BOM\n#ifdef USE_BOM\n#endif\n";
+        let pack = Pack::from_zip_bytes(
+            "bom.zip",
+            crate::pack::tests::zip(&[("shaders/final.fsh", double_bom)]),
+        )
+        .unwrap();
+        let prod_opts = options(&pack);
+        let prod_switches = switches_on(&pack);
+        let sources = BTreeMap::from([(
+            "final.fsh".to_owned(),
+            double_bom.strip_prefix('\u{feff}').unwrap().to_owned(),
+        )]);
+        let (cand_switches, cand_values) = admitted_options_and_switches(&sources);
+        assert!(!prod_opts.contains_key("LEVEL"));
+        assert!(!cand_values.contains_key("LEVEL"));
+        assert_eq!(cand_switches, prod_switches);
+        assert!(prod_switches.contains("USE_BOM"));
+
+        // Chosen-value expansion in `apply_capped` enforces the caller's byte cap.
+        let chosen = BTreeMap::from([("LEVEL".to_owned(), "9".repeat(64))]);
+        assert!(apply_capped("#define LEVEL 1 // [1 2]\n", &chosen, 32).is_none());
+        assert!(apply_capped("#define LEVEL 1 // [1 2]\n", &chosen, 128).is_some());
     }
 }

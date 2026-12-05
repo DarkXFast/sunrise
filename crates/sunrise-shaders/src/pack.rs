@@ -29,6 +29,7 @@ pub(crate) enum ReadCapped {
     Ok(Vec<u8>),
     Missing,
     TooLarge,
+    ReadError(usize),
 }
 
 enum Files {
@@ -145,20 +146,20 @@ impl Pack {
         &self.name
     }
 
-    /// The bytes of a file, by its path inside `shaders` (`lang/en_us.lang`). `None` when it
-    /// doesn't exist, the path leaves the folder, or a zipped file unpacks to more than
-    /// [`MAX_FILE`].
+    /// Bytes of a file under `shaders/` (`None` if missing, escaping, or a zip entry > `MAX_FILE`).
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.read_capped(path, MAX_FILE)
+        let path = normalize(path)?;
+        match &self.files {
+            Files::Folder(root) => fs::read(root.join(path)).ok(),
+            Files::Zip { .. } => self.read_capped(&path, MAX_FILE),
+        }
     }
 
-    /// [`Pack::read`] with at most `cap` bytes from a folder or zipped file. A zip's sizes are its
-    /// own claim: nothing is allocated from the declared size, and the bytes read stop one past
-    /// `cap`, so a deflate bomb or oversized file can't abort the game.
+    /// Bounded read of up to `cap` bytes from a folder or zip entry without trusting declared size.
     fn read_capped(&self, path: &str, cap: u64) -> Option<Vec<u8>> {
         match self.read_capped_result(path, cap) {
             ReadCapped::Ok(bytes) => Some(bytes),
-            ReadCapped::Missing | ReadCapped::TooLarge => None,
+            ReadCapped::Missing | ReadCapped::TooLarge | ReadCapped::ReadError(_) => None,
         }
     }
 
@@ -180,7 +181,7 @@ impl Pack {
                     .read_to_end(&mut out)
                     .is_err()
                 {
-                    return ReadCapped::Missing;
+                    return ReadCapped::ReadError(out.len());
                 }
                 if out.len() as u64 > cap {
                     ReadCapped::TooLarge
@@ -206,7 +207,7 @@ impl Pack {
                     .read_to_end(&mut out)
                     .is_err()
                 {
-                    return ReadCapped::Missing;
+                    return ReadCapped::ReadError(out.len());
                 }
                 if out.len() as u64 > cap {
                     ReadCapped::TooLarge
@@ -217,7 +218,7 @@ impl Pack {
         }
     }
 
-    /// Read a text file if it fits within `cap` bytes both raw and after UTF-8 decoding.
+    /// Read a text file if it fits within `cap` bytes raw, decoded, and after chosen-option apply.
     pub(crate) fn read_text_capped(
         &self,
         path: &str,
@@ -229,6 +230,9 @@ impl Pack {
             ReadCapped::Ok(bytes) => bytes,
             ReadCapped::Missing => return crate::options::OptionRead::Missing,
             ReadCapped::TooLarge => return crate::options::OptionRead::OverBudget,
+            ReadCapped::ReadError(consumed) => {
+                return crate::options::OptionRead::ReadError(consumed);
+            }
         };
         let raw_len = bytes.len();
         let text = String::from_utf8_lossy(&bytes);
@@ -236,13 +240,20 @@ impl Pack {
         if stripped.len() > cap {
             return crate::options::OptionRead::OverBudget;
         }
-        let mut owned = stripped.to_owned();
-        if apply_chosen && !self.chosen.is_empty() {
+        let owned = if apply_chosen && !self.chosen.is_empty() {
             let source = !path.ends_with(".properties") && !path.ends_with(".lang");
             if source {
-                owned = crate::options::apply(&owned, &self.chosen);
+                let Some(applied) = crate::options::apply_capped(stripped, &self.chosen, cap)
+                else {
+                    return crate::options::OptionRead::OverBudget;
+                };
+                applied
+            } else {
+                stripped.to_owned()
             }
-        }
+        } else {
+            stripped.to_owned()
+        };
         let cost = raw_len.max(owned.len());
         if cost > cap {
             return crate::options::OptionRead::OverBudget;
