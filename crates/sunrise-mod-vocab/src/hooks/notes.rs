@@ -477,9 +477,6 @@ For mods that run where the world is simulated: a dedicated server, a LAN host, 
   value, flags)`, using `BlockUpdateFlags`; set `handled` to skip the block's own random tick.
 - **`tick_block(ticks, dimension, pos, state, handled)`** (on `GameLevel`): a due scheduled tick of a block
   that is still there (`ServerLevel.tickBlock`), before its own `tick`; the same contract as `random_tick`.
-  The level view reads the game time (`LevelHost::game_time`) and lends the block's block entity with
-  `LevelHost::block_entity(pos)`, whose `BlockEntityRef::level` addresses the container at `pos` through
-  `LevelHost::container_size` and `LevelHost::with_container_stack`.
 - **`explosion_detonate(dimension, center, blocks, entities)`**: the positions an explosion is about to
   break and the entities in its box, before any is hit; listeners may remove, add or reorder positions
   and entities (`ExplosionEvent.Detonate`).
