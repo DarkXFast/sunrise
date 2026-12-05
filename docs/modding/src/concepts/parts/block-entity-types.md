@@ -198,42 +198,67 @@ load or an unchanged result.
 
 ### Fields the engine keeps
 
-Beside the mod's own fields, a mod block entity's saved data has top-level fields the engine keeps.
-This is what the engine does with each today:
+Beside the mod's own fields, a mod block entity's saved data has top-level fields the engine keeps:
 
-- `id`, `x`, `y`, `z`: removed from the payload when the entity loads, and from
-  `block_entity_save_additional`'s output; the engine writes them on every save and read.
-  `replace_data` keeps them, and `BlockEntityRef::data` has none of them.
-- `sunrise:published_shapes`: the shapes `set_shapes` published. Removed from the payload when the
-  entity loads (dropped if they don't check) and from `block_entity_save_additional`'s output, kept
-  by `replace_data`, and written by the engine on every save and read.
+- `id`, `x`, `y`, `z`: removed from the payload when the entity loads and from
+  `block_entity_save_additional`'s output; the engine writes them on full-metadata saves and
+  `/data get block`. `replace_data` keeps them, and `BlockEntityRef::data` omits them.
+- `keepPacked`: reserved chunk bookkeeping key — avoid using it for mod data. A raw incoming
+  `keepPacked` can stay in the decoded payload and appear in hook payloads, while chunk saves omit
+  it and `/data get` and `BlockEntityRef::data` strip it.
+- `sunrise:published_shapes`: the shapes `set_shapes` publishes. Removed from the payload when the
+  entity loads (invalid shapes are discarded from the resident shape state, though a matching raw
+  source can still carry an invalid tag into disk or command output through the source overlay) and
+  from `block_entity_save_additional`'s output. `replace_data` keeps the resident shape, and the
+  shared serializer emits this field when a checked shape is present (clearing it omits the field
+  there, though update tags can emit an empty compound).
 - `components`: the block entity's component patch (vanilla's `BlockEntity.components`), kept in the
-  payload. Placing an item puts the item's components there, and Ctrl + Pick Block copies them to the
-  picked item's own components, not into its `minecraft:block_entity_data`. Known gap: a chunk save
-  keeps `components` only when it isn't empty, while `/data get`, `BlockEntityRef::data` and
-  `event.tag` keep an empty `components: {}`, so a command can read a field the chunk doesn't store.
-- `sunrise:attachments`: the block entity's [attachments](../attachments.md), which the engine holds
-  apart from the payload. A chunk load reads them from this field, and a chunk save writes the live
-  ones there, or leaves the field out when there are none. `block_entity_save_additional`'s
-  `event.tag` doesn't have the field, and what a listener writes under it is not kept. Known gap: the
-  field read at load also stays in the payload, so `block_entity_load_additional`'s `event.tag`,
-  `BlockEntityRef::data` and `/data get` show the attachments as they were last loaded, not the live
-  ones. Read attachments through their keys, not through the saved data.
-- `lock`: the container's lock (vanilla's `LockCode`). The engine keeps the `lock` the entity was
-  loaded with or a command or `replace_data` gave it, and when there is one, writes it over the
-  payload's `lock` on every save and read.
-- `CustomName`: the block's name, which a chunk load reads as plain text and `block_entity_set_name`
-  sets. The engine writes it only when the payload has no `CustomName` of its own. Known gap: the
-  payload keeps the `CustomName` it was loaded with, so a name set later with `block_entity_set_name`
-  doesn't show in saves or reads while that field is there.
-- `Items`, for a type whose block declares container slots: the engine writes it from the container's
-  slots, with any saved rows it couldn't take as slots, after `block_entity_save_additional` runs,
-  replacing what the listener wrote.
-- `LootTable` and `LootTableSeed`, for the same containers: a valid `LootTable` leaves the payload
-  when the entity loads, and its saved `Items` isn't read. The table and its seed wait beside the
-  entity until its first access rolls the loot, and the engine writes them on every save and read
-  until then.
-
+  payload. Placing an item copies unconsumed, non-removal entries from the item's component patch
+  here (excluding `minecraft:block_entity_data` and `minecraft:block_state`), and placement
+  canonicalization can omit an empty patch. Ctrl + Pick Block copies collected components onto the
+  picked item's own component patch (omitting values equal to item defaults) rather than into
+  `minecraft:block_entity_data`. A chunk save keeps `components` only when it is a nonempty
+  compound, while `/data get`, `BlockEntityRef::data`, and `block_entity_load_additional`'s
+  `event.tag` preserve an existing empty `components: {}` without synthesizing one.
+- `sunrise:attachments`: the block entity's [attachments](../attachments.md), stored separately from
+  the payload. Chunk load decodes a compound from this field into the attachment map, and chunk save
+  overlays serialized persistent attachments when present (preserving a malformed non-compound
+  source value, and leaving the field out when there are none). `block_entity_save_additional`'s
+  `event.tag` omits the field, discards listener writes under it, and restores the original raw
+  value afterward. Any raw loaded or supplied `sunrise:attachments` value stays in the payload, so
+  `block_entity_load_additional`'s `event.tag`, `BlockEntityRef::data`, and `/data get` can show
+  absent or stale raw NBT rather than live attachments. Read attachments through their keys, not
+  through saved data.
+- `lock`: the container's lock (vanilla's `LockCode`), which chunk load, commands, `replace_data`,
+  or `BlockEntityRef::set_lock` sets or clears. Paths that supply the stored lock (chunk saves,
+  `BlockEntityRef::data`, and `/data get`) write it over the payload's `lock` when present; item
+  capture paths that start from default extra fields (such as Ctrl + Pick Block) do not overlay it,
+  and a raw payload `lock` can remain visible after the stored lock clears. Read the authoritative
+  lock through `BlockEntityRef::lock`.
+- `CustomName`: the block's name, which chunk load records as plain text (leaving the raw tag in the
+  payload) and `block_entity_set_name` updates. On chunk saves, `BlockEntityRef::data`, and
+  `/data get`, the engine writes the stored name only when the payload has no `CustomName` of its
+  own, so a raw loaded `CustomName` in the payload masks a name set later with
+  `block_entity_set_name`. The name accessor reads the live name, and Ctrl + Pick Block and loot
+  capture overlay a present live name over the raw field.
+- `Items`, for a type whose block declares container slots: the engine combines the container's
+  modeled stacks with any opaque saved rows it could not decode as slots and writes `Items` after
+  `block_entity_save_additional` runs, replacing what the listener wrote. The field is omitted when
+  there is neither stored `Items` nor a modeled stack, and suppressed while pending loot is waiting
+  unless modeled stacks are already present.
+- `LootTable` and `LootTableSeed`, for the same containers: a valid `LootTable` and its seed leave
+  the load payload, and saved `Items` are skipped. They wait beside the entity until gameplay
+  container access, an explicit unpack call, or breaking the block rolls the loot; direct
+  `item_slot` and `set_item_slot` calls do not unpack pending loot (unpack first — see the
+  `BlockEntityRef` reference). Until unpacked, chunk saves and synthesized NBT reads
+  (`BlockEntityRef::data`, `/data get`) emit the normalized `LootTable` and any nonzero numeric
+  `LootTableSeed` as a long; raw `block_entity_load_additional` and `block_entity_save_additional`
+  `event.tag` payloads do not receive this pending overlay.
+- `sunrise:stack_limit`: the container capability's stack limit, stored in the saved source
+  metadata, projected into the runtime index on load, and reinserted after chunk canonicalization.
+  Avoid using this key for custom mod data, as chunk saves overwrite it from source metadata.
+  `BlockEntityRef::data` exposes only any raw payload copy, while `/data get` can surface it from a
+  matching loaded source.
 
 ### Reading data loaded by the server
 

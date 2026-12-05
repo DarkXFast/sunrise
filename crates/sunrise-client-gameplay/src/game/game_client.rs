@@ -218,15 +218,6 @@ impl crate::game::ClientGame<'_> {
         shortcut: Option<sunrise_client::clipboard::EditShortcut>,
         text: Option<&str>,
     ) -> Result<()> {
-        // A screenshot is a window shortcut: vanilla takes it before a screen or a
-        // text box consumes the key (`Minecraft.handleGlobalKeyPress`), so check it
-        // here, on the raw key, before the screen or any mapping sees it. This is
-        // the funnel for window and injected keys alike; the agent path checks it
-        // on its own entry point, and the mapped-key dispatcher must not check it
-        // again, or a key bound to two mappings would queue two screenshots.
-        if pressed && key.is_some_and(|k| self.screenshot_shortcut(k, repeat)) {
-            return Ok(());
-        }
         let has_screen = self.observed_screen_view().is_some();
         let menu_blocking = MENU
             && (self.context_menu_open()
@@ -1772,6 +1763,16 @@ impl crate::game::ClientGame<'_> {
                     if self.context_menu_mouse(mouse_source, button, pressed) {
                         return Ok(());
                     }
+                    // Vanilla `MouseHandler.onButton`: take mouse-bound screenshot before screens when no overlay is active.
+                    if !synthetic
+                        && pressed
+                        && self.client.reload_overlay.is_none()
+                        && sunrise_client::keybinds::mouse_name(button)
+                            == self.client.settings.keys.get("key.screenshot")
+                        && self.screenshot_action()
+                    {
+                        return Ok(());
+                    }
                     let owned_release = std::mem::take(&mut self.client.container_owned_up);
                     let had_screen = self.mod_mappings_screen_open() || self.remote_loading();
                     let receiver = (!synthetic).then(|| self.observed_input_screen()).flatten();
@@ -3090,6 +3091,16 @@ impl crate::game::ClientGame<'_> {
                 self.toggle_fullscreen();
             }
             return true;
+        }
+        // Vanilla `KeyboardHandler.keyPress`: take screenshot before debug keys and screens.
+        if let WindowEvent::KeyboardInput { event, .. } = event
+            && event.state == ElementState::Pressed
+            && let PhysicalKey::Code(key) = event.physical_key
+        {
+            self.client.last_input = Instant::now();
+            if self.screenshot_shortcut(key, event.repeat) {
+                return true;
+            }
         }
         // KeyboardHandler.keyPress: the debug keys come before the game's.
         if let WindowEvent::KeyboardInput {

@@ -1156,8 +1156,6 @@ impl TrialSpawnerExt for TrialSpawner {
         {
             return None;
         }
-        // loadEntityRecursive, `snapTo(pos, random.nextFloat() * 360, 0)`: any entity type the
-        // level can create (`spawn` refuses the others), its yaw drawn for every one.
         let request = match l.mob_type(&id) {
             Some(mob) => {
                 let species = mob.species;
@@ -1187,13 +1185,12 @@ impl TrialSpawnerExt for TrialSpawner {
                     trial: true,
                 }
             }
-            // Not a `Mob`: no `checkSpawnObstruction`, `finalizeSpawn` or spawn equipment, which
-            // vanilla runs only `instanceof Mob` (#7135).
+            // Vanilla runs obstruction, finalization and equipment only for a Mob root (#7135).
             None => SpawnerSpawn {
                 entity: &data.entity,
                 id: &id,
                 position: at,
-                yaw: random.next_float() * 360.0,
+                yaw: 0.0,
                 finalize: false,
                 equipment: None,
                 trial: true,

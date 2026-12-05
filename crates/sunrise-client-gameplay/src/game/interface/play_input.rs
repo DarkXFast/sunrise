@@ -204,14 +204,6 @@ impl crate::game::ClientGame<'_> {
         pressed: bool,
         source: Source,
     ) -> Result<()> {
-        // A screenshot bound to a mouse button: check the raw button, before any
-        // mapping translates it, so an unrelated binding cannot fire it.
-        if pressed
-            && self.client.settings.keys.get("key.screenshot") == input
-            && self.screenshot_action()
-        {
-            return Ok(());
-        }
         let screen_open = self.mod_mappings_screen_open();
         self.client.vanilla_mappings.mouse_event(
             &self.client.settings.keys,

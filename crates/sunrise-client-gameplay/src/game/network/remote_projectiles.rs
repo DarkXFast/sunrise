@@ -78,8 +78,7 @@ impl crate::game::ClientGame<'_> {
         self.arrow_makeparticle(at, color, 20);
     }
 
-    /// `handleAddEntity` for these types under an id something may already hold: the old
-    /// projectile is cleared first. False when `kind` isn't one.
+    /// Clears any prior projectile under `packet.id` and spawns the new remote projectile.
     pub fn spawn_remote_projectile(
         &mut self,
         kind: &str,
@@ -999,8 +998,7 @@ impl crate::game::ClientGame<'_> {
                 .add(&smoke, [p.x, p.y + 0.5, p.z], [0.0; 3]);
         }
     }
-    /// `spawn_remote_projectile` without removing an entity under the same id: for `AddEntity`,
-    /// which cleared the id (`ClientLevel.addEntity`) before inserting the new replica.
+    /// Spawns a remote projectile after `AddEntity` has already cleared any prior occupant.
     pub(in crate::game::client_side) fn spawn_remote_projectile_inner(
         &mut self,
         kind: &str,

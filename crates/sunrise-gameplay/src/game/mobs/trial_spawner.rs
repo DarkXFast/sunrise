@@ -9,7 +9,7 @@ use sunrise_core::{
     random::{LegacyRandom, LevelRandom, RandomSource},
 };
 use sunrise_game_data::Result;
-use sunrise_gameplay_common::game::commands_common::Target;
+use sunrise_gameplay_common::game::commands_common::{CommandsCommonGameExt2 as _, Target};
 use sunrise_items::items::ItemStack;
 use sunrise_level::containers::BlockEntity;
 use sunrise_sim::mobs::{
@@ -78,7 +78,8 @@ impl TrialSpawnerLevel for GameLevel<'_, '_> {
     fn entity_box(&self, uuid: Uuid) -> Option<([f64; 3], f32)> {
         let Some(m) = self.trial_mob(uuid) else {
             let t = trial_entity_target(self.game, uuid)?;
-            let b = self.game.selector_target_bounds(t)?;
+            let kind = self.game.target_type(t);
+            let b = self.game.spawner_count_box(t, &kind)?;
             return Some((
                 self.game.target_position(t)?,
                 (b.max_position().y - b.min_position().y) as f32,
@@ -210,7 +211,7 @@ impl crate::game::ServerGame<'_> {
             let seed = self.common.level.seed;
             let mut spawn = |l: &GameLevel, rng: &mut LevelRandom, r: &SpawnerSpawn| {
                 if l.game.common.res.mob_types().get(r.id).is_none() {
-                    let (uuid, tree) = l.game.trial_spawner_entity(r)?;
+                    let (uuid, tree) = l.game.trial_spawner_entity(r, rng)?;
                     entities.push((uuid, tree));
                     return Some(uuid);
                 }
@@ -443,6 +444,74 @@ fn transform_bad_omen(effects: &mut sunrise_level::effects::PlayerEffects) -> bo
 }
 
 use sunrise_gameplay_common::game::GameGameExt1 as _;
+use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+
+fn trial_entity_target(game: &crate::game::ServerGame<'_>, uuid: Uuid) -> Option<Target> {
+    game.target_with_uuid(uuid).filter(|t| match *t {
+        Target::Mob(_) | Target::Player | Target::Guest(_) => false,
+        Target::Stand(id) => game
+            .common
+            .entities
+            .armor_stands
+            .iter()
+            .any(|stand| stand.core.id == id && stand.health > 0.0),
+        Target::Dragon(id) => game
+            .common
+            .entities
+            .dragon
+            .as_ref()
+            .is_some_and(|dragon| dragon.id == id && dragon.health > 0.0),
+        _ => true,
+    })
+}
+
+fn snap_tree_yaw(tag: &mut Tag, rng: &mut LevelRandom) {
+    let Tag::Compound(map) = tag else {
+        return;
+    };
+    let yaw = rng.next_float() * 360.0;
+    map.insert(
+        "Rotation".into(),
+        Tag::List(vec![Tag::Float(yaw.to_bits()), Tag::Float(0f32.to_bits())]),
+    );
+    if let Some(Tag::List(passengers)) = map.get_mut(&"Passengers".into()) {
+        for passenger in passengers {
+            snap_tree_yaw(passenger, rng);
+        }
+    }
+}
+
+impl GameLevel<'_, '_> {
+    /// The mob a trial spawner tracks by `uuid`.
+    fn trial_mob(&self, uuid: Uuid) -> Option<&Mob> {
+        let (id, _) = self.game.persist.uuids.iter().find(|(_, u)| **u == uuid)?;
+        self.game.entities.mobs.iter().find(|m| m.core.id == *id)
+    }
+}
+
+impl crate::game::ServerGame<'_> {
+    fn trial_spawner_entity(
+        &self,
+        r: &SpawnerSpawn,
+        rng: &mut LevelRandom,
+    ) -> Option<(Uuid, crate::game::persist::StagedEntityTree)> {
+        let mut tree = self.load_spawner_entity_tree(r.entity, r.id, r.position)?;
+        let uuid = sunrise_sim::entity_nbt::entity_uuid(tree.tag())
+            .unwrap_or_else(sunrise_sim::save::random_uuid);
+        snap_tree_yaw(tree.tag_mut(), rng);
+        if let Tag::Compound(root) = tree.tag_mut() {
+            root.insert("UUID".into(), Tag::IntArray(uuid.to_vec()));
+        }
+        if self
+            .summon_tree_uuids(tree.tag())
+            .into_iter()
+            .any(|uuid| self.is_loaded_uuid_in_level(uuid))
+        {
+            return None;
+        }
+        Some((uuid, tree))
+    }
+}
 
 #[cfg(test)]
 mod omen_tests {
@@ -467,54 +536,3 @@ mod omen_tests {
         assert!(!transform_bad_omen(&mut e));
     }
 }
-
-/// Any entity other than a mob or a player a trial spawner tracks by `uuid`
-/// (`ServerLevel.getEntity`), while it is in place.
-fn trial_entity_target(game: &crate::game::ServerGame<'_>, uuid: Uuid) -> Option<Target> {
-    use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
-    game.target_with_uuid(uuid)
-        .filter(|t| !matches!(t, Target::Mob(_) | Target::Player | Target::Guest(_)))
-}
-
-impl GameLevel<'_, '_> {
-    /// The mob a trial spawner tracks by `uuid`.
-    fn trial_mob(&self, uuid: Uuid) -> Option<&Mob> {
-        let (id, _) = self.game.persist.uuids.iter().find(|(_, u)| **u == uuid)?;
-        self.game.entities.mobs.iter().find(|m| m.core.id == *id)
-    }
-}
-
-impl crate::game::ServerGame<'_> {
-    /// `EntityType.loadEntityRecursive` of a trial spawner's entity outside the mob table, at the
-    /// attempt's place and yaw, with the UUID it will have (its own, else a new one), so the
-    /// trial tracks it as vanilla's `currentMobs` does. None when the level cannot create it, or
-    /// when `tryAddFreshEntityWithPassengers` would refuse a UUID of its tree already loaded.
-    fn trial_spawner_entity(
-        &self,
-        r: &SpawnerSpawn,
-    ) -> Option<(Uuid, crate::game::persist::StagedEntityTree)> {
-        let mut tree = self.load_spawner_entity_tree(r.entity, r.id, r.position)?;
-        let uuid = sunrise_sim::entity_nbt::entity_uuid(tree.tag())
-            .unwrap_or_else(sunrise_sim::save::random_uuid);
-        if let Tag::Compound(root) = tree.tag_mut() {
-            root.insert(
-                "Rotation".into(),
-                Tag::List(vec![
-                    Tag::Float(r.yaw.to_bits()),
-                    Tag::Float(0f32.to_bits()),
-                ]),
-            );
-            root.insert("UUID".into(), Tag::IntArray(uuid.to_vec()));
-        }
-        if self
-            .summon_tree_uuids(tree.tag())
-            .into_iter()
-            .any(|uuid| self.is_loaded_uuid_in_level(uuid))
-        {
-            return None;
-        }
-        Some((uuid, tree))
-    }
-}
-
-use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;

@@ -30,11 +30,7 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let rotation = [p.yaw, p.pitch, p.head_yaw].map(sunrise_protocol::buf::unpack_degrees);
-        // ClientLevel.addEntity: the id the level already holds is discarded
-        // (`removeEntity(id, DISCARDED)`) before the new entity goes in, whatever
-        // kind held it. The client's tables are one level, not one per kind (#6871).
-        // Skip the full removal sweep on fresh ids so normal AddEntity traffic avoids
-        // scanning every entity store, while still clearing client-local entries.
+        // ClientLevel.addEntity: discard any existing occupant before inserting the new replica (#6871).
         let occupied = self.client.remote.as_ref().is_some_and(|r| {
             r.entities.contains_key(&p.id)
                 || r.level_entity_uuids.contains_key(&p.id)

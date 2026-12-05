@@ -506,15 +506,11 @@ pub(crate) mod tests {
         });
     }
 
-    /// `TrialSpawner.spawnMob` (#7135) creates any entity its spawn data names, as
-    /// `BaseSpawner` does: an armor stand, which is no mob, spawns from an active trial and
-    /// joins its `currentMobs` by UUID. It is tracked while it stays, so the trial spawns no
-    /// other before `ticks_between_spawn`, and the trial lets it go once it is gone.
+    /// A trial tracks an armor stand by UUID until the stand dies or is removed.
     #[test]
     #[ignore = "daily"]
     fn a_trial_spawner_adds_and_tracks_an_armor_stand() {
         use sunrise_core::java_hash_set::JavaUuid;
-        use sunrise_gameplay_common::game::commands_common::Target;
         use sunrise_sim::mobs::trial_spawner::{TrialSpawner, TrialSpawnerExt as _, TrialState};
         with_spawner_game(|game| {
             let (tag, _) = sunrise_core::nbt::parse_snbt(
@@ -549,13 +545,16 @@ pub(crate) mod tests {
             );
             assert_eq!(game.entities.armor_stands.len(), 1);
 
-            assert!(game.kill_target(Target::Stand(id)));
+            // A dead armor stand whose row is still present is untracked (`LivingEntity.isAlive`).
+            game.entities
+                .armor_stands
+                .update(0, |stand| stand.health = 0.0);
             game.world.game_time += 1;
             game.server_tick_trial_spawner(AT, &mut spawner, TrialState::Active, false)
                 .unwrap();
             assert!(
                 spawner.current_mobs.is_empty(),
-                "a stand that is gone leaves the trial"
+                "a dead stand leaves the trial even while its row stays"
             );
         });
     }

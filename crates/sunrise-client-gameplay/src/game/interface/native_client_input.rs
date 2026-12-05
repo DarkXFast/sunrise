@@ -368,8 +368,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn injected_f2_queues_a_screenshot_with_chat_open() {
-        use crate::game::native_entity_refs::tests::{test_window, with_client_game};
+        use crate::game::native_entity_refs::tests::{test_window, with_game_role_client};
         use mod_api::{ClientModifiers, KeyAction};
+        use sunrise_core::prepared_test_support::{SERVER_INPUTS, STREAMING_INPUTS};
+        use sunrise_gameplay_common::game::execution_role::ExecutionRole;
         use sunrise_protocol::connection::Pipe;
 
         const FRESH: &str = "SUNRISE_TOUCH_F2_FRESH_CASE";
@@ -382,9 +384,13 @@ mod tests {
         ) {
             return;
         }
-        with_client_game(|game| {
-            // A renderer records the capture request: without one,
-            // `take_screenshot` returns early and nothing is observable.
+        let root = crate::prepared_test_root::prepared_root(&[
+            STREAMING_INPUTS,
+            SERVER_INPUTS,
+            &["gameplay-facts.json"],
+        ]);
+        with_game_role_client(root, ExecutionRole::Client, |game| {
+            // Attach a renderer so `take_screenshot` records the queued capture.
             let (_event_loop, window) = test_window([854, 480]);
             game.common.options.offscreen = true;
             game.client.settings.sunrise.api = sunrise_client::graphics::GraphicsApi::Vulkan;
@@ -392,8 +398,7 @@ mod tests {
             game.set_renderer(renderer);
             game.client.window.0 = Some(window.clone());
 
-            // A consuming screen open: the chat screen would swallow an F2
-            // that reached it, so the screenshot must fire before the screen.
+            // Open chat so the test verifies the screenshot fires before screen consumption.
             let (client, _server) = Pipe::pair();
             game.connect_local(client, "TouchF2Test").unwrap();
             let remote = game.client.remote.as_mut().unwrap();
@@ -407,8 +412,7 @@ mod tests {
             game.open_chat_method("");
             assert!(game.client.screen == super::super::Screen::Chat);
 
-            // The touch keyboard's F2 arrives through the production injection
-            // entry point, not a window event.
+            // Host-injected F2 arrives through `ClientHost::inject_key` rather than a window event.
             assert!(game.inject_key("key.keyboard.f2", KeyAction::Press, ClientModifiers::new(0)));
             assert!(
                 game.client

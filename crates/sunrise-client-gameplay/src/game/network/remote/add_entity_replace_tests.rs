@@ -1,7 +1,5 @@
 #![cfg(all(test, feature = "client"))]
-//! `AddEntity` at an id the client already holds: vanilla's `ClientLevel.addEntity`
-//! discards the previous occupant (`removeEntity(id, DISCARDED)`) whatever kind it
-//! was, so no client table keeps a row under that id (#6871).
+//! `AddEntity` at a held id discards any prior occupant across client tables (#6871).
 
 use super::native_client_session::tests::logged_client;
 use super::native_entity_refs::tests::with_game_role_client;
@@ -151,9 +149,7 @@ fn tables_holding(game: &ClientGame<'_>, id: i32) -> Vec<&'static str> {
     tables
 }
 
-/// A held id belongs to one entity: the new replica, in its own table only, under its
-/// own uuid. Vanilla `ClientLevel.addEntity` removes the old occupant first, so a mob
-/// under the id and a painting arriving there cannot both stay.
+/// A held id belongs only to its new replica after `AddEntity`, detaching vehicle and leash links.
 #[test]
 #[ignore = "daily"]
 fn a_new_entity_at_a_held_id_discards_every_previous_occupant() {
@@ -258,6 +254,82 @@ fn a_new_entity_at_a_held_id_discards_every_previous_occupant() {
                     Some(target(id as u32))
                 );
             }
+            // Replacing a passenger clears the surviving vehicle's rider state.
+            let (horse_id, rider_id) = (810, 811);
+            add_entity(game, horse_id, 0x3810, "minecraft:horse");
+            add_entity(game, rider_id, 0x3811, "minecraft:zombie");
+            game.handle_packet(C::SetPassengers(play::SetPassengers {
+                vehicle: horse_id,
+                passengers: vec![rider_id],
+            }))
+            .unwrap();
+            assert_eq!(
+                game.common
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| m.core.id == horse_id as u32)
+                    .unwrap()
+                    .extra
+                    .rider,
+                Some(rider_id as u32)
+            );
+            add_entity(game, rider_id, 0x4811, "minecraft:painting");
+            assert_eq!(
+                game.common
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| m.core.id == horse_id as u32)
+                    .unwrap()
+                    .extra
+                    .rider,
+                None,
+                "surviving horse must clear rider after passenger replacement"
+            );
+
+            // Replacing a resolved leash holder clears the surviving mob's leash; pending holders survive.
+            let (cow_id, holder_id, pending_cow_id, pending_holder_id) = (820, 821, 822, 823);
+            add_entity(game, cow_id, 0x3820, "minecraft:cow");
+            add_entity(game, holder_id, 0x3821, "minecraft:villager");
+            game.handle_packet(C::SetEntityLink(play::SetEntityLink {
+                source: cow_id,
+                dest: holder_id,
+            }))
+            .unwrap();
+            add_entity(game, pending_cow_id, 0x3822, "minecraft:cow");
+            game.handle_packet(C::SetEntityLink(play::SetEntityLink {
+                source: pending_cow_id,
+                dest: pending_holder_id,
+            }))
+            .unwrap();
+            add_entity(game, holder_id, 0x4821, "minecraft:zombie");
+            assert_eq!(
+                game.common
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| m.core.id == cow_id as u32)
+                    .unwrap()
+                    .extra
+                    .leash,
+                None,
+                "resolved leash holder eviction must not jump to replacement entity"
+            );
+            assert_eq!(
+                game.common
+                    .entities
+                    .mobs
+                    .iter()
+                    .find(|m| m.core.id == pending_cow_id as u32)
+                    .unwrap()
+                    .extra
+                    .leash,
+                Some(sunrise_sim::mobs::leash::Holder::Mob(
+                    pending_holder_id as u32
+                )),
+                "pending unresolved holder must stay until it arrives"
+            );
         });
     });
 }

@@ -111,6 +111,7 @@ paths = [
   "crates/sunrise-client/src/cut_layout/game/creatures/spawn_egg_mob_tests.rs", "crates/sunrise-client/src/cut_layout/game/creatures/spawn_egg_mob_tests_client.rs", "crates/sunrise-client/src/cut_layout/game/creatures/spectator_view_tests.rs", "crates/sunrise-client/src/cut_layout/game/mobs/trial_spawner_ominous_tests.rs", "crates/sunrise-gameplay-common/src/game/creatures/biome_facts.rs", "crates/sunrise-gameplay/src/game/creatures/mob_conversion.rs", "crates/sunrise-world/src/poi*",
 ]
 cargo = [
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::spawner::tests::a_trial_spawner_adds_and_tracks_an_armor_stand" },
   { package = "sunrise-sim", target = "lib", filter = "mobs::" },
   { package = "sunrise-client", target = "lib", filter = "game::creatures::" }, { package = "sunrise-gameplay", target = "lib", filter = "game::creatures::" }, { package = "sunrise-gameplay-common", target = "lib", filter = "game::creatures::" },
   { package = "sunrise-client", target = "lib", filter = "game::client_side::creatures_client::" },
@@ -184,6 +185,7 @@ paths = [
   "crates/sunrise-gameplay/src/lan/mob_players.rs", "crates/sunrise-friends/*", "crates/sunrise-relay/*", "tools/lan_e2e.py",
   "crates/sunrise-gameplay/src/game/state_seam/tests.rs",
   "crates/sunrise-client-gameplay/src/remote/projectiles.rs",
+  "crates/sunrise-client-gameplay/src/game/network/remote/add_entity_replace_tests.rs",
   "crates/sunrise-gameplay/src/game/world/server_lifecycle/interrupted_turn_tests.rs",
   "crates/sunrise-world/src/component_value/component.rs",
 ]
@@ -199,6 +201,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "game::lan_actions::tick::building_cache_tests::" },
   { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::lan_entities::tests::a_throwables_own_item_is_sent_to_guests" },
   { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::remote_projectiles::tests::a_guest_draws_a_fireball_as_the_item_the_server_sends" },
+  { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::add_entity_replace_tests::" },
   { package = "sunrise-sim", target = "lib", filter = "projectiles::tests::a_throwable_is_drawn_as_the_item_it_carries" },
   { package = "sunrise-client-lib", target = "test:lan_bot", filter = "" },
 ]
