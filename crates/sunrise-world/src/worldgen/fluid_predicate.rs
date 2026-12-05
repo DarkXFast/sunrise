@@ -70,7 +70,7 @@ impl FluidPredicateBindings {
         }
         Ok(BoundFluidSet {
             table: self.table.clone(),
-            fluids,
+            fluids: Arc::new(fluids),
         })
     }
 }
@@ -130,7 +130,7 @@ fn fluid(name: &str) -> Result<FluidKind, DecodeError> {
 #[derive(Clone, Debug)]
 pub struct BoundFluidSet {
     table: Arc<FluidStateTable>,
-    fluids: FluidSet,
+    fluids: Arc<FluidSet>,
 }
 impl BoundFluidSet {
     pub fn contains(&self, state: BlockStateId) -> bool {
