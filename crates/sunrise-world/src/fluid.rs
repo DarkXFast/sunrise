@@ -294,6 +294,73 @@ impl FluidKind {
             None => 0,
         }
     }
+    /// Its place in the fluid registry as this process has it: vanilla's five in
+    /// [`Self::ALL`]'s order, then each registered mod fluid's source and flowing fluid in
+    /// [`mod_fluids`]'s order, as `Registries.FLUID` lists a mod's fluids after vanilla's.
+    pub const fn registry_index(self) -> u32 {
+        match self {
+            Self::Mod(fluid) => 5 + 2 * fluid.0 as u32,
+            Self::ModFlowing(fluid) => 6 + 2 * fluid.0 as u32,
+            vanilla => match vanilla.vanilla_index() {
+                Some(index) => index as u32,
+                None => unreachable!(),
+            },
+        }
+    }
+}
+
+/// A set of fluids, as a fluid tag or holder set resolves (`HolderSet<Fluid>`): vanilla's as a
+/// [`FluidKind::mask`], a mod's by [`FluidKind::registry_index`], so a mod fluid listed in
+/// `minecraft:water` is in it as vanilla's water is (#7383).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FluidSet {
+    vanilla: u8,
+    /// Mod fluids' registry indices, sorted.
+    mods: Vec<u32>,
+}
+impl FluidSet {
+    pub fn insert(&mut self, kind: FluidKind) {
+        self.insert_index(kind.registry_index());
+    }
+    /// Adds the fluid at registry index `index` ([`FluidKind::registry_index`]).
+    pub fn insert_index(&mut self, index: u32) {
+        if index < 5 {
+            self.vanilla |= 1 << index;
+        } else if let Err(at) = self.mods.binary_search(&index) {
+            self.mods.insert(at, index);
+        }
+    }
+    /// `FluidState.is(HolderSet)` for a state of `kind`.
+    pub fn contains(&self, kind: FluidKind) -> bool {
+        match kind.vanilla_index() {
+            Some(_) => self.vanilla & kind.mask() != 0,
+            None => self.mods.binary_search(&kind.registry_index()).is_ok(),
+        }
+    }
+    /// Its members' registry indices, vanilla's first.
+    pub fn indices(&self) -> Vec<u32> {
+        (0..5)
+            .filter(|bit| self.vanilla & (1 << bit) != 0)
+            .chain(self.mods.iter().copied())
+            .collect()
+    }
+    /// Every fluid this process has registered: vanilla's and each mod fluid's two.
+    pub fn every() -> Self {
+        let mut set = Self::default();
+        for index in 0..5 + 2 * mod_fluids().len() as u32 {
+            set.insert_index(index);
+        }
+        set
+    }
+}
+impl FromIterator<FluidKind> for FluidSet {
+    fn from_iter<I: IntoIterator<Item = FluidKind>>(kinds: I) -> Self {
+        let mut set = Self::default();
+        for kind in kinds {
+            set.insert(kind);
+        }
+        set
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FluidState {

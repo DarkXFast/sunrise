@@ -212,7 +212,7 @@ pub struct BlockSurvivalRegistry<'r> {
     small_dripleaf: BTreeSet<BlockStateId>,
     sugar_cane: BTreeSet<BlockStateId>,
     sugar_cane_adjacent: BTreeSet<BlockStateId>,
-    fluid_tags: [u8; 5],
+    fluid_tags: [crate::fluid::FluidSet; 5],
     bubble_up: BTreeSet<BlockStateId>,
     bubble_down: BTreeSet<BlockStateId>,
 }
@@ -469,17 +469,17 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 .filter(|id| names.contains(&registry.state(*id).unwrap().name))
                 .collect())
         };
-        let fluid_tag = |name: &str| -> io::Result<u8> {
+        // A mod fluid in the tag is in it as vanilla's are (#7383).
+        let fluid_tag = |name: &str| -> io::Result<crate::fluid::FluidSet> {
             fluid_tags
                 .get(name)
                 .into_iter()
                 .flatten()
-                .try_fold(0, |mask, name| {
-                    Ok(mask
-                        | FluidKind::from_name(name)
-                            .ok_or_else(|| invalid("unknown survival fluid tag member"))?
-                            .mask())
+                .map(|name| {
+                    FluidKind::from_name(name)
+                        .ok_or_else(|| invalid("unknown survival fluid tag member"))
                 })
+                .collect()
         };
         Ok(Self {
             registry,
@@ -660,7 +660,7 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 .is_some_and(|v| v == "lower")
     }
     fn fluid_matches(&self, tag: usize, fluid: FluidState) -> bool {
-        self.fluid_tags[tag] & fluid.kind().mask() != 0
+        self.fluid_tags[tag].contains(fluid.kind())
     }
     pub fn can_survive<W: SurvivalWorld>(
         &self,
