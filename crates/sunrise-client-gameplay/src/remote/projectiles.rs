@@ -171,18 +171,20 @@ pub fn shulker_bullet_trail_at(at: Vec3, random: &mut impl RandomSource) -> [f64
 }
 
 /// `ClientPacketListener.handleSetEntityData`'s `Fireball.DATA_ITEM_STACK`:
-/// the item the guest draws the fireball as, through `Fireball.setItem`;
-/// a kind that is no `Fireball` has none.
+/// the item the guest draws the fireball as, through `Fireball.setItem`, and
+/// `ThrowableItemProjectile.DATA_ITEM_STACK` for a throwable other than a potion.
+/// Any other kind has none.
 pub fn remote_projectile_item(
     projectiles: &mut JoinList<Projectile, false>,
     id: u32,
     stack: ItemStack,
 ) {
-    if let Some(i) = projectiles
-        .iter()
-        .position(|p| p.core.id == id && p.kind.is_item_fireball())
-    {
-        projectiles.update(i, |p| p.set_item(stack));
+    if let Some(i) = projectiles.iter().position(|p| p.core.id == id) {
+        projectiles.update(i, |p| match p.kind {
+            ProjectileKind::Potion(..) => {}
+            _ if p.kind.is_throwable_item() => p.set_thrown_item(Some(stack)),
+            _ => p.set_item(stack),
+        });
     }
 }
 

@@ -1150,6 +1150,15 @@ impl ServerGame<'_> {
                     e.meta
                         .push((8, serializer::ITEM_STACK, Value::Item(hub.stack(&p.item))));
                 }
+                // ThrowableItemProjectile.DATA_ITEM_STACK of the rest: the type's own plain
+                // item is the client's default and is not sent.
+                _ if p.custom_thrown_item().is_some() => {
+                    e.meta.push((
+                        8,
+                        serializer::ITEM_STACK,
+                        Value::Item(hub.stack(&p.custom_thrown_item().cloned())),
+                    ));
+                }
                 _ => {}
             }
             // ChunkMap.addEntity (#7461): a fresh arrow joined before its first tick
@@ -2315,6 +2324,60 @@ mod tests {
             meta_packets(&reset, 10),
             vec![vec![(9, serializer::BLOCK_STATE, Value::Id(17))]]
         );
+    }
+
+    /// #6916: a thrown item that is not its type's own plain one is sent to guests
+    /// (`ThrowableItemProjectile.DATA_ITEM_STACK`, entry 8); the plain one is not.
+    #[test]
+    #[ignore = "daily"]
+    fn a_throwables_own_item_is_sent_to_guests() {
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            concat!(module_path!(), "::a_throwables_own_item_is_sent_to_guests")
+                .split_once("::")
+                .unwrap()
+                .1,
+            "SUNRISE_THROWN_ITEM_SYNC_SERVER_CHILD",
+            &["thrown-item"],
+        ) {
+            return;
+        }
+        let root = crate::prepared_test_root::prepared_root(&[
+            sunrise_core::prepared_test_support::SERVER_INPUTS,
+            &["gameplay-facts.json"],
+        ]);
+        crate::game::native_guest_turn_tests::with_guests_at(root, |game| {
+            game.options.dedicated = Some(Vec::new());
+            game.common.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+            );
+            for kind in ["ender_pearl", "snowball", "egg"] {
+                for (nbt, sent) in [
+                    (r#"{Item:{id:"minecraft:diamond",count:1}}"#, true),
+                    ("{}", false),
+                ] {
+                    game.summon_with_nbt(&format!("minecraft:{kind}"), [3.0, 64.0, 5.0], nbt)
+                        .unwrap();
+                    let id = game.common.entities.projectiles.last().unwrap().core.id;
+                    let mut rows = States::default();
+                    game.lan_object_states(&mut rows, false, 0);
+                    let diamond = game.server.lan.as_mut().unwrap().hub.stack(&Some(
+                        sunrise_items::items::ItemStack::new("minecraft:diamond", 1),
+                    ));
+                    let item = rows
+                        .as_slice()
+                        .iter()
+                        .find(|e| e.id == id as i32)
+                        .unwrap()
+                        .meta
+                        .iter()
+                        .find(|(index, ..)| *index == 8)
+                        .cloned();
+                    let expected = sent.then(|| (8, serializer::ITEM_STACK, Value::Item(diamond)));
+                    assert_eq!(item, expected, "{kind} {nbt}");
+                }
+            }
+        });
     }
 
     /// Issue #6870: drive resident `PrimedTnt`s through `lan_object_states` (hitting the

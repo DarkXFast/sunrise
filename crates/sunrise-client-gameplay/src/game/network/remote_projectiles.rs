@@ -1405,15 +1405,21 @@ pub(in crate::game) mod tests {
             Some(("minecraft:diamond", 1)),
             "one of it, as `setItem` keeps"
         );
-        // The default fire charge goes back when the server sends an empty
-        // stack, and a snowball is no `Fireball`: it has no item to set.
+        // The default fire charge goes back when the server sends an empty stack.
         remote_projectile_item(&mut list, 13, ItemStack::new("minecraft:air", 1));
         assert_eq!(
             list[1].item.as_ref().map(|i| (&*i.item, i.count)),
             Some(("minecraft:fire_charge", 1))
         );
-        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:diamond", 1));
+        // A snowball is no `Fireball`, but a `ThrowableItemProjectile` with its own item (#6916).
+        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:diamond", 4));
         assert_eq!(list[2].item, None);
+        assert_eq!(
+            list[2].drawn_item(),
+            Some(ItemStack::new("minecraft:diamond", 1))
+        );
+        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:air", 1));
+        assert_eq!(list[2].drawn_item(), None);
     }
 }
 
