@@ -888,22 +888,14 @@ pub(in crate::game) fn split_contact_hurts(
     (rest, hurts)
 }
 
-/// What one step of a vehicle's `Entity.checkInsideBlocks` walk met.
-/// `InsideBlockEffectApplier.StepBasedCollector` groups a pass's effects by
-/// the walk's `iteration` (`advanceStep`). At `applyAndClear` it applies the
-/// steps in order, each in `InsideBlockEffectType` order (FREEZE,
-/// CLEAR_FREEZE, FIRE_IGNITE, LAVA_IGNITE, EXTINGUISH, each block's
-/// `runBefore` and `runAfter` beside its type), and stops at a dead entity.
+/// What one step of a vehicle's `Entity.checkInsideBlocks` walk met. `InsideBlockEffectApplier.StepBasedCollector` groups a pass's effects by the walk's `iteration` (`advanceStep`). At `applyAndClear` it applies the steps in order, each in `InsideBlockEffectType` order (FREEZE, CLEAR_FREEZE, FIRE_IGNITE, LAVA_IGNITE, EXTINGUISH, each block's `runBefore` and `runAfter` beside its type), and stops at a dead entity.
 #[derive(Debug, Default)]
 pub(in crate::game) struct InsideStep {
-    /// Powder snow (`PowderSnowBlock.entityInside`): FREEZE, and a melt run
-    /// before EXTINGUISH, which it applies too.
+    /// Powder snow (`PowderSnowBlock.entityInside`): FREEZE, and a melt run before EXTINGUISH, which it applies too.
     pub(in crate::game) snow: Vec<BlockPos>,
-    /// Each fire block's `fireDamage` (`BaseFireBlock.entityInside`:
-    /// CLEAR_FREEZE, FIRE_IGNITE, then its `inFire` hurt).
+    /// Each fire block's `fireDamage` (`BaseFireBlock.entityInside`: CLEAR_FREEZE, FIRE_IGNITE, then its `inFire` hurt).
     pub(in crate::game) fire: Vec<f32>,
-    /// Lava blocks (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`:
-    /// CLEAR_FREEZE, LAVA_IGNITE, then a `lavaHurt` each).
+    /// Lava blocks (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`: CLEAR_FREEZE, LAVA_IGNITE, then a `lavaHurt` each).
     pub(in crate::game) lava: usize,
     /// Water (`WaterFluid.entityInside`: EXTINGUISH).
     pub(in crate::game) water: bool,
@@ -935,10 +927,7 @@ pub(in crate::game) struct ContactHurt {
     pub(in crate::game) amount: f32,
     /// `Entity.lavaHurt`: the burn sound follows a hurt that went through.
     pub(in crate::game) lava: bool,
-    /// `AbstractMinecart.tick`'s own `lavaHurt`, outside the collector: it
-    /// runs after an earlier hurt broke the cart too, where
-    /// `VehicleEntity.hurtServer` returns true for the removed vehicle and the
-    /// burn sound plays.
+    /// `AbstractMinecart.tick`'s own `lavaHurt`, outside the collector: it runs after an earlier hurt broke the cart too, where `VehicleEntity.hurtServer` returns true for the removed vehicle and the burn sound plays.
     pub(in crate::game) after_pass: bool,
 }
 
@@ -996,8 +985,7 @@ impl std::fmt::Debug for VehicleSteps {
 }
 
 impl sunrise_sim::block_contact::StepCollector for VehicleSteps {
-    /// `StepBasedCollector.advanceStep`: a step other than the last one
-    /// flushes it.
+    /// `StepBasedCollector.advanceStep`: a step other than the last one flushes it.
     fn advance_step(&mut self, step: i32) {
         if self.last != Some(step) {
             self.last = Some(step);
@@ -1051,13 +1039,7 @@ pub(in crate::game) struct VehicleWalkBuffers {
     boat_order: Vec<sunrise_sim::join_seq::JoinSeq>,
 }
 
-/// A boat's or minecart's view of the shared inside walk
-/// (`Entity.checkInsideBlocks`, [`sunrise_sim::block_contact::sweep_movements`]):
-/// the walk decides which cells the vehicle is inside and where its steps
-/// fall, as for every kind (a cell whose inside or fluid shape the move
-/// touches is visited and advances the step, whether or not the vehicle acts
-/// on it); this view collects the effects vehicles act on so far: lava when
-/// `with_lava`, fire blocks when `with_fire`, water and powder snow.
+/// A boat's or minecart's view of the shared inside walk (`Entity.checkInsideBlocks`, [`sunrise_sim::block_contact::sweep_movements`]): the walk decides which cells the vehicle is inside and where its steps fall, as for every kind (a cell whose inside or fluid shape the move touches is visited and advances the step, whether or not the vehicle acts on it); this view collects the effects vehicles act on so far: lava when `with_lava`, fire blocks when `with_fire`, water and powder snow.
 struct VehicleInside<'a, 'g, B> {
     game: &'a crate::game::ServerGame<'g>,
     bounds_at: B,
@@ -1096,11 +1078,7 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for VehicleInsi
                 )
             })
     }
-    /// `getEntityInsideCollisionShape` for a vehicle: the whole block but for
-    /// the filled cauldrons, powder snow while the vehicle falls faster than
-    /// 2.5 (`PowderSnowBlock.FALLING_COLLISION_SHAPE`; otherwise its
-    /// collision shape is empty for a vehicle, so the whole block), and the
-    /// end portal's and tripwire's outline (`getShape`).
+    /// `getEntityInsideCollisionShape` for a vehicle: the whole block but for the filled cauldrons, powder snow while the vehicle falls faster than 2.5 (`PowderSnowBlock.FALLING_COLLISION_SHAPE`; otherwise its collision shape is empty for a vehicle, so the whole block), and the end portal's and tripwire's outline (`getShape`).
     fn inside_shape(
         &mut self,
         state: sunrise_world::registry::BlockStateId,
@@ -1185,10 +1163,7 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for VehicleInsi
 }
 
 impl crate::game::ServerGame<'_> {
-    /// The steps of one `applyEffectsFromBlocks` of a vehicle over `moves`
-    /// (`Entity.checkInsideBlocks` through the shared walk,
-    /// [`VehicleInside`]): lava when `with_lava`, fire blocks when
-    /// `with_fire`, water and powder snow. `fall_distance` is the vehicle's.
+    /// The steps of one `applyEffectsFromBlocks` of a vehicle over `moves` (`Entity.checkInsideBlocks` through the shared walk, [`VehicleInside`]): lava when `with_lava`, fire blocks when `with_fire`, water and powder snow. `fall_distance` is the vehicle's.
     pub(in crate::game) fn vehicle_inside_steps(
         &self,
         moves: &[sunrise_sim::entities::Movement],
@@ -1268,8 +1243,7 @@ impl crate::game::ServerGame<'_> {
             }));
     }
 
-    /// [`Self::cart_in_lava`]'s `Entity.lavaHurt`, queued after the passes'
-    /// hurts for the stored row.
+    /// [`Self::cart_in_lava`]'s `Entity.lavaHurt`, queued after the passes' hurts for the stored row.
     pub(in crate::game) fn queue_vehicle_tick_lava_hurt(&mut self, target: Target) {
         self.server.vehicle_contact_hurts.push(ContactHurt {
             target,
@@ -1280,10 +1254,7 @@ impl crate::game::ServerGame<'_> {
         });
     }
 
-    /// `count` `Entity.lavaHurt`s an `applyEffectsFromBlocks` of a vehicle tick
-    /// queued for the stored row (4 lava damage each, the burn sound after one
-    /// that went through), run by [`Self::apply_vehicle_contact_hurts`] in
-    /// order with the other contact hurts.
+    /// `count` `Entity.lavaHurt`s an `applyEffectsFromBlocks` of a vehicle tick queued for the stored row (4 lava damage each, the burn sound after one that went through), run by [`Self::apply_vehicle_contact_hurts`] in order with the other contact hurts.
     pub(in crate::game) fn queue_vehicle_lava_hurts(&mut self, target: Target, count: usize) {
         self.server
             .vehicle_contact_hurts
@@ -1299,10 +1270,7 @@ impl crate::game::ServerGame<'_> {
             ));
     }
 
-    /// Run the contact hurts a vehicle tick queued for `target`, after
-    /// `store_*_back`. Returns true when a hit took the vehicle out of the
-    /// level, so its tick must stop. Once one has, only an
-    /// [`ContactHurt::after_pass`] hurt still runs, for its sound.
+    /// Run the contact hurts a vehicle tick queued for `target`, after `store_*_back`. Returns true when a hit took the vehicle out of the level, so its tick must stop. Once one has, only an [`ContactHurt::after_pass`] hurt still runs, for its sound.
     pub(in crate::game) fn apply_vehicle_contact_hurts(&mut self, target: Target) -> bool {
         let mut queued = std::mem::take(&mut self.server.vehicle_contact_hurts);
         let id = match target {
@@ -1342,8 +1310,7 @@ impl crate::game::ServerGame<'_> {
         gone
     }
 
-    /// The vehicle's position and its own random (`Entity.random`), which
-    /// its sounds draw their pitch from.
+    /// The vehicle's position and its own random (`Entity.random`), which its sounds draw their pitch from.
     fn vehicle_sound_state(&self, target: Target) -> Option<(Vec3, LegacyRandom)> {
         match target {
             Target::Boat(id) => self
@@ -1373,11 +1340,7 @@ impl crate::game::ServerGame<'_> {
         self.vehicle_block_hurt(target, damage_type, amount, None)
     }
 
-    /// [`Self::vehicle_contact_hurt`], and for a `lava` hurt
-    /// (`Entity.lavaHurt`, Some) the burn sound once the hit went through,
-    /// unless the vehicle is silent. Its pitch comes from the vehicle's own
-    /// random, or from `lava`'s copy of it (where the vehicle was and its
-    /// random before the hit) once the hit took it out of the level.
+    /// [`Self::vehicle_contact_hurt`], and for a `lava` hurt (`Entity.lavaHurt`, Some) the burn sound once the hit went through, unless the vehicle is silent. Its pitch comes from the vehicle's own random, or from `lava`'s copy of it (where the vehicle was and its random before the hit) once the hit took it out of the level.
     fn vehicle_block_hurt(
         &mut self,
         target: Target,

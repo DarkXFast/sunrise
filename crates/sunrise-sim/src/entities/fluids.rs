@@ -242,9 +242,7 @@ impl ExperienceOrb {
         }
         (eye, water > 0.0, lava > 0.0)
     }
-    /// `isInLava` as this tick's `Entity.baseTick` will see it, before the orb
-    /// is touched: [`Self::update_fluids`]'s scan on a copy of its velocity,
-    /// false on the orb's first tick (`Entity.firstTick`).
+    /// `isInLava` as this tick's `Entity.baseTick` will see it, before the orb is touched: [`Self::update_fluids`]'s scan on a copy of its velocity, false on the orb's first tick (`Entity.firstTick`).
     pub fn in_lava_for_base_tick(
         &self,
         world: &World,

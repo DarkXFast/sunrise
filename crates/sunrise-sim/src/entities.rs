@@ -875,9 +875,7 @@ pub struct OrbLavaEffects<'a, W> {
     pub next_float: &'a mut dyn FnMut() -> f32,
     pub on_sound: &'a mut dyn FnMut([f64; 3], f32),
     pub invulnerable: &'a mut dyn FnMut(&mut W) -> bool,
-    /// `Entity.isSilent` (`Silent` in its save), asked only after a lava
-    /// hurt went through: a silent orb's `lavaHurt` plays no sound and draws
-    /// no pitch.
+    /// `Entity.isSilent` (`Silent` in its save), asked only after a lava hurt went through: a silent orb's `lavaHurt` plays no sound and draws no pitch.
     pub silent: &'a mut dyn FnMut() -> bool,
 }
 
@@ -1111,9 +1109,7 @@ impl ExperienceOrb {
         (stays, tick.step)
     }
 
-    /// Move and read the legacy state before the level handles the impact.
-    /// `refuses_burn`: `ExperienceOrb.hurtServer` refuses this tick's
-    /// `onFire` damage (`isInvulnerableToBase`: an `Invulnerable` orb).
+    /// Move and read the legacy state before the level handles the impact. `refuses_burn`: `ExperienceOrb.hurtServer` refuses this tick's `onFire` damage (`isInvulnerableToBase`: an `Invulnerable` orb).
     #[allow(clippy::too_many_arguments)]
     pub fn move_before_fall(
         &mut self,
@@ -1358,16 +1354,7 @@ impl ExperienceOrb {
         self.age = self.age.wrapping_add(1);
         !discarded && !burnt_out && self.age < 6000
     }
-    /// `LavaFluid.entityInside` on the server, and the same from each filled
-    /// lava cauldron (`LavaCauldronBlock.entityInside`), once for each the move
-    /// touches ([`lava_contacts`]): `Entity.lavaIgnite` (300 ticks), then
-    /// `Entity.lavaHurt`, four damage through the orb's existing hurt/discard
-    /// policy. A hurt that went through (`ExperienceOrb.hurtServer` returned
-    /// true) plays the generic burn sound (`minecraft:entity.generic.burn`,
-    /// volume 0.4, pitch 2.0 + random * 0.4) unless the orb is silent; a
-    /// refused one plays nothing and draws no pitch. This is separate from
-    /// the lava impulse at the start of the tick, which only lava fluid
-    /// gives.
+    /// `LavaFluid.entityInside` on the server, and the same from each filled lava cauldron (`LavaCauldronBlock.entityInside`), once for each the move touches ([`lava_contacts`]): `Entity.lavaIgnite` (300 ticks), then `Entity.lavaHurt`, four damage through the orb's existing hurt/discard policy. A hurt that went through (`ExperienceOrb.hurtServer` returned true) plays the generic burn sound (`minecraft:entity.generic.burn`, volume 0.4, pitch 2.0 + random * 0.4) unless the orb is silent; a refused one plays nothing and draws no pitch. This is separate from the lava impulse at the start of the tick, which only lava fluid gives.
     pub fn apply_lava_contact_damage(
         &mut self,
         world: &World,
@@ -5895,8 +5882,7 @@ pub fn fluid_contacts(
     })
 }
 
-/// [`fluid_contacts`] over the moves of one `applyEffectsFromBlocks`, with
-/// one visited set ([`lava_contacts_along`]).
+/// [`fluid_contacts`] over the moves of one `applyEffectsFromBlocks`, with one visited set ([`lava_contacts_along`]).
 pub fn fluid_contacts_along(
     moves: &[Movement],
     bounds_at: impl Fn(Vec3) -> Aabb,
@@ -5907,10 +5893,7 @@ pub fn fluid_contacts_along(
     })
 }
 
-/// The lava a cell holds for `Entity.checkInsideBlocks`: a filled lava cauldron,
-/// met through its inside shape (`LavaCauldronBlock.getEntityInsideCollisionShape`),
-/// and the height of its lava fluid, met through the fluid's box
-/// (`collidedWithFluid`; None where there is none).
+/// The lava a cell holds for `Entity.checkInsideBlocks`: a filled lava cauldron, met through its inside shape (`LavaCauldronBlock.getEntityInsideCollisionShape`), and the height of its lava fluid, met through the fluid's box (`collidedWithFluid`; None where there is none).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LavaCell {
     pub cauldron: bool,
@@ -5918,8 +5901,7 @@ pub struct LavaCell {
 }
 
 impl LavaCell {
-    /// The lava at `p` of `world`: `Entity.checkInsideBlocks`'s
-    /// `level.getBlockState(pos)` and that state's `getFluidState`.
+    /// The lava at `p` of `world`: `Entity.checkInsideBlocks`'s `level.getBlockState(pos)` and that state's `getFluidState`.
     pub fn at(
         world: &World,
         registry: &sunrise_world::registry::BlockRegistry,
@@ -5945,12 +5927,7 @@ impl LavaCell {
     }
 }
 
-/// `Entity.checkInsideBlocks` meeting lava over a move, as [`fluid_contacts`]
-/// walks it: each filled lava cauldron (`LavaCauldronBlock.entityInside`) and
-/// each lava fluid (`LavaFluid.entityInside`) the entity's box touches. Both
-/// queue `LAVA_IGNITE` and a `lavaHurt`, so a cell counts once for each of the
-/// two it touches, and is visited once. A lava cauldron is no fluid: what sees
-/// only lava fluid (`isInLava`) never sees one.
+/// `Entity.checkInsideBlocks` meeting lava over a move, as [`fluid_contacts`] walks it: each filled lava cauldron (`LavaCauldronBlock.entityInside`) and each lava fluid (`LavaFluid.entityInside`) the entity's box touches. Both queue `LAVA_IGNITE` and a `lavaHurt`, so a cell counts once for each of the two it touches, and is visited once. A lava cauldron is no fluid: what sees only lava fluid (`isInLava`) never sees one.
 pub fn lava_contacts(
     from: Vec3,
     to: Vec3,
@@ -5961,10 +5938,7 @@ pub fn lava_contacts(
     lava_contacts_along(&[Movement { from, to, wanted }], bounds_at, lava)
 }
 
-/// One of the moves `Entity.applyEffectsFromBlocks` walks
-/// (`Entity.Movement`): `wanted` is the uncollided delta `Entity.move` was
-/// asked for (`axisDependentOriginalMovement`), whose axis order the walk
-/// takes; None for a move swept in one segment.
+/// One of the moves `Entity.applyEffectsFromBlocks` walks (`Entity.Movement`): `wanted` is the uncollided delta `Entity.move` was asked for (`axisDependentOriginalMovement`), whose axis order the walk takes; None for a move swept in one segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Movement {
     pub from: Vec3,
@@ -5972,9 +5946,7 @@ pub struct Movement {
     pub wanted: Option<Vec3>,
 }
 
-/// [`lava_contacts`] over the moves of one `applyEffectsFromBlocks`
-/// (`Entity.checkInsideBlocks(List<Movement>, ...)`): one visited set for all
-/// of them, so a cell two moves touch counts once.
+/// [`lava_contacts`] over the moves of one `applyEffectsFromBlocks` (`Entity.checkInsideBlocks(List<Movement>, ...)`): one visited set for all of them, so a cell two moves touch counts once.
 pub fn lava_contacts_along(
     moves: &[Movement],
     bounds_at: impl Fn(Vec3) -> Aabb,
@@ -5984,9 +5956,7 @@ pub fn lava_contacts_along(
 }
 
 impl LavaCell {
-    /// How many of this cell's lava blocks at `p` a walk step meets:
-    /// `touches` reaches the cauldron's filled shape, or the lava fluid's box
-    /// (`collidedWithFluid`), one for each.
+    /// How many of this cell's lava blocks at `p` a walk step meets: `touches` reaches the cauldron's filled shape, or the lava fluid's box (`collidedWithFluid`), one for each.
     pub fn contacts(self, p: BlockPos, touches: &dyn Fn(&Aabb) -> bool) -> usize {
         let offset = Vec3::from_block(p);
         let cauldron = self.cauldron
@@ -5998,8 +5968,7 @@ impl LavaCell {
     }
 }
 
-/// `Entity.collidedWithFluid` in a walk step: whether `touches` reaches the
-/// box of the fluid `height` tall at `p` (None where there is none).
+/// `Entity.collidedWithFluid` in a walk step: whether `touches` reaches the box of the fluid `height` tall at `p` (None where there is none).
 pub fn touches_fluid(p: BlockPos, height: Option<f64>, touches: &dyn Fn(&Aabb) -> bool) -> bool {
     height.is_some_and(|height| touches(&fluid_box(p, height)))
 }
@@ -6010,11 +5979,7 @@ fn fluid_box(p: BlockPos, height: f64) -> Aabb {
     Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)))
 }
 
-/// The walk [`fluid_contacts`] and [`lava_contacts`] share: `touched(p, touches)`
-/// says how many of the cell's shapes the move touches, where `touches(box)`
-/// sweeps the entity's box along the current segment against that world-space
-/// box (`collidedWithShapeMovingFrom`). A cell something touched is visited and
-/// never counted again; the others stay open to a later segment.
+/// The walk [`fluid_contacts`] and [`lava_contacts`] share: `touched(p, touches)` says how many of the cell's shapes the move touches, where `touches(box)` sweeps the entity's box along the current segment against that world-space box (`collidedWithShapeMovingFrom`). A cell something touched is visited and never counted again; the others stay open to a later segment.
 fn cell_contacts(
     from: Vec3,
     to: Vec3,
@@ -6025,9 +5990,7 @@ fn cell_contacts(
     cells_along(&[Movement { from, to, wanted }], bounds_at, touched)
 }
 
-/// [`cell_contacts`] over several moves, in order, with one visited set
-/// (`Entity.checkInsideBlocks(List<Movement>, ...)`); each move has its own
-/// budget of 16 iterations.
+/// [`cell_contacts`] over several moves, in order, with one visited set (`Entity.checkInsideBlocks(List<Movement>, ...)`); each move has its own budget of 16 iterations.
 fn cells_along(
     moves: &[Movement],
     bounds_at: impl Fn(Vec3) -> Aabb,
@@ -6042,15 +6005,7 @@ fn cells_along(
     contacts
 }
 
-/// `Entity.checkInsideBlocks(List<Movement>, ...)`: the walk [`cells_along`]
-/// counts with, handing each cell it reaches to `enter(p, step, touches)`.
-/// `step` is the walk's `iteration` for that cell, which
-/// `InsideBlockEffectApplier.StepBasedCollector.advanceStep` groups a pass's
-/// effects by. `touches(box)` sweeps the entity's box along the current
-/// segment against a world-space box (`collidedWithShapeMovingFrom`). A cell
-/// `enter` says it entered is visited and never handed over again in the
-/// walk; the others stay open to a later segment. Each move has its own
-/// budget of 16 iterations.
+/// `Entity.checkInsideBlocks(List<Movement>, ...)`: the walk [`cells_along`] counts with, handing each cell it reaches to `enter(p, step, touches)`. `step` is the walk's `iteration` for that cell, which `InsideBlockEffectApplier.StepBasedCollector.advanceStep` groups a pass's effects by. `touches(box)` sweeps the entity's box along the current segment against a world-space box (`collidedWithShapeMovingFrom`). A cell `enter` says it entered is visited and never handed over again in the walk; the others stay open to a later segment. Each move has its own budget of 16 iterations.
 pub fn walk_inside_blocks(
     moves: &[Movement],
     bounds_at: impl Fn(Vec3) -> Aabb,
@@ -6143,8 +6098,7 @@ mod orb_lava_shape_tests {
         assert_eq!(contacts(away, away), 0);
     }
 
-    /// A filled lava cauldron at the origin and, where `fluid`, lava (8/9
-    /// high) in the cell east of it; an orb moving from `from` to `to`.
+    /// A filled lava cauldron at the origin and, where `fluid`, lava (8/9 high) in the cell east of it; an orb moving from `from` to `to`.
     fn lava(from: Vec3, to: Vec3, cauldron: bool, fluid: bool) -> usize {
         lava_contacts(
             from,

@@ -350,10 +350,7 @@ impl crate::game::ServerGame<'_> {
         let hit = CartHit::projectile(owner, guest);
         self.hurt_cart(i, damage, creative, false, hit);
     }
-    /// `applyEffectsFromBlocks` for a cart: a bubble column lifts or drags it
-    /// and resets the fall distance, then the pass's lava and fire
-    /// ([`Self::cart_fire_pass`]). `old` is the cart's `oldPosition`, which
-    /// only a `NewMinecartBehavior` pass sweeps from.
+    /// `applyEffectsFromBlocks` for a cart: a bubble column lifts or drags it and resets the fall distance, then the pass's lava and fire ([`Self::cart_fire_pass`]). `old` is the cart's `oldPosition`, which only a `NewMinecartBehavior` pass sweeps from.
     pub(in crate::game::server_side) fn cart_block_effects(&mut self, c: &mut Minecart, old: Vec3) {
         let writes = self.body_step_on(
             (c.core.id, c.kind.id()),
@@ -395,15 +392,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.cart_fire_pass(c, old);
     }
-    /// `AbstractMinecart.tick`'s own lava check, after the behaviour and
-    /// `updateFluidInteraction`, for a cart in lava fluid (`isInLava`; a lava
-    /// cauldron holds none): `Entity.lavaIgnite` (`igniteForSeconds(15)`,
-    /// whose `igniteForTicks` clears the frost), `Entity.lavaHurt`, and the
-    /// fall halved. It comes on top of the lava its passes met and outside
-    /// `applyEffectsFromBlocks`, so no extinguish sound follows. The hurt is
-    /// queued after the passes' for the stored row
-    /// ([`Self::queue_vehicle_tick_lava_hurt`]), and still plays its sound
-    /// when one of those broke the cart.
+    /// `AbstractMinecart.tick`'s own lava check, after the behaviour and `updateFluidInteraction`, for a cart in lava fluid (`isInLava`; a lava cauldron holds none): `Entity.lavaIgnite` (`igniteForSeconds(15)`, whose `igniteForTicks` clears the frost), `Entity.lavaHurt`, and the fall halved. It comes on top of the lava its passes met and outside `applyEffectsFromBlocks`, so no extinguish sound follows. The hurt is queued after the passes' for the stored row ([`Self::queue_vehicle_tick_lava_hurt`]), and still plays its sound when one of those broke the cart.
     pub(in crate::game::server_side) fn cart_in_lava(&mut self, c: &mut Minecart) {
         c.fire_ticks = c.fire_ticks.max(300);
         c.ticks_frozen = 0;

@@ -755,9 +755,7 @@ pub struct Boat {
     pub wood: Arc<str>,
     pub(in crate::game) type_names: [Arc<str>; 2],
     pub previous: Vec3,
-    /// The moves `Entity.move` recorded since the last `applyEffectsFromBlocks`
-    /// (`Entity.movementThisTick`), which its first pass sweeps: the boat's own
-    /// move in its tick, or each accepted move of its driver's packets.
+    /// The moves `Entity.move` recorded since the last `applyEffectsFromBlocks` (`Entity.movementThisTick`), which its first pass sweeps: the boat's own move in its tick, or each accepted move of its driver's packets.
     pub recorded_moves: Vec<sunrise_sim::entities::Movement>,
     pub yaw: f32,
     pub previous_yaw: f32,
@@ -794,9 +792,7 @@ pub struct Boat {
     /// `Entity.remainingFireTicks` (`Fire` in its save): burning while
     /// positive, a fire block's cooldown while negative.
     pub fire_ticks: i32,
-    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`) and lava clears it
-    /// (`CLEAR_FREEZE`); only a living entity thaws on its own.
+    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds it up (`InsideBlockEffectType.FREEZE`) and lava clears it (`CLEAR_FREEZE`); only a living entity thaws on its own.
     pub ticks_frozen: i32,
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
@@ -907,9 +903,7 @@ pub(in crate::game) fn put_ticks_frozen(map: &mut sunrise_core::nbt::Compound, t
 pub const WIDTH: f64 = 1.375;
 pub const HEIGHT: f64 = 0.5625;
 impl Boat {
-    /// `Entity.move`'s recording of a move from `from` that asked for `wanted`
-    /// and went `moved`, unless it was blocked outright. Past 100 moves
-    /// (`addMovementThisTick`), the first two are joined into one.
+    /// `Entity.move`'s recording of a move from `from` that asked for `wanted` and went `moved`, unless it was blocked outright. Past 100 moves (`addMovementThisTick`), the first two are joined into one.
     pub fn record_move(&mut self, from: Vec3, wanted: Vec3, moved: Vec3) {
         if moved.length_squared() <= 1.0e-7
             && wanted.length_squared() - moved.length_squared() >= 1.0e-7

@@ -33,8 +33,7 @@ pub(in crate::game::server_side) fn snowflake_velocity(
     let za = (random.next_float() * 2.0 - 1.0) * 0.083_333_336_f32;
     Some([f64::from(xa), f64::from(0.05_f32), f64::from(za)])
 }
-/// `Entity.lavaHurt`'s burn sound pitch, `2.0 + random.nextFloat() * 0.4`,
-/// drawn from the hurt entity's own random (`Entity.random`).
+/// `Entity.lavaHurt`'s burn sound pitch, `2.0 + random.nextFloat() * 0.4`, drawn from the hurt entity's own random (`Entity.random`).
 pub(in crate::game) fn lava_hurt_pitch(random: &mut impl RandomSource) -> f32 {
     2.0 + random.next_float() * 0.4
 }
@@ -69,8 +68,7 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn burn_sound(&mut self, at: [f64; 3], pitch: f32) {
         self.server_play_sound("minecraft:entity.generic.burn", at, 0.4, pitch);
     }
-    /// `Entity.playEntityOnFireExtinguishedSound` at `pitch`
-    /// (`extinguish_pitch` from the entity's own random).
+    /// `Entity.playEntityOnFireExtinguishedSound` at `pitch` (`extinguish_pitch` from the entity's own random).
     pub(in crate::game) fn extinguish_sound_at(&mut self, at: [f64; 3], pitch: f32) {
         self.server_play_sound("minecraft:entity.generic.extinguish_fire", at, 0.7, pitch);
     }
@@ -346,10 +344,7 @@ impl crate::game::ServerGame<'_> {
             self.handle_bubble_column_effect(i, down);
         }
     }
-    /// `AbstractBoat.tick`: the end of it on the server for boat `i`, the two
-    /// `applyEffectsFromBlocks` that reach bubble columns (the lava is
-    /// `boat_fire_passes`'s), then `tickBubbleColumn`; and the wobble when this
-    /// window is its own client.
+    /// `AbstractBoat.tick`: the end of it on the server for boat `i`, the two `applyEffectsFromBlocks` that reach bubble columns (the lava is `boat_fire_passes`'s), then `tickBubbleColumn`; and the wobble when this window is its own client.
     pub(in crate::game::server_side) fn boat_bubble_tick(&mut self, i: usize) -> bool {
         let id = self.common.entities.boats[i].core.id;
         // An ejection nobody took (its player left the boat first) is void.
@@ -437,24 +432,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.common.entities.boats.locate(join)
     }
-    /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the
-    /// `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves
-    /// ([`Self::vehicle_inside_steps`]) and applies each step in
-    /// `InsideBlockEffectType` order: powder snow freezes the boat (FREEZE),
-    /// lava and fire thaw it (CLEAR_FREEZE), fire lights it
-    /// (`BaseFireBlock.fireIgnite`, a cooldown tick at a time) and each fire
-    /// block burns it, lava lights and hurts it ([`Self::boat_lava_pass`]),
-    /// and a burning boat melts the powder snow (with `mob_griefing`) before
-    /// water and powder snow put it out (EXTINGUISH). A hurt that breaks it
-    /// ends the pass's steps. Then rain puts it out, and a boat neither
-    /// burning nor lit has its cooldown cleared. A pass that put the boat out
-    /// or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire()
-    /// || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the
-    /// boat's own random). Rain and the sound come after `applyAndClear`, so
-    /// they follow a pass that broke the boat too. The boat this game's own
-    /// player rides meets lava like any other. Returns where the boat is in the
-    /// list afterwards (a hook in a hurt may have removed others), or `None`
-    /// when the lava or the fire broke it, or a hook took it out of the list.
+    /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves ([`Self::vehicle_inside_steps`]) and applies each step in `InsideBlockEffectType` order: powder snow freezes the boat (FREEZE), lava and fire thaw it (CLEAR_FREEZE), fire lights it (`BaseFireBlock.fireIgnite`, a cooldown tick at a time) and each fire block burns it, lava lights and hurts it ([`Self::boat_lava_pass`]), and a burning boat melts the powder snow (with `mob_griefing`) before water and powder snow put it out (EXTINGUISH). A hurt that breaks it ends the pass's steps. Then rain puts it out, and a boat neither burning nor lit has its cooldown cleared. A pass that put the boat out or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the boat's own random). Rain and the sound come after `applyAndClear`, so they follow a pass that broke the boat too. The boat this game's own player rides meets lava like any other. Returns where the boat is in the list afterwards (a hook in a hurt may have removed others), or `None` when the lava or the fire broke it, or a hook took it out of the list.
     pub(in crate::game::server_side) fn boat_fire_passes(
         &mut self,
         mut i: usize,
@@ -656,15 +634,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// The moves the two `applyEffectsFromBlocks` in `AbstractBoat.tick`
-    /// walk. The first takes the moves recorded since the last one
-    /// (`movementThisTick`: the boat's own move in its tick, or each accepted
-    /// move of a `driven` boat's packets), and a last one to where the boat
-    /// is when it is elsewhere; with none recorded, the line from where the
-    /// tick started (`oldPosition`) to where it is. That empties
-    /// `movementThisTick`, so the second sweeps that straight line. A driven
-    /// boat doesn't move in its tick: `commonTick` set its `oldPosition` where
-    /// the packets left it, so its straight line stays there.
+    /// The moves the two `applyEffectsFromBlocks` in `AbstractBoat.tick` walk. The first takes the moves recorded since the last one (`movementThisTick`: the boat's own move in its tick, or each accepted move of a `driven` boat's packets), and a last one to where the boat is when it is elsewhere; with none recorded, the line from where the tick started (`oldPosition`) to where it is. That empties `movementThisTick`, so the second sweeps that straight line. A driven boat doesn't move in its tick: `commonTick` set its `oldPosition` where the packets left it, so its straight line stays there.
     pub(in crate::game::server_side) fn boat_pass_moves(
         &mut self,
         i: usize,
@@ -698,21 +668,7 @@ impl crate::game::ServerGame<'_> {
         }
         (first, straight)
     }
-    /// `LavaFluid.entityInside` for a boat, or the same from a filled lava
-    /// cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one
-    /// `applyEffectsFromBlocks` meets: `LAVA_IGNITE` lights it
-    /// (`Entity.lavaIgnite`: `igniteForSeconds(15)`, which keeps a longer
-    /// fire), then each block's `Entity.lavaHurt` runs until one breaks it
-    /// (`InsideBlockEffectApplier.StepBasedCollector` stops at a dead entity).
-    /// `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the
-    /// boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`,
-    /// or a mod cancelling it) plays no sound, and a silent boat plays none
-    /// either; the sound's pitch comes from the boat's own random. Lava's
-    /// `CLEAR_FREEZE` has already thawed it; `lavaIgnite`'s `igniteForTicks`
-    /// clears the frost too. When a hurt broke it, the boat's random as it
-    /// was then (nothing draws from it while it breaks), for the pass's
-    /// extinguish sound. A boat a hook took out of the list takes no more
-    /// hurts; the caller finds that out by its `join`.
+    /// `LavaFluid.entityInside` for a boat, or the same from a filled lava cauldron (`LavaCauldronBlock.entityInside`), the `count` of them one `applyEffectsFromBlocks` meets: `LAVA_IGNITE` lights it (`Entity.lavaIgnite`: `igniteForSeconds(15)`, which keeps a longer fire), then each block's `Entity.lavaHurt` runs until one breaks it (`InsideBlockEffectApplier.StepBasedCollector` stops at a dead entity). `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`, or a mod cancelling it) plays no sound, and a silent boat plays none either; the sound's pitch comes from the boat's own random. Lava's `CLEAR_FREEZE` has already thawed it; `lavaIgnite`'s `igniteForTicks` clears the frost too. When a hurt broke it, the boat's random as it was then (nothing draws from it while it breaks), for the pass's extinguish sound. A boat a hook took out of the list takes no more hurts; the caller finds that out by its `join`.
     pub(in crate::game::server_side) fn boat_lava_pass(
         &mut self,
         i: usize,

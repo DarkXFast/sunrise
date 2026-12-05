@@ -1,12 +1,4 @@
-//! A filled lava cauldron's `LavaCauldronBlock.entityInside` (`LAVA_IGNITE`,
-//! then `Entity.lavaHurt`) reaching the entities that check lava on their own:
-//! experience orbs, falling blocks, boats and minecarts, through their real ticks.
-//! Lava fluid, water, powder snow and fire blocks meet them in the same walk,
-//! step by step. The expected values are the ones
-//! `tools/command_exec_corpus.py`'s `lava cauldron entity contacts` group
-//! reads from a vanilla 26.3 server, except the burn and extinguish sounds,
-//! which it cannot hear, the experimental minecarts, which its server cannot
-//! turn on, and what mods are told.
+//! A filled lava cauldron's `LavaCauldronBlock.entityInside` (`LAVA_IGNITE`, then `Entity.lavaHurt`) reaching the entities that check lava on their own: experience orbs, falling blocks, boats and minecarts, through their real ticks. Lava fluid, water, powder snow and fire blocks meet them in the same walk, step by step. The expected values are the ones `tools/command_exec_corpus.py`'s `lava cauldron entity contacts` group reads from a vanilla 26.3 server, except the burn and extinguish sounds, which it cannot hear, the experimental minecarts, which its server cannot turn on, and what mods are told.
 use super::{
     ServerGame,
     native_entity_refs::tests::{
@@ -20,8 +12,7 @@ const CASE: &str = "SUNRISE_LAVA_CAULDRON_CONTACT_CASE";
 /// The cauldron's cell: inside the forceloaded chunk, away from the origin.
 const CAULDRON: [i32; 3] = [12, 64, 12];
 
-/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk
-/// entity-ticking. The fixture has no player for an orb to follow.
+/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk entity-ticking. The fixture has no player for an orb to follow.
 fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
     let root = crate::prepared_test_root::prepared_root(&[
         sunrise_core::prepared_test_support::SERVER_INPUTS,
@@ -151,8 +142,7 @@ fn burns(game: &mut ServerGame<'_>, tick: impl FnOnce(&mut ServerGame<'_>)) -> u
     heard(game, "minecraft:entity.generic.burn", tick)
 }
 
-/// Run `tick` with the server's sounds captured; how many burn and
-/// extinguish sounds it played.
+/// Run `tick` with the server's sounds captured; how many burn and extinguish sounds it played.
 fn burns_and_extinguishes(
     game: &mut ServerGame<'_>,
     tick: impl FnOnce(&mut ServerGame<'_>),
@@ -175,8 +165,7 @@ fn replace_cauldron(game: &mut ServerGame<'_>, block: &str) {
     assert!(game.as_console(|g| g.run_command(&command)));
 }
 
-/// A minecart saved burning (`Fire:300s`) on the floor where the cauldron
-/// was, in `block`; then one tick: its fire and the extinguish sounds.
+/// A minecart saved burning (`Fire:300s`) on the floor where the cauldron was, in `block`; then one tick: its fire and the extinguish sounds.
 fn burning_cart_in(game: &mut ServerGame<'_>, block: &str) -> (i32, usize) {
     replace_cauldron(game, block);
     summon(game, "minecraft:minecart", 64.0, "{Fire:300s}");
@@ -381,8 +370,7 @@ fn half_block(at: sunrise_core::geometry::Vec3) -> sunrise_core::geometry::Aabb 
     )
 }
 
-/// The level tick's ordered passes, where orbs and falling blocks tick: the
-/// early one, then the late one for those not yet announced to players.
+/// The level tick's ordered passes, where orbs and falling blocks tick: the early one, then the late one for those not yet announced to players.
 fn ordered_tick(game: &mut ServerGame<'_>) {
     use sunrise_sim::join_seq::JoinSeq;
     game.begin_ordered_ticks();
