@@ -477,9 +477,9 @@ class DependencyPathTests(unittest.TestCase):
                 (root / name).write_text(text)
             deps = parity.TARGET / "debug" / "deps"
             deps.mkdir(parents=True)
-            # A test's include_str! of a data file in another crate's folder names it, not that crate's code.
+            # Use a workspace-relative fixture path and run outcome() from outside root to verify ROOT anchoring.
             sim = [root / "crates/sunrise-sim/src" / name for name in ("lib.rs", "mobs.rs", "mobs_tests.rs")] + [
-                root / "crates/sunrise-client/tests/fixtures/cases.json"]
+                "crates/sunrise-client/tests/fixtures/cases.json"]
             (deps / "sunrise_sim-0123abcd.d").write_text(f"{deps}/sunrise_sim-0123abcd: {' '.join(map(str, sim))}\n")
             examples = parity.TARGET / "debug" / "examples"
             examples.mkdir(parents=True)
@@ -496,17 +496,26 @@ class DependencyPathTests(unittest.TestCase):
             crates = {"libtest": ["sunrise-core", "sunrise-sim"], "mixed": ["sunrise-core", "sunrise-sim"],
                       "clientlib": ["sunrise-client", "sunrise-client-lib", "sunrise-core"]}
             found, records = {}, {}
-            for name, commands in traces.items():
-                found[name] = root / f"tools/test_{name}_parity.py"
-                trace = root / f"{name}.trace.json"
-                trace.write_text(json.dumps({"modules": [], "read": [], "commands": commands}))
-                warnings = io.StringIO()
-                with contextlib.redirect_stderr(warnings):
-                    records[name] = parity.outcome(name, found[name], False, 1.0, trace)  # its record, not its outputs
-                self.assertEqual(records[name]["libtest_crates"], crates[name])
-                self.assertIn("crates/sunrise-core/src/lib.rs", records[name]["dependencies"])
-                said = warnings.getvalue().count("no dep-info for sunrise-client-lib")
-                self.assertEqual(said, 1 if name == "clientlib" else 0)
+            with tempfile.TemporaryDirectory() as outside:
+                saved_cwd = os.getcwd()
+                os.chdir(outside)
+                try:
+                    for name, commands in traces.items():
+                        found[name] = root / f"tools/test_{name}_parity.py"
+                        trace = root / f"{name}.trace.json"
+                        trace.write_text(json.dumps({"modules": [], "read": [], "commands": commands}))
+                        warnings = io.StringIO()
+                        with contextlib.redirect_stderr(warnings):
+                            records[name] = parity.outcome(name, found[name], False, 1.0, trace)
+                        self.assertEqual(records[name]["libtest_crates"], crates[name])
+                        self.assertIn("libtest_inputs", records[name])
+                        self.assertIn("crates/sunrise-core/src/lib.rs", records[name]["dependencies"])
+                        said = warnings.getvalue().count("no dep-info for sunrise-client-lib")
+                        self.assertEqual(said, 1 if name == "clientlib" else 0)
+                finally:
+                    os.chdir(saved_cwd)
+            self.assertEqual(records["mixed"]["libtest_inputs"], ["crates/sunrise-client/tests/fixtures/cases.json"])
+            self.assertEqual(records["clientlib"]["libtest_inputs"], [])
             for changed, selected in (("crates/sunrise-sim/src/mobs_tests.rs", {"libtest", "mixed"}),
                                       ("crates/sunrise-core/src/lib.rs", {"libtest", "mixed", "clientlib"}),
                                       ("crates/sunrise-client/src/net.rs", {"clientlib"}),
@@ -514,6 +523,12 @@ class DependencyPathTests(unittest.TestCase):
                                       ("crates/other/src/lib.rs", set())):
                 with self.subTest(changed):
                     self.assertEqual(parity.affected_harnesses(found, records, {changed}), selected)
+            # Legacy v2 lib-test records omitting libtest_inputs still keep non-Rust dependency hits.
+            legacy = {name: {k: v for k, v in rec.items() if k != "libtest_inputs"} for name, rec in records.items()}
+            self.assertEqual(
+                parity.affected_harnesses(found, legacy, {"crates/sunrise-client/tests/fixtures/cases.json"}),
+                {"libtest", "mixed", "clientlib"},
+            )
 
     def test_a_record_of_another_version_is_no_pass_and_selects_its_harness(self):
         # A pass recorded before lib-test harnesses listed their crates must run again once, not stay current.

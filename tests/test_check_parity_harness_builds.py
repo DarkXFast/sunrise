@@ -105,10 +105,15 @@ class HarnessBuildTests(unittest.TestCase):
         status, lines = self.run_check({
             "test_rebuilt_parity.py": harness(test, build),
             "test_retested_parity.py": harness(build, test),
+            "test_same_line_parity.py": (
+                "from tools import oracle_harness as h\n"
+                f"command = {build}; command = {test}; h.run_logged(command, b, 'r')\n"
+            ),
         })
         self.assertEqual(status, 1)
         self.assertEqual([line.split(";")[0] for line in lines], [
             "tools/test_retested_parity.py:6: run_logged() runs Rust tests without checking that they ran",
+            "tools/test_same_line_parity.py:2: run_logged() runs Rust tests without checking that they ran",
         ])
 
 

@@ -282,7 +282,7 @@ def main():
         print(f'FAIL: no oracle results in {ORACLE / args.profile} (see this file\'s docstring)')
         return 1
     profile = PROFILES[args.profile]
-    missing = [jar for jar in profile['mods'].values() if not jar_path(jar).exists()]
+    missing = [str(jar_path(jar)) for jar in profile['mods'].values() if not jar_path(jar).exists()]
     missing += [str(ORACLE / 'profiles' / f'{name}.json') for name in profile.get('packs', {}).values()
                 if not (ORACLE / 'profiles' / f'{name}.json').exists()]
     if missing:

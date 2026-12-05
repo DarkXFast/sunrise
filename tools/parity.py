@@ -997,10 +997,15 @@ def outcome(name, script, passed, elapsed, trace_path, hasher=None):
         crates, infos = libtest_crates(libtest_packages(trace["commands"]))
         if crates:
             record["libtest_crates"] = sorted(crates)
-        # A lib test's data files (include_str!) select it on their own: narrowing may drop another crate's.
-        inputs = {Path(path).resolve().relative_to(ROOT).as_posix() for path in infos if not str(path).endswith(".rs")
-                  and inside(path, ROOT) and not inside(path, LOCAL) and not inside(path, ROOT / "target")}
-        if inputs:
+            # Resolve relative dep-info paths against ROOT so callers outside the checkout record them too.
+            inputs = set()
+            for path in infos:
+                if str(path).endswith(".rs"):
+                    continue
+                resolved = Path(path) if os.path.isabs(path) else ROOT / path
+                if inside(resolved, ROOT) and not inside(resolved, LOCAL) and not inside(resolved, ROOT / "target") \
+                        and resolved.is_file():
+                    inputs.add(resolved.resolve().relative_to(ROOT).as_posix())
             record["libtest_inputs"] = sorted(inputs)
         if source_layout(ROOT) != "legacy":
             record["fixture_record_version"] = FIXTURE_RECORD_VERSION
@@ -1802,8 +1807,11 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
         if graph is None or any(not path.startswith("crates/") for path in hit):
             affected.add(name)  # no narrowing, or a file narrowing always keeps (tools/, Java oracles)
             continue
-        if any(parity_reach.crate_of(path) in record.get("libtest_crates", ())
-               or path in record.get("libtest_inputs", ()) for path in hit):
+        libtest_crates = record.get("libtest_crates", ())
+        libtest_inputs = record.get("libtest_inputs")
+        if any(parity_reach.crate_of(path) in libtest_crates
+               or (path in libtest_inputs if libtest_inputs is not None else bool(libtest_crates) and not path.endswith(".rs"))
+               for path in hit):
             affected.add(name)  # a lib test compiles its crates whole: narrowing from a probe would drop them
             continue
         if not over and time.monotonic() - started > budget:
