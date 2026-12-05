@@ -1611,6 +1611,38 @@ def tnt_cart_lava_fuse():
                        f'/forceload remove {x0} {z0}')
 
 
+def cart_tripwire_lava():
+    """OldMinecartBehavior.comeOffTrack's move: checkInsideBlocks runs a tripwire's entityInside before
+    applyAndClear's lava breaks the cart (#7797).
+
+    A minecart summoned on a stone floor, off any rail, one block east of a lava source and a tripwire side by side,
+    moving west at 0.4, then given 1 damage with /damage (VehicleEntity.hurtServer: 10). Only its move reaches
+    the two blocks. Its tick takes 1 back, and the move's applyEffectsFromBlocks presses the tripwire, then meets
+    the lava (40), which breaks the cart there, so the tick's own pass never runs. Read after summoning and after
+    one tick: whether the cart is still there and whether the tripwire is powered.
+    """
+    x0, y0, z0 = 4320, 300, 4224
+    x, z = x0 + 4, z0 + 4
+    cart = '000030e8-0000-0000-0000-000100000001'
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': [[x0 >> 4, z0 >> 4]]},
+           {'op': 'settle', 'required_chunks': [[x0 >> 4, z0 >> 4]]},
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256),
+           cmd(f'/setblock {x} {y0} {z} minecraft:lava', expect_result=1),
+           cmd(f'/setblock {x} {y0} {z + 1} minecraft:tripwire', expect_result=1),
+           cmd(f'/summon minecart {x + 1}.5 {y0} {z + 1}.0 {{UUID:[I;12520,0,1,1],Motion:[-0.4d,0.0d,0.0d]}}',
+               expect_result=1),
+           cmd(f'/damage {cart} 1'),
+           cmd(f'/execute if entity {cart}'),
+           cmd(f'/execute if block {x} {y0} {z + 1} minecraft:tripwire[powered=true]'),
+           {'op': 'tick', 'n': 1},
+           cmd(f'/execute if entity {cart}'),
+           cmd(f'/execute if block {x} {y0} {z + 1} minecraft:tripwire[powered=true]')]
+    return ops + setup(f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
+                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
+                       f'/forceload remove {x0} {z0}')
+
+
 def ravager_saved_movement_speed():
     """Ravager.aiStep sets the movement_speed base to 0.0 while biting, stunned or roaring, then lerps it back
     toward 0.3. The instance exists only from that first aiStep (AttributeMap.getInstance makes it lazily), and
@@ -9925,6 +9957,7 @@ def groups():
         ('vehicle rain', vehicle_rain()),
         ('cart fire block', cart_fire_block()),
         ('tnt cart lava fuse', tnt_cart_lava_fuse()),
+        ('cart tripwire lava', cart_tripwire_lava()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         (STAND_LIVING_GROUP, armor_stand_living_counters()),
         ('summon custom name replies', summon_custom_name_replies()),

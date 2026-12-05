@@ -68,8 +68,8 @@ impl ServerGame<'_> {
             c.ground.on_ground,
         ) {
             let from = c.core.position;
-            // `Mth.equal(movement.y, collided.y)`.
-            vertical = (delta.y - moved.y).abs() >= f64::from(1.0e-5_f32);
+            // `Entity.move` compares Y exactly (`Mth.equal` is only for X and Z).
+            vertical = delta.y != moved.y;
             c.core.position = Vec3::new(
                 c.core.position.x + moved.x,
                 c.core.position.y + moved.y,
