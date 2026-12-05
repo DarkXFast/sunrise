@@ -1000,14 +1000,10 @@ pub trait WorldgenHost {
     /// in a context with no block states at hand.
     fn state_property(&self, state: crate::BlockState, key: &str) -> Option<String>;
 
-    /// `BlockState.is(TagKey)` for a block's registry membership, independent of its state
-    /// properties. Uses the server's merged block tags (including data packs and content mods),
-    /// defaulting an omitted namespace to `minecraft` as `Identifier.tryParse` does.
-    ///
-    /// With loaded block tags and a resolved `block`, returns `Some(true)` for a member and
-    /// `Some(false)` otherwise, including for a missing, empty, or malformed tag name. Returns
-    /// `None` if no block tags are loaded in this context or `block` cannot be resolved.
-    fn block_in_tag(&self, block: crate::BlockKey, tag: &str) -> Option<bool>;
+    /// `BlockState.is(TagKey)` against the server's merged block tags, defaulting omitted namespaces to `minecraft`; `None` if tags are unloaded or `block` is unresolved.
+    fn block_in_tag(&self, _block: crate::BlockKey, _tag: &str) -> Option<bool> {
+        None
+    }
 }
 
 // no wire: a process-local borrow of frozen worldgen metadata.

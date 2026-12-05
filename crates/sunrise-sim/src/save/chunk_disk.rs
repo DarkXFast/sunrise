@@ -40,9 +40,7 @@ impl DiskRuntime {
 
     fn run(&self, job: &ChunkDiskJob) -> Compound {
         let reader = WorldgenReader(&self.resources);
-        // A disk job has no block-state index or merged block tags (those are the game's,
-        // published for worldgen), so `state_with_property`, `state_property`, and `block_in_tag`
-        // answer None, as worldgen does before publication.
+        // Disk jobs have no published block index or tags, so property and tag queries answer None.
         job.run(
             &mod_api::OwningWorldgen::new(&reader, &|_, _, _| None, &|_, _| None, &|_, _| None),
             sunrise_world::datafix::upgrade_compound,

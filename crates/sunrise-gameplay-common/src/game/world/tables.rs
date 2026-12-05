@@ -439,7 +439,11 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
         let block_states = api_values::prepare_block_states(registry)?;
         let block_tags = (self.is_logical_server()
             && items.tags_loaded(sunrise_items::items::TagRegistry::Block))
-        .then(|| Arc::new(items.block_tags.clone()));
+        .then(|| {
+            Arc::new(native_worldgen_parts::BlockTagTables::from_map(
+                &items.block_tags,
+            ))
+        });
         let cauldrons = self.prepare_cauldron_interactions(items)?;
         Ok(PreparedParts {
             cauldrons,

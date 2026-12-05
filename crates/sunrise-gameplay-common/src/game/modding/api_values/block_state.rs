@@ -57,8 +57,7 @@ impl AsRef<[BlockState]> for Index {
     }
 }
 impl Index {
-    /// Resolve a `BlockKey` to its canonical block id against `registry` without touching
-    /// owning-thread state, so worldgen worker threads can resolve keys safely.
+    /// Resolve `block` to its canonical id against `registry` without thread-local state.
     pub(crate) fn block_name<'a>(
         &self,
         registry: &'a BlockRegistry,
