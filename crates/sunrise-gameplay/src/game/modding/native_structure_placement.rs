@@ -182,7 +182,7 @@ mod tests {
             (
                 "palettes",
                 Tag::List(vec![Tag::List(vec![Tag::compound([(
-                    "Name",
+                    "id",
                     Tag::String("minecraft:stone".into()),
                 )])])]),
             ),
@@ -406,7 +406,7 @@ mod tests {
     /// beside it, and a pig, in a 2x1x1 box.
     fn carried_structure_nbt() -> Vec<u8> {
         let pos = |p: [i32; 3]| Tag::List(p.iter().map(|v| Tag::Int(*v)).collect());
-        let named_state = |name: &str| Tag::compound([("Name", Tag::String(name.into()))]);
+        let named_state = |name: &str| Tag::compound([("id", Tag::String(name.into()))]);
         let mut chest = sunrise_core::nbt::Compound::new();
         chest.insert("id".into(), Tag::String("minecraft:chest".into()));
         chest.insert("Custom".into(), Tag::String("kept".into()));
@@ -575,7 +575,7 @@ mod tests {
                 (
                     "palettes",
                     Tag::List(vec![Tag::List(vec![Tag::compound([(
-                        "Name",
+                        "id",
                         Tag::String("minecraft:stone".into()),
                     )])])]),
                 ),
