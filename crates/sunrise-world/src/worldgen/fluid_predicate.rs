@@ -397,7 +397,7 @@ mod tests {
         );
         let mod_tail = &observed[5..];
         assert_eq!(mod_tail.len() % 2, 0);
-        let pair_pos = mod_tail.chunks_exact(2).position(|pair| {
+        let pair_pos = mod_tail.as_chunks::<2>().0.iter().position(|pair| {
             pair[0] == "test:order_probe_7383" && pair[1] == "test:flowing_order_probe_7383"
         });
         assert!(
