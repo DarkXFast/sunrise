@@ -52,6 +52,9 @@ pub trait ItemsHost {
     /// this side's language. An invalid stack is a [`TextFormError`].
     fn hover_name(&self, stack: &ItemStack) -> Result<Text, TextFormError>;
     /// Side: both.
+    /// `JukeboxSong.fromStack`: resolves `stack`'s effective `minecraft:jukebox_playable` component against the current side's `minecraft:jukebox_song` registry (data packs included), returning `None` when absent or unknown.
+    fn jukebox_song(&self, stack: &ItemStack) -> Option<JukeboxSongInfo>;
+    /// Side: both.
     /// Item `item`'s cooking-fuel burn time in ticks (`FuelValues.burnDuration` of its `cooking_fuel`
     /// component, the data pack's context int provider resolved), None where it is no fuel. Every
     /// condition in the provider reads false here, while the furnace evaluates `block/fast_cooking`
