@@ -410,27 +410,7 @@ impl crate::game::ServerGame<'_> {
         self.queue_vehicle_tick_lava_hurt(super::commands::Target::Cart(c.core.id));
         c.fall_distance *= 0.5;
     }
-    /// The lava, water and powder snow of one `applyEffectsFromBlocks` of a
-    /// cart. A `NewMinecartBehavior` pass goes to
-    /// `Entity.applyEffectsFromBlocks`, which sweeps the moves `Entity.move`
-    /// recorded since the last pass (and on to where the cart is), or with
-    /// none from `old` (`oldPosition`) to where it is. An
-    /// `OldMinecartBehavior` pass (`AbstractMinecart.applyEffectsFromBlocks`)
-    /// looks at the box where the cart is and drops the recorded moves. The
-    /// walk's steps ([`Self::vehicle_inside_steps`]) apply in order, each in
-    /// `InsideBlockEffectType` order: powder snow freezes the cart (FREEZE),
-    /// lava thaws it (CLEAR_FREEZE) and lights it (`LAVA_IGNITE`,
-    /// `igniteForSeconds(15)`), and a burning cart melts the powder snow (with
-    /// `mob_griefing`, `PowderSnowBlock.entityInside`'s `runBefore`) before
-    /// water and powder snow put it out (EXTINGUISH). Each lava block queues
-    /// its `Entity.lavaHurt` for the stored row
-    /// ([`Self::queue_vehicle_lava_hurts`]), after the cart's tick. Then rain
-    /// puts it out. A pass that put the cart out or thawed it ends with the
-    /// extinguish sound (`wasOnFire && !isOnFire() || wasFreezing &&
-    /// !isFreezing()`, no `Silent` check, its pitch from the cart's own
-    /// random), and a cart that is not burning ends at 0
-    /// (`-getFireImmuneTicks()`). The cart's own lava check at the end of its
-    /// tick is [`Self::cart_in_lava`].
+    /// The lava, fire blocks, water and powder snow of one `applyEffectsFromBlocks` of a cart. A `NewMinecartBehavior` pass goes to `Entity.applyEffectsFromBlocks`, which sweeps the moves `Entity.move` recorded since the last pass (and on to where the cart is), or with none from `old` (`oldPosition`) to where it is. An `OldMinecartBehavior` pass (`AbstractMinecart.applyEffectsFromBlocks`) looks at the box where the cart is and drops the recorded moves. The walk's steps ([`Self::vehicle_inside_steps`]) apply in order, each in `InsideBlockEffectType` order: powder snow freezes the cart (FREEZE), fire and lava thaw it (CLEAR_FREEZE), a fire block lights it (`BaseFireBlock.fireIgnite`) and lava lights it (`LAVA_IGNITE`, `igniteForSeconds(15)`), and a burning cart melts the powder snow (with `mob_griefing`, `PowderSnowBlock.entityInside`'s `runBefore`) before water and powder snow put it out (EXTINGUISH). Each fire block's `inFire` hurt and each lava block's `Entity.lavaHurt` is queued for the stored row ([`Self::queue_vehicle_contact_hurts`], [`Self::queue_vehicle_lava_hurts`]), after the cart's tick. Then rain puts it out. A pass that put the cart out or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the cart's own random), and a cart neither burning nor lit this pass ends at 0 (`-getFireImmuneTicks()`, [`Minecart::settle_fire`]). The cart's own lava check at the end of its tick is [`Self::cart_in_lava`].
     pub(in crate::game::server_side) fn cart_fire_pass(&mut self, c: &mut Minecart, old: Vec3) {
         use sunrise_sim::entities::Movement;
         let at = c.core.position;
@@ -463,14 +443,14 @@ impl crate::game::ServerGame<'_> {
             &still
         };
         let steps =
-            self.vehicle_inside_steps(moves, |p| c.bounds_at(p), c.fall_distance, true, false);
+            self.vehicle_inside_steps(moves, |p| c.bounds_at(p), c.fall_distance, true, true);
         let griefing = self
             .common
             .ui
             .rules
             .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
         let (before, was_freezing) = (c.fire_ticks, c.ticks_frozen > 0);
-        let mut lava = 0;
+        let target = super::commands::Target::Cart(c.core.id);
         for step in &steps {
             if !step.snow.is_empty() {
                 c.ticks_frozen = (c.ticks_frozen + 1)
@@ -479,10 +459,24 @@ impl crate::game::ServerGame<'_> {
             if step.thaws() {
                 c.ticks_frozen = 0;
             }
+            if !step.fire.is_empty() {
+                // `BaseFireBlock.fireIgnite`: a cooldown counts up, then `igniteForSeconds(8)`.
+                if c.fire_ticks < 0 {
+                    c.fire_ticks += 1;
+                }
+                if c.fire_ticks >= 0 {
+                    c.fire_ticks = c.fire_ticks.max(160);
+                }
+                let hurts = step
+                    .fire
+                    .iter()
+                    .map(|&damage| ("minecraft:in_fire", damage));
+                self.queue_vehicle_contact_hurts(target, hurts);
+            }
             if step.lava > 0 {
                 // `igniteForTicks` clears the frost too; the hurts come after the tick.
                 c.fire_ticks = c.fire_ticks.max(300);
-                lava += step.lava;
+                self.queue_vehicle_lava_hurts(target, step.lava);
             }
             if griefing && c.fire_ticks > 0 {
                 for &cell in &step.snow {
@@ -495,9 +489,6 @@ impl crate::game::ServerGame<'_> {
             }
         }
         self.reuse_inside_steps(steps);
-        if lava > 0 {
-            self.queue_vehicle_lava_hurts(super::commands::Target::Cart(c.core.id), lava);
-        }
         // Rain (`clearFire`); a cart not burning has nothing to put out.
         if c.fire_ticks > 0 && self.in_rain(at, c.bounds().max_position().y) {
             c.fire_ticks = 0;
@@ -506,8 +497,8 @@ impl crate::game::ServerGame<'_> {
             let pitch = extinguish_pitch(&mut c.random);
             self.extinguish_sound_at([at.x, at.y, at.z], pitch);
         }
-        // Not burning and not lit: `setRemainingFireTicks(-getFireImmuneTicks())`.
-        c.fire_ticks = c.fire_ticks.max(0);
+        // Not burning and not lit this pass: `setRemainingFireTicks(-getFireImmuneTicks())`.
+        c.settle_fire(before);
         swept.clear();
         c.recorded_moves = swept;
     }

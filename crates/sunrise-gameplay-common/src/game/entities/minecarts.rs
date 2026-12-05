@@ -124,16 +124,11 @@ pub struct Minecart {
     pub damage: f32,
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
-    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`) and lava clears it
-    /// (`CLEAR_FREEZE`); a cart never thaws on its own.
+    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds it up (`InsideBlockEffectType.FREEZE`), fire blocks and lava clear it (`CLEAR_FREEZE`); a cart never thaws on its own.
     pub ticks_frozen: i32,
-    /// `Entity.remainingFireTicks` (`Fire` in its save). Lava lights a cart
-    /// (`Entity.lavaIgnite`); water, powder snow and rain put it out. A cart
-    /// runs no `Entity.baseTick`, so its fire never burns down or hurts it.
+    /// `Entity.remainingFireTicks`, persisted as the signed-short `Fire` tag. Fire blocks and lava light a cart; water, powder snow and rain put it out; a cart runs no `Entity.baseTick`, so its fire never burns down or hurts it.
     pub fire_ticks: i32,
-    /// `Entity.movementThisTick`: the moves `Entity.move` recorded since the
-    /// cart's last `applyEffectsFromBlocks`, which sweeps them.
+    /// `Entity.movementThisTick`: the moves `Entity.move` recorded since the cart's last `applyEffectsFromBlocks`, which sweeps them.
     pub recorded_moves: Vec<sunrise_sim::entities::Movement>,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
@@ -645,7 +640,7 @@ impl Minecart {
                 map.insert(JavaString::from(k), v);
             };
             put("FlippedRotation", Tag::Byte(i8::from(self.flipped)));
-            // AbstractMinecart saves firstTick as HasTicked.
+            // `AbstractMinecart` saves `firstTick` as `HasTicked`; `Fire` is narrowing short.
             put("HasTicked", Tag::Byte(i8::from(self.first_tick)));
             put("Fire", Tag::Short(self.fire_ticks as i16));
             // addAdditionalSaveData: the offset only off its default, the state only when set.
@@ -760,8 +755,7 @@ impl Minecart {
         // Entity.load: OnGround and fall_distance, as saved.
         (c.ground.on_ground, c.fall_distance) = sunrise_sim::entity_nbt::ground_from_nbt(tag);
         c.ticks_frozen = crate::game::boats_common::saved_ticks_frozen(tag);
-        // Entity.load: `Fire`, a short (0 when absent).
-        c.fire_ticks = i32::from(sunrise_sim::save::number(tag.get("Fire")).unwrap_or(0) as i16);
+        c.fire_ticks = sunrise_sim::entity_nbt::fire_ticks_from_nbt(tag);
         c.flipped = flag("FlippedRotation", false);
         c.first_tick = flag("HasTicked", false);
         if kind.slots() > 0 {

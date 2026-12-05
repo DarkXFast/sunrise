@@ -435,6 +435,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "new_minecart_from_water_into_lava",
             "minecart_relit_by_its_own_lava_check",
             "burning_boats_and_minecarts_in_rain",
+            "minecarts_lit_and_hurt_by_fire_blocks",
             "minecart_broken_in_lava_still_burns",
             "tnt_minecart_draws_from_its_own_random",
             "walk_steps_across_axes",
@@ -688,6 +689,54 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 };
                 assert_eq!(fire(game, false), (0, 0), "the rain puts both out");
                 assert_eq!(fire(game, true), (299, 300), "the roof keeps both burning");
+            }
+            // `cart fire block`: a fire block lights a cart (a cooldown counts up), thaws it and burns it to breaking.
+            "minecarts_lit_and_hurt_by_fire_blocks" => {
+                let nbt = [
+                    "{}",
+                    "{Fire:-5s}",
+                    "{Invulnerable:1b,TicksFrozen:100}",
+                    "{Fire:0s}",
+                ];
+                for (n, nbt) in nbt.into_iter().enumerate() {
+                    let x = 2 + 3 * n as i32;
+                    set_block(game, [x, 199, 2], "minecraft:stone");
+                    set_block(game, [x, 200, 2], "minecraft:fire");
+                    game.summon_with_nbt(
+                        "minecraft:minecart",
+                        [f64::from(x) + 0.5, 200.0, 2.5],
+                        nbt,
+                    )
+                    .unwrap()
+                    .expect("summon the minecart");
+                }
+                let state = |game: &ServerGame<'_>| {
+                    let mut carts: Vec<_> = game
+                        .entities
+                        .carts
+                        .iter()
+                        .map(|c| (c.core.position.x, c.fire_ticks, c.ticks_frozen))
+                        .collect();
+                    carts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    carts
+                        .into_iter()
+                        .map(|(_, fire, frozen)| (fire, frozen))
+                        .collect::<Vec<_>>()
+                };
+                game.tick_carts();
+                assert_eq!(
+                    state(game),
+                    [(160, 0), (-3, 0), (160, 0), (160, 0)],
+                    "lit, counted up, thawed"
+                );
+                game.tick_carts();
+                assert_eq!(state(game), [(160, 0), (-1, 0), (160, 0), (160, 0)]);
+                game.tick_carts();
+                assert_eq!(
+                    state(game),
+                    [(160, 0)],
+                    "the fire hurts broke the vulnerable carts"
+                );
             }
             // The burning boat melts powder snow; a hook kills the earlier boat; the snow still puts it out.
             "burning_boat_put_out_after_a_melt_hook_removes_an_earlier_one" => {

@@ -1545,6 +1545,45 @@ def vehicle_rain():
     return ops + setup(f'/forceload remove {x0} {z0} {x0 + 15} {z0 + 15}')
 
 
+def cart_fire_block():
+    """BaseFireBlock.entityInside for minecarts: CLEAR_FREEZE, FIRE_IGNITE (fireIgnite) and an inFire hurt.
+
+    Four minecarts summoned off any rail on a fire block on a stone floor: a plain one, one saved with a fire
+    cooldown (Fire:-5s, which fireIgnite counts up and applyEffectsFromBlocks keeps once it grew), an
+    Invulnerable one saved frozen (TicksFrozen:100), and one saved with Fire:0s, which fireIgnite lights at once.
+    Each tick runs two applyEffectsFromBlocks passes; the fire hurts (VehicleEntity.hurtServer: 10 each) break the
+    vulnerable carts. Read after summoning and after each of four ticks: whether each is still there, its Fire and
+    its TicksFrozen.
+    """
+    x0, y0, z0 = 4352, 300, 4224
+    chunk = [[x0 >> 4, z0 >> 4]]
+    nbt = ['', 'Fire:-5s', 'Invulnerable:1b,TicksFrozen:100', 'Fire:0s']
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
+           {'op': 'settle', 'required_chunks': chunk},
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    for n, extra in enumerate(nbt, 1):
+        x, z = x0 + 3 * n, z0 + 4
+        ops.append(cmd(f'/setblock {x} {y0} {z} minecraft:fire', expect_result=1))
+        tag = f'UUID:[I;12521,0,{n},1]' + (f',{extra}' if extra else '')
+        ops.append(cmd(f'/summon minecart {x}.5 {y0}.0 {z}.5 {{{tag}}}', expect_result=1))
+
+    def reads():
+        for n in range(1, len(nbt) + 1):
+            entity = f'000030e9-0000-0000-0000-{n:04x}00000001'
+            ops.append(cmd(f'/execute if entity {entity}'))
+            ops.append(cmd(f'/execute as {entity} run data get entity @s Fire'))
+            ops.append(cmd(f'/execute as {entity} run data get entity @s TicksFrozen'))
+
+    reads()
+    for _ in range(4):
+        ops.append({'op': 'tick', 'n': 1})
+        reads()
+    return ops + setup(f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=24,dz=16]',
+                       f'/fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
+                       f'/forceload remove {x0} {z0}')
+
+
 def ravager_saved_movement_speed():
     """Ravager.aiStep sets the movement_speed base to 0.0 while biting, stunned or roaring, then lerps it back
     toward 0.3. The instance exists only from that first aiStep (AttributeMap.getInstance makes it lazily), and
@@ -9857,6 +9896,7 @@ def groups():
         ('vehicle saved ground and fall', vehicle_saved_ground_and_fall()),
         ('lava cauldron entity contacts', lava_cauldron_entity_contacts()),
         ('vehicle rain', vehicle_rain()),
+        ('cart fire block', cart_fire_block()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         (STAND_LIVING_GROUP, armor_stand_living_counters()),
         ('summon custom name replies', summon_custom_name_replies()),
