@@ -41,10 +41,7 @@ pub(in crate::game) enum Collector {
     Mob(u32),
 }
 
-/// The `EntityRenderState` `EntityRenderDispatcher.extractEntity(from, 1.0F)` builds for a taken
-/// item in `ClientPacketListener.handleTakeItemEntity`: the item model resolved then
-/// (`ItemStackRenderState`), the packed scene light and whether it was burning. The
-/// `ItemPickupParticle` submits this state for its whole life, never resolving the model again.
+/// Render state extracted at `handleTakeItemEntity` and reused across the pickup's life.
 pub(in crate::game::client_side) struct ItemPickupRender {
     /// `ItemEntityRenderState.item`, resolved for `GROUND` with the entity's id as seed.
     pub model: ItemRenderState,
@@ -56,9 +53,7 @@ pub(in crate::game::client_side) struct ItemPickupRender {
 
 pub struct Pickup {
     pub(in crate::game) taken: Taken,
-    /// Extracted render state for `Taken::Item`, captured when
-    /// `ClientPacketListener.handleTakeItemEntity` calls `extractEntity(from, 1.0F)` to build the
-    /// `ItemPickupParticle`; `None` for the other taken kinds.
+    /// Extracted render state captured at `handleTakeItemEntity` for `Taken::Item`.
     pub(in crate::game::client_side) item_render: Option<ItemPickupRender>,
     collector: Collector,
     life: u32,
@@ -119,18 +114,14 @@ impl ClientGame<'_> {
             self.add_pickup_toward(taken, collector, target);
         }
     }
-    /// `EntityRenderDispatcher.extractEntity(from, 1.0F)` for `handleTakeItemEntity`: the
-    /// item model resolved now, its packed scene light and its fire overlay, all kept by the
-    /// `ItemPickupParticle` across its lifetime (`ItemEntityRenderer.extractRenderState` and
-    /// `EntityRenderer.extractRenderState`).
+    /// Extract the item model, eye light, and fire flag at `handleTakeItemEntity`.
     fn extract_item_pickup(&self, item: &ItemEntity) -> ItemPickupRender {
         let at = [
             item.core.position.x,
             item.core.position.y,
             item.core.position.z,
         ];
-        // `ItemEntityRenderState.extractItemGroupRenderState`: GROUND, the item's own
-        // `ItemOwner` (its id seeds the cluster).
+        // The dropped entity ID seeds model resolution.
         let mut owner = super::item_draw::owner_at(at, 0.0, "minecraft:item");
         owner.entity_id = Some(item.core.id);
         ItemPickupRender {

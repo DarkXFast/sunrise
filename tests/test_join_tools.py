@@ -314,18 +314,20 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                     server.sendall(frame)
                     server.shutdown(socket.SHUT_WR)
                     reverse.run()
-                    self.assertEqual(client.recv(len(frame)), frame)
+                    with client.makefile('rb') as downstream:
+                        self.assertEqual(downstream.read(len(frame)), frame)
                 else:
                     server.sendall(frame)
                     server.shutdown(socket.SHUT_WR)
                     reverse.run()
-                    self.assertEqual(client.recv(len(frame) + 1), frame)
-                    self.assertEqual(client.recv(1), b'')
+                    with client.makefile('rb') as downstream:
+                        self.assertEqual(downstream.read(), frame)
                     self.assertFalse(session.closed.is_set())
                     client.sendall(reply)
                     client.shutdown(socket.SHUT_WR)
                     forward.run()
-                    self.assertEqual(server.recv(len(reply)), reply)
+                    with server.makefile('rb') as upstream:
+                        self.assertEqual(upstream.read(len(reply)), reply)
                 self.assertTrue(session.closed.is_set())
                 self.assertIsNone(session.failure)
             finally:
@@ -574,7 +576,8 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                 with mock.patch.object(net_capture.zlib, "decompressobj", side_effect=observe_inflate):
                     net_capture.SealedPipe(session, 'clientbound', destination, ObserveSend()).run()
                     self.assertEqual(recorder.finish(), {})
-                self.assertEqual(client.recv(len(frame)), frame)
+                with client.makefile('rb') as downstream:
+                    self.assertEqual(downstream.read(len(frame)), frame)
             finally:
                 session.shutdown()
         self.assertEqual(events, [("forward", threading.current_thread()), ("inflate", recorder.worker)])
@@ -637,6 +640,30 @@ class NetCaptureProbeHookTests(unittest.TestCase):
         self.assertEqual([(r['name'], r['data']) for r in rows],
                          [('login_compression', '08'), ('login_acknowledged', '')])
         self.assertEqual(recorder.retained, 0)
+
+    def test_sealed_rejects_zero_length_outer_frame_and_six_byte_varint(self):
+        out = io.StringIO()
+        recorder = net_capture.SealedWriter(out, True)
+        session = net_capture.SealedSession(1, net_capture.load_names(), (), recorder)
+        recorder.offer(session, 0, 0, 'clientbound', b'\x00')
+        self.assertEqual(recorder.finish(), {1: 'clientbound: invalid frame length'})
+
+        out = io.StringIO()
+        recorder = net_capture.SealedWriter(out, True)
+        session = net_capture.SealedSession(1, net_capture.load_names(), (), recorder)
+        session.state = dict.fromkeys(('clientbound', 'serverbound'), 'play')
+        six_byte_id = b'\x80\x80\x80\x80\x80\x00'
+        recorder.offer(session, 0, 0, 'clientbound', join_probe.varint(len(six_byte_id)) + six_byte_id)
+        self.assertEqual(recorder.finish(), {1: 'clientbound: varint too long'})
+
+        out = io.StringIO()
+        recorder = net_capture.SealedWriter(out, True)
+        session = net_capture.SealedSession(1, net_capture.load_names(), (), recorder)
+        session.state = dict.fromkeys(('clientbound', 'serverbound'), 'play')
+        session.threshold = 8
+        recorder.offer(session, 0, 0, 'clientbound', b'\x01\x00')
+        self.assertEqual(recorder.finish(), {})
+        self.assertEqual(out.getvalue(), '')
 
     def test_after_forward_skipped_when_packet_swallowed(self):
         forwarded = []

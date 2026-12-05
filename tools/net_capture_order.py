@@ -187,7 +187,7 @@ def read_capture(path, names, allow_unsealed=False):
                         raise ValueError(f"bundle exceeds {MAX_BUNDLE_PACKETS} members")
                     group = "member"
                 packets.append(Packet(ordinal, state, packet_id, name, data, group))
-            except (KeyError, ValueError) as exc:
+            except (KeyError, ValueError, RecursionError) as exc:
                 raise ValueError(f"{path}:{lineno}: {exc}") from exc
     if footer is None:
         if not allow_unsealed:
@@ -253,6 +253,15 @@ def window(packets, anchors):
     return packets[start + 1:end]
 
 
+def safe_print(line, *, file=None):
+    stream = sys.stdout if file is None else file
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        print(line, file=stream)
+    except UnicodeEncodeError:
+        print(line.encode(encoding, errors="backslashreplace").decode(encoding), file=stream)
+
+
 def connection_label(key):
     kind, value, ordinal = key
     return f"Connection {value}" if kind == "accept" else f"Connection {value!r} login #{ordinal}"
@@ -261,20 +270,20 @@ def connection_label(key):
 def report_packet_pair(a, b, show_ends=False):
     for side, packet in (("A", a), ("B", b)):
         if packet is not None or show_ends:
-            print(f"  {side} {packet.describe() if packet is not None else '<end>'}")
+            safe_print(f"  {side} {packet.describe() if packet is not None else '<end>'}")
     if a is not None and b is not None:
         x, y = a.comparison_data(), b.comparison_data()
         if x != y:
             offset = next(i for i, (m, n) in enumerate(zip_longest(x, y)) if m != n)
             body = "masked payload" if a.masked_data is not None or b.masked_data is not None else "payload"
-            print(f"  First differing {body} byte offset: {offset}")
+            safe_print(f"  First differing {body} byte offset: {offset}")
 
 
 def report_first_difference(label, left, right):
     for a, b in zip_longest(left, right):
         if a is not None and b is not None and a.key() == b.key():
             continue
-        print(f"{label}, first clientbound difference")
+        safe_print(f"{label}, first clientbound difference")
         report_packet_pair(a, b, show_ends=True)
         return True
     return False
@@ -285,7 +294,7 @@ def describe_span(packets, start, end):
         return f"before packet {packets[start].ordinal}" if start < len(packets) else "end of compared range"
     if end == start + 1:
         return f"packet {packets[start].ordinal}"
-    return f"packets {packets[start].ordinal}–{packets[end - 1].ordinal}"
+    return f"packets {packets[start].ordinal}-{packets[end - 1].ordinal}"
 
 
 def report_all_differences(label, left, right):
@@ -299,8 +308,8 @@ def report_all_differences(label, left, right):
     mid_a, mid_b = a[head:len(a) - tail], b[head:len(b) - tail]
     if len(mid_a) * len(mid_b) > MAX_ALIGNMENT_CELLS:
         # SequenceMatcher is quadratic on repeated packets: past the bound, differences are reported by position.
-        print(f"{label}, region too large to align, compared by position: "
-              f"A {describe_span(left, head, len(a) - tail)}; B {describe_span(right, head, len(b) - tail)}")
+        safe_print(f"{label}, region too large to align, compared by position: "
+                   f"A {describe_span(left, head, len(a) - tail)}; B {describe_span(right, head, len(b) - tail)}")
         for packet_a, packet_b in zip_longest(left[head:len(a) - tail], right[head:len(b) - tail]):
             if packet_a is None or packet_b is None or packet_a.key() != packet_b.key():
                 report_packet_pair(packet_a, packet_b)
@@ -309,7 +318,7 @@ def report_all_differences(label, left, right):
         if op == "equal":
             continue
         start_a, end_a, start_b, end_b = start_a + head, end_a + head, start_b + head, end_b + head
-        print(f"{label}, {op} A {describe_span(left, start_a, end_a)}; B {describe_span(right, start_b, end_b)}")
+        safe_print(f"{label}, {op} A {describe_span(left, start_a, end_a)}; B {describe_span(right, start_b, end_b)}")
         for packet_a, packet_b in zip_longest(left[start_a:end_a], right[start_b:end_b]):
             report_packet_pair(packet_a, packet_b)
     return True
@@ -356,32 +365,32 @@ def compare(a_path, b_path, names, a_anchors, b_anchors, ignore=(), allow_unequa
                 except ValueError as exc:
                     raise ValueError(f"{path}: {connection_label(conn)}: {exc}") from exc
     except (OSError, ValueError) as exc:
-        print(f"Invalid capture: {exc}")
+        safe_print(f"Invalid capture: {exc}")
         return 2
 
     for name in sorted(ignored):
         a, b = (sum(removed[name] for removed in side.values()) for side in counts)
-        print(f"Ignored {name}: A={a}, B={b}")
+        safe_print(f"Ignored {name}: A={a}, B={b}")
     for mask in sorted(requested):
         name = mask.partition(".")[0]
-        print(f"Masked {mask}: A={masked[0][name]}, B={masked[1][name]}")
+        safe_print(f"Masked {mask}: A={masked[0][name]}, B={masked[1][name]}")
     report = report_all_differences if all_hunks else report_first_difference
     different = False
     for conn in sorted(left.keys() | right.keys()):
         label = connection_label(conn)
         if conn not in left or conn not in right:
-            print(f"{label} missing from {'A' if conn not in left else 'B'}")
+            safe_print(f"{label} missing from {'A' if conn not in left else 'B'}")
             different = True
             continue
         if not allow_unequal_ignored:
             for name in sorted(ignored):
                 a, b = (side[conn][name] for side in counts)
                 if a != b:
-                    print(f"{label}, ignored {name} counts differ: A={a}, B={b}")
+                    safe_print(f"{label}, ignored {name} counts differ: A={a}, B={b}")
                     different = True
         if report(label, left[conn], right[conn]):
             different = True
     if different:
         return 1
-    print(f"Clientbound order and payloads match ({len(left)} connections)")
+    safe_print(f"Clientbound order and payloads match ({len(left)} connections)")
     return 0

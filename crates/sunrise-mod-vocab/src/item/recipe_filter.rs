@@ -16,7 +16,7 @@ use std::fmt;
 pub enum SelectorError {
     /// The selector names nothing.
     Empty,
-    /// A recipe id, type, input or output must be written `namespace:path`.
+    /// A recipe id or type without `*` must be written `namespace:path`.
     MissingColon,
     /// The namespace holds a character a resource namespace cannot hold.
     InvalidNamespace,

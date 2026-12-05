@@ -2857,8 +2857,7 @@ impl Hub {
                 Value::Byte(info.model_customisation as i8),
             ));
         }
-        // Avatar.DATA_PLAYER_MODE_CUSTOMISATION defaults to 0 (no parts shown):
-        // turning every part off is a change back to the default.
+        // Avatar.DATA_PLAYER_MODE_CUSTOMISATION defaults to 0 so clearing all parts still sends.
         defaults.push((16, serializer::BYTE, Value::Byte(0)));
         meta.extend(effect_meta);
         EntityState {
@@ -3221,9 +3220,7 @@ impl Hub {
                     values: vec![(0, serializer::BYTE, Value::Byte(shared))],
                 }));
             }
-            // ServerEntity.sendDirtyEntityData: ServerPlayer.updateOptions sets the
-            // skin layers, and they go to the player itself too (a client never
-            // tracks its own entity, so the tracker's copy never reaches it).
+            // ServerEntity.sendDirtyEntityData sends skin layers to the player itself as well as trackers.
             let bits = g.info.model_customisation;
             if bits != g.sent_model_customisation {
                 g.sent_model_customisation = bits;

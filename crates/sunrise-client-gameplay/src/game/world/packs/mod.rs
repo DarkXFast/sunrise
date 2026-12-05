@@ -723,6 +723,7 @@ impl crate::game::ClientGame<'_> {
                     &game.client.gui.atlas.sprites,
                     &game.client.gui.atlas.translucent,
                 );
+                game.client.pickups.0.clear();
             }
             // Villager hats come from the pack's texture metadata (shared data, swapped in place).
             *game

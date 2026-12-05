@@ -15,8 +15,7 @@ fn skin_layers(
         .collect()
 }
 
-/// `ServerPlayer.updateOptions` sets the skin layers, and a client never
-/// tracks its own entity: the server has to send them to the player itself.
+/// Clients never track themselves, so the server sends the player its own skin layers.
 #[test]
 fn the_player_receives_its_own_skin_layers_and_changes() {
     let (mut hub, rx) = hub_with_a_guest();
@@ -57,8 +56,7 @@ fn the_player_receives_its_own_skin_layers_and_changes() {
     hub.sync_player_state(0);
     assert_eq!(skin_layers(&rx, id), []);
 
-    // ClientInformation in the play phase changes them, last one off is a
-    // change back to the default of 0.
+    // Play-phase ClientInformation updates skin layers, including clearing back to 0.
     for bits in [1u8, 0u8] {
         hub.guests.update(0, |g| {
             let info = ClientInformation {
@@ -77,9 +75,7 @@ fn the_player_receives_its_own_skin_layers_and_changes() {
     }
 }
 
-/// `Avatar.DATA_PLAYER_MODE_CUSTOMISATION` defaults to 0: another player
-/// turning every layer off is a change back to the default, which the tracker
-/// has to send them.
+/// Turning every outer skin layer off must send 0 back to other viewers.
 #[test]
 fn turning_off_all_skin_layers_resets_them_for_other_players() {
     let (mut hub, viewer) = hub_with_a_guest();
@@ -139,8 +135,7 @@ fn turning_off_all_skin_layers_resets_them_for_other_players() {
     );
 }
 
-/// `PlayerList.respawn` starts a fresh `LocalPlayer` with default entity data,
-/// so the player is sent its skin layers again.
+/// Respawn creates a fresh `LocalPlayer` at default metadata, so skin layers must be resent.
 #[test]
 fn respawn_resends_own_skin_layers() {
     let (mut hub, rx) = hub_with_a_guest();
@@ -182,4 +177,13 @@ fn respawn_resends_own_skin_layers() {
         [(16, serializer::BYTE, Value::Byte(0x7F))],
         "the replacement player starts at the default and is told again"
     );
+}
+
+#[test]
+fn omitted_configuration_client_info_defaults_skin_layers_to_zero() {
+    let (mut hub, rx) = hub_with_a_guest();
+    let id = hub.guests[0].entity_id;
+    hub.guests.update(0, |g| g.info.model_customisation = 0);
+    hub.sync_player_state(0);
+    assert_eq!(skin_layers(&rx, id), []);
 }

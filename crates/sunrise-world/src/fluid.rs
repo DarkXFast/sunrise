@@ -287,31 +287,20 @@ impl FluidKind {
             _ => false,
         }
     }
-    /// Its bit in a vanilla fluid tag's mask; a mod's fluid is in none of them.
+    /// Legacy vanilla bit in a 5-bit fluid mask; mod fluids return 0.
     pub const fn mask(self) -> u8 {
         match self.vanilla_index() {
             Some(index) => 1 << index,
             None => 0,
         }
     }
-    /// Its place in the fluid registry as this process has it: vanilla's five in
-    /// [`Self::ALL`]'s order, then each registered mod fluid's source and flowing fluid in
-    /// [`mod_fluids`]'s order, as `Registries.FLUID` lists a mod's fluids after vanilla's.
+    /// Process-local fluid registry index: vanilla's five, then each mod fluid's source and flowing.
     pub const fn registry_index(self) -> u32 {
-        match self {
-            Self::Mod(fluid) => 5 + 2 * fluid.0 as u32,
-            Self::ModFlowing(fluid) => 6 + 2 * fluid.0 as u32,
-            vanilla => match vanilla.vanilla_index() {
-                Some(index) => index as u32,
-                None => unreachable!(),
-            },
-        }
+        self.tick_id()
     }
 }
 
-/// A set of fluids, as a fluid tag or holder set resolves (`HolderSet<Fluid>`): vanilla's as a
-/// [`FluidKind::mask`], a mod's by [`FluidKind::registry_index`], so a mod fluid listed in
-/// `minecraft:water` is in it as vanilla's water is (#7383).
+/// Set of fluids for a fluid tag or holder set (`HolderSet<Fluid>`), covering vanilla and mod fluids.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FluidSet {
     vanilla: u8,

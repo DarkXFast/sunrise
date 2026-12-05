@@ -249,38 +249,42 @@ fn glob(pattern: &str, s: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// The keys whose strings are item or tag references in a recipe: ingredients (shapeless,
-/// cooking, stonecutting, smithing, transmute), a stack's `id`, an older `item` or `tag`, and a
-/// plain `result`. A shaped recipe's `key` symbols (one character each) hold ingredients too.
-const ITEM_KEYS: [&str; 11] = [
+/// Top-level input keys whose direct values hold item or tag references.
+const INPUT_KEYS: [&str; 13] = [
     "ingredient",
     "ingredients",
+    "input",
+    "inputs",
     "base",
     "addition",
     "template",
-    "input",
     "material",
-    "result",
-    "id",
-    "item",
-    "tag",
+    "map",
+    "back",
+    "left",
+    "right",
+    "front",
 ];
+/// Object fields inside an item/ingredient slot that directly hold item or tag references.
+const ITEM_FIELDS: [&str; 3] = ["id", "item", "tag"];
+/// Object fields inside a slot that wrap nested item or ingredient containers.
+const NESTED_SLOT_KEYS: [&str; 3] = ["ingredient", "ingredients", "items"];
 
-/// Whether `key` holds item or tag references, so a bare one (`stick`) can be read there.
-fn item_key(key: Option<&str>) -> bool {
-    key.is_none_or(|k| ITEM_KEYS.contains(&k) || k.chars().count() == 1)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WalkCtx {
+    Root,
+    ShapedKeyMap,
+    ItemSlot,
+    ItemField,
+    ModOther,
 }
 
-/// Whether `s` at `key` is `item`. A `tag` key's value is a tag without its
-/// `#`; an item is never a tag, and the other way round. A recipe's reference
-/// without a namespace is `minecraft`'s, as vanilla reads it (`stick` is
-/// `minecraft:stick`), but only in a field that holds items ([`item_key`]): a shaped
-/// `pattern` row (`"bow"`) is never one.
-fn references(key: Option<&str>, s: &str, item: &RecipeItem) -> bool {
+/// Whether `s` at `key` matches `item`, normalizing bare names only when `allow_bare` holds.
+fn references(key: Option<&str>, allow_bare: bool, s: &str, item: &RecipeItem) -> bool {
     let id = item.identifier().as_str();
     let same = |reference: &str| match reference.split_once(':') {
         Some(_) => reference == id,
-        None => item_key(key) && id.strip_prefix("minecraft:") == Some(reference),
+        None => allow_bare && id.strip_prefix("minecraft:") == Some(reference),
     };
     if item.is_tag() {
         (key == Some("tag") && same(s)) || s.strip_prefix('#').is_some_and(same)
@@ -289,27 +293,67 @@ fn references(key: Option<&str>, s: &str, item: &RecipeItem) -> bool {
     }
 }
 
-/// Whether `item` is among `v`'s inputs (`outputs` false) or outputs
-/// (`outputs` true). `inside` says the walk is already under an output key.
+fn child_ctx(ctx: WalkCtx, k: &str, inside: bool) -> Option<(WalkCtx, bool)> {
+    if NOT_ITEMS.contains(&k) || k == "pattern" || k == "components" {
+        return None;
+    }
+    let next_inside = inside || OUTPUT_KEYS.contains(&k);
+    let next_ctx = match ctx {
+        WalkCtx::Root => {
+            if k == "key" {
+                WalkCtx::ShapedKeyMap
+            } else if OUTPUT_KEYS.contains(&k) || INPUT_KEYS.contains(&k) {
+                WalkCtx::ItemSlot
+            } else {
+                WalkCtx::ModOther
+            }
+        }
+        WalkCtx::ShapedKeyMap => WalkCtx::ItemSlot,
+        WalkCtx::ItemSlot | WalkCtx::ItemField => {
+            if ITEM_FIELDS.contains(&k) {
+                WalkCtx::ItemField
+            } else if NESTED_SLOT_KEYS.contains(&k) {
+                WalkCtx::ItemSlot
+            } else {
+                WalkCtx::ModOther
+            }
+        }
+        WalkCtx::ModOther => {
+            if k == "item" || k == "tag" {
+                WalkCtx::ItemField
+            } else {
+                WalkCtx::ModOther
+            }
+        }
+    };
+    Some((next_ctx, next_inside))
+}
+
+/// Whether `item` is among `v`'s inputs (`outputs` false) or outputs (`outputs` true).
 fn contains(v: &Value, item: &RecipeItem, inside: bool, outputs: bool) -> bool {
-    fn walk(v: &Value, key: Option<&str>, item: &RecipeItem, inside: bool, outputs: bool) -> bool {
+    fn walk(
+        v: &Value,
+        key: Option<&str>,
+        ctx: WalkCtx,
+        item: &RecipeItem,
+        inside: bool,
+        outputs: bool,
+    ) -> bool {
         match v {
-            Value::String(s) => inside == outputs && references(key, s, item),
-            Value::Array(a) => a.iter().any(|v| walk(v, key, item, inside, outputs)),
+            Value::String(s) => {
+                let allow_bare = matches!(ctx, WalkCtx::ItemSlot | WalkCtx::ItemField);
+                inside == outputs && references(key, allow_bare, s, item)
+            }
+            Value::Array(a) => a.iter().any(|v| walk(v, key, ctx, item, inside, outputs)),
             Value::Object(o) => o.iter().any(|(k, v)| {
-                !NOT_ITEMS.contains(&k.as_str())
-                    && walk(
-                        v,
-                        Some(k),
-                        item,
-                        inside || OUTPUT_KEYS.contains(&k.as_str()),
-                        outputs,
-                    )
+                child_ctx(ctx, k.as_str(), inside).is_some_and(|(next_ctx, next_inside)| {
+                    walk(v, Some(k), next_ctx, item, next_inside, outputs)
+                })
             }),
             _ => false,
         }
     }
-    walk(v, None, item, inside, outputs)
+    walk(v, None, WalkCtx::Root, item, inside, outputs)
 }
 
 /// Swaps every input (`outputs` false) or output that is `from` for `to`.
@@ -317,6 +361,7 @@ fn replace(v: &mut Value, from: &RecipeItem, to: &RecipeItem, outputs: bool) {
     fn walk(
         v: &mut Value,
         key: Option<&str>,
+        ctx: WalkCtx,
         from: &RecipeItem,
         to: &RecipeItem,
         inside: bool,
@@ -324,7 +369,8 @@ fn replace(v: &mut Value, from: &RecipeItem, to: &RecipeItem, outputs: bool) {
     ) {
         match v {
             Value::String(s) => {
-                if inside == outputs && references(key, s, from) {
+                let allow_bare = matches!(ctx, WalkCtx::ItemSlot | WalkCtx::ItemField);
+                if inside == outputs && references(key, allow_bare, s, from) {
                     // A `tag` key holds the tag without its `#`.
                     *s = if to.is_tag() {
                         if key == Some("tag") {
@@ -339,19 +385,18 @@ fn replace(v: &mut Value, from: &RecipeItem, to: &RecipeItem, outputs: bool) {
             }
             Value::Array(a) => a
                 .iter_mut()
-                .for_each(|v| walk(v, key, from, to, inside, outputs)),
+                .for_each(|v| walk(v, key, ctx, from, to, inside, outputs)),
             Value::Object(o) => {
                 for (k, v) in o.iter_mut() {
-                    if !NOT_ITEMS.contains(&k.as_str()) {
-                        let inside = inside || OUTPUT_KEYS.contains(&k.as_str());
-                        walk(v, Some(k), from, to, inside, outputs);
+                    if let Some((next_ctx, next_inside)) = child_ctx(ctx, k.as_str(), inside) {
+                        walk(v, Some(k), next_ctx, from, to, next_inside, outputs);
                     }
                 }
             }
             _ => {}
         }
     }
-    walk(v, None, from, to, false, outputs)
+    walk(v, None, WalkCtx::Root, from, to, false, outputs)
 }
 
 #[cfg(test)]
@@ -409,11 +454,11 @@ mod tests {
         assert!(!f.apply("mymod:ash_planks", &mut planks.clone()));
         assert!(f.apply("minecraft:stick", &mut planks.clone()));
 
-        let bare = json!({"type": "minecraft:crafting_shaped", "key": {"#": "stick"},
+        let bare = json!({"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": "stick"},
             "result": {"id": "minecraft:ladder"}});
-        let full = json!({"type": "minecraft:crafting_shaped", "key": {"#": "minecraft:stick"},
+        let full = json!({"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": "minecraft:stick"},
             "result": {"id": "minecraft:ladder"}});
-        let other = json!({"type": "minecraft:crafting_shaped", "key": {"#": "mymod:stick"},
+        let other = json!({"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": "mymod:stick"},
             "result": {"id": "minecraft:ladder"}});
         let f = filters(json!({"filters": [{"input": "stick", "remove": true}]}));
         assert!(!f.is_empty(), "the bare item loads");
@@ -438,8 +483,7 @@ mod tests {
         assert!(f.apply("x:c", &mut untouched));
         assert_eq!(untouched["key"]["#"], "mymod:stick");
 
-        // A shaped pattern row is never an item: `bow` there is three symbols, whatever an
-        // `input` names, while the true ingredient beside it still matches.
+        // A shaped pattern row holds symbols, never bare item references.
         let bow = json!({"type": "minecraft:crafting_shaped",
             "pattern": [" bo", "b w", " bo"],
             "key": {"b": "minecraft:stick", "o": "minecraft:string", "w": "minecraft:bow"},
@@ -463,6 +507,72 @@ mod tests {
         let mut kept = row.clone();
         assert!(f.apply("x:row", &mut kept));
         assert_eq!(kept, row, "nothing in the row is rewritten");
+
+        // Stack components are metadata and must never match or be rewritten as recipe items.
+        let with_components = json!({
+            "type": "minecraft:crafting_shapeless",
+            "ingredients": ["minecraft:paper"],
+            "result": {"id": "minecraft:paper", "components": {"minecraft:custom_data": {"id": "stick", "x": "stick"}}}
+        });
+        let f = filters(json!({"filters": [{"output": "minecraft:stick", "remove": true}]}));
+        assert!(f.apply("x:comp", &mut with_components.clone()));
+        let f = filters(json!({"filters": [
+            {"replace_output": {"from": "stick", "to": "minecraft:diamond"}}
+        ]}));
+        let mut comp_kept = with_components.clone();
+        assert!(f.apply("x:comp", &mut comp_kept));
+        assert_eq!(comp_kept, with_components);
+        let f = filters(json!({"filters": [
+            {"replace_output": {"from": "paper", "to": "minecraft:diamond"}}
+        ]}));
+        let mut comp_swapped = with_components.clone();
+        assert!(f.apply("x:comp", &mut comp_swapped));
+        assert_eq!(comp_swapped["result"]["id"], "minecraft:diamond");
+        assert_eq!(
+            comp_swapped["result"]["components"],
+            with_components["result"]["components"]
+        );
+
+        // Serializer-specific bare ingredients (`map`, pot sides) and multi-output containers match.
+        let mut map_ext = json!({
+            "type": "minecraft:crafting_special_mapextending",
+            "map": "#extendable_maps",
+            "material": "paper",
+            "result": {"id": "minecraft:filled_map"}
+        });
+        let f = filters(json!({"filters": [{"input": "#extendable_maps", "remove": true}]}));
+        assert!(!f.apply("x:map", &mut map_ext.clone()));
+        let f = filters(json!({"filters": [
+            {"replace_input": {"from": "#extendable_maps", "to": "#minecraft:maps"}}
+        ]}));
+        assert!(f.apply("x:map", &mut map_ext));
+        assert_eq!(map_ext["map"], "#minecraft:maps");
+
+        let mut pot = json!({
+            "type": "minecraft:crafting_decorated_pot",
+            "back": "brick", "left": "brick", "right": "brick", "front": "mymod:brick",
+            "result": {"id": "minecraft:decorated_pot"}
+        });
+        let f = filters(json!({"filters": [
+            {"replace_input": {"from": "brick", "to": "minecraft:clay_ball"}}
+        ]}));
+        assert!(f.apply("x:pot", &mut pot));
+        assert_eq!(pot["back"], "minecraft:clay_ball");
+        assert_eq!(pot["front"], "mymod:brick");
+
+        let mut multi_out = json!({"type": "mymod:press", "outputs": ["stick", "mymod:stick"]});
+        let f = filters(json!({"filters": [{"output": "stick", "remove": true}]}));
+        assert!(!f.apply("x:multi", &mut multi_out.clone()));
+        let f = filters(json!({"filters": [
+            {"replace_output": {"from": "stick", "to": "minecraft:blaze_rod"}}
+        ]}));
+        assert!(f.apply("x:multi", &mut multi_out));
+        assert_eq!(multi_out["outputs"][0], "minecraft:blaze_rod");
+        assert_eq!(multi_out["outputs"][1], "mymod:stick");
+
+        let mut brew = json!({"type": "minecraft:brewing", "output": "stick"});
+        assert!(f.apply("x:brew", &mut brew));
+        assert_eq!(brew["output"], "minecraft:blaze_rod");
     }
 
     #[test]
@@ -534,13 +644,13 @@ mod tests {
             json!(["mymod"]).to_string(),
         )
         .unwrap();
-        let remove_sticks = json!({"filters": [{"id": "minecraft:stick", "remove": true}]});
+        let remove_sticks = json!({"filters": [{"id": "*_stick", "remove": true}]});
         std::fs::write(dir.join("a.json"), remove_sticks.to_string()).unwrap();
-        let swap = json!({"filters": [{"replace_output": {"from": "minecraft:stone", "to": "minecraft:dirt"}}]});
+        let swap = json!({"filters": [{"replace_output": {"from": "stone", "to": "dirt"}}]});
         std::fs::write(dir.join("b.json"), swap.to_string()).unwrap();
-        let mut stone = json!({"type": "minecraft:smelting", "ingredient": "minecraft:cobblestone", "result": {"id": "minecraft:stone"}});
+        let mut stone = json!({"type": "minecraft:smelting", "ingredient": "minecraft:cobblestone", "result": {"id": "stone"}});
         let f = RecipeFilters::load(&root, &PackOverlay::NONE);
-        assert!(!f.apply("minecraft:stick", &mut json!({})));
+        assert!(!f.apply("minecraft:oak_stick", &mut json!({})));
         assert!(f.apply("minecraft:stone", &mut stone));
         assert_eq!(stone["result"]["id"], "minecraft:dirt");
         // A pack's file of the same id replaces the mod's: sticks stay.
@@ -549,7 +659,7 @@ mod tests {
             vec![json!({"filters": []}).to_string().into_bytes()],
         )];
         let f = RecipeFilters::load(&root, &PackOverlay::new(&files));
-        assert!(f.apply("minecraft:stick", &mut json!({})));
+        assert!(f.apply("minecraft:oak_stick", &mut json!({})));
         let _ = std::fs::remove_dir_all(&root);
     }
 

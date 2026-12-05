@@ -1,11 +1,13 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import net_capture
 
@@ -370,7 +372,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         code, output = self.diff(b, "--mask", "add_entity.uuid", "--all")
         self.assertEqual(code, 1)
         self.assertIn("delete A packet 2; B before packet 2", output)
-        self.assertIn("insert A before packet 4; B packets 3–4", output)
+        self.assertIn("insert A before packet 4; B packets 3-4", output)
         self.assertIn("replace A packet 6; B packet 7", output)
         self.assertIn("A packet 6 play/move_entity_pos", output)
         self.assertIn("B packet 7 play/block_event", output)
@@ -418,7 +420,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         write_capture(self.reference, clientbound(a))
         code, output = self.diff(b, "--all")
         self.assertEqual(code, 1)
-        self.assertIn("region too large to align, compared by position: A packets 2–4; B packets 2–4", output)
+        self.assertIn("region too large to align, compared by position: A packets 2-4; B packets 2-4", output)
         self.assertIn("A packet 2 play/block_event", output)
         self.assertIn("B packet 4 play/block_event", output)
         self.assertNotIn("packet 3 play", output)
@@ -515,3 +517,30 @@ class NetCaptureOrderTests(unittest.TestCase):
                     code, output = self.diff([(115, "set_time", data)], "--mask", mask)
                     self.assertEqual(code, 2)
                     self.assertIn("invalid set_time layout", output)
+
+    def test_cli_deep_json_missing_table_and_ascii_all_hunks(self):
+        root = self.reference.parent
+        nested = root / "nested.jsonl"
+        nested.write_text("[" * 1200 + "]" * 1200 + "\n", encoding="utf-8")
+        write_capture(self.reference, clientbound([BLOCK_EVENT]))
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            code = net_capture.main(["diff", str(nested), str(self.reference), "--order"])
+        self.assertEqual(code, 2)
+        self.assertIn(f"{nested}:1:", out.getvalue())
+
+        with mock.patch.object(net_capture, "load_names", side_effect=OSError("missing table")):
+            with mock.patch("sys.stdout", io.StringIO()) as out:
+                code = net_capture.main(["diff", str(self.reference), str(self.reference), "--order"])
+        self.assertEqual(code, 2)
+        self.assertIn("missing table", out.getvalue())
+
+        a_path, b_path = root / "ascii_a.jsonl", root / "ascii_b.jsonl"
+        write_capture(a_path, clientbound([BLOCK_EVENT, BLOCK_EVENT, BLOCK_EVENT]))
+        write_capture(b_path, clientbound([BLOCK_EVENT]))
+        env = dict(os.environ, PYTHONIOENCODING="ascii")
+        proc = subprocess.run(
+            [sys.executable, str(Path(net_capture.__file__).resolve()), "diff", str(a_path), str(b_path), "--order", "--all"],
+            capture_output=True, text=True, encoding="ascii", env=env, check=False,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("packets 2-3", proc.stdout)

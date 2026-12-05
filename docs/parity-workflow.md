@@ -287,12 +287,14 @@ then stop the proxy with Ctrl+C. Repeat with a fresh path for B. Compare with
 exact clientbound IDs and decoded payloads, matching by login name and reconnect ordinal where available, and by
 accept ID otherwise. Exit codes are 0 for a match, 1 for a difference, and 2 for an invalid or incomplete capture.
 
-To compare one scene tick, capture a single watcher and choose two unique, top-level play packets as exclusive
-anchors on each side. A tick function can increment `#c` on objective `t`. In this setup vanilla sends the
-score update at the opening of tick N, while Sunrise publishes the scoreboard at the close of tick N.
-With vanilla in A and Sunrise in B, use `--between` with markers N and N+1 for vanilla, and
-`--between-b` with markers N−1 and N for Sunrise. Using the same anchors on both sides compares different
-ticks and can report a misleading difference. This example uses the full `set_score` payloads for tick 240.
+To compare marker-delimited intervals in a scene, capture a single watcher and choose two unique, top-level play
+packets as exclusive anchors on each side. A tick function can increment `#c` on objective `t`. In this setup vanilla
+sends the score update at the opening of tick N, while Sunrise sends `lan_sync_scoreboard()` near the close of tick N
+(before `flush_attachment_sync()` and `flush_native_sounds()` in the same `tick_lan()` pass). With vanilla in A and
+Sunrise in B, use `--between` with markers N and N+1 for vanilla, and `--between-b` with markers N-1 and N for Sunrise;
+interpreting the window as one tick requires a scene where the traffic under comparison falls on the expected side of
+each marker. Using the same anchors on both sides compares different intervals and can report a misleading difference.
+This example uses the full `set_score` payloads for tick 240.
 
 ```sh
 python3 tools/net_capture.py diff .local/vanilla.jsonl .local/sunrise.jsonl --order \

@@ -65,6 +65,23 @@ def read_varint(data, pos):
             raise ValueError("varint too long")
 
 
+def read_varint5(data, pos):
+    value = shift = 0
+    while True:
+        if pos >= len(data):
+            raise IndexError("truncated varint")
+        b = data[pos]
+        pos += 1
+        value |= (b & 0x7F) << shift
+        shift += 7
+        if not b & 0x80:
+            if value & 0x80000000:
+                value -= 1 << 32
+            return value, pos
+        if shift >= 35:
+            raise ValueError("varint too long")
+
+
 class Session:
     """The state both directions of one connection share."""
 
@@ -306,6 +323,8 @@ class SealedDecoder:
                     if len(view) - pos >= 3:
                         raise ValueError("invalid frame length")
                     break
+                if length == 0:
+                    raise ValueError("invalid frame length")
                 end = pos + width + length
                 if end > len(view):
                     break
@@ -322,7 +341,7 @@ class SealedDecoder:
         inflated_charge = 0
         try:
             if s.threshold >= 0:
-                size, pos = read_varint(body, 0)
+                size, pos = read_varint5(body, 0)
                 body = body[pos:]
                 if size:
                     if not s.threshold <= size <= MAX_INFLATED:
@@ -335,7 +354,7 @@ class SealedDecoder:
                         raise ValueError("inflated packet length disagrees with frame")
             if not body:
                 return
-            packet_id, pos = read_varint(body, 0)
+            packet_id, pos = read_varint5(body, 0)
             state, name = s.state[direction], s.name(direction, packet_id)
             payload = body[pos:]
             s.transition(direction, name, payload)
@@ -651,7 +670,12 @@ def main(argv=None):
             else:
                 sys.path.insert(0, str(Path(__file__).resolve().parent))
                 from net_capture_order import compare
-            return compare(args.a, args.b, load_names(), args.between, args.between_b,
+            try:
+                names = load_names()
+            except (OSError, ValueError) as exc:
+                print(f"Invalid capture: could not load packet names: {exc}")
+                return 2
+            return compare(args.a, args.b, names, args.between, args.between_b,
                            args.ignore, args.allow_unequal_ignored, masks=args.mask,
                            all_hunks=args.all, allow_unsealed=args.allow_unsealed)
         if args.between or args.ignore or args.mask or args.all or args.allow_unsealed:
