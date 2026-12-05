@@ -1237,8 +1237,7 @@ impl ServerGame<'_> {
             // threw it.
             e.data = data;
             push_arrow_meta(&mut e.meta, t.critical, t.no_physics, 0, t.in_ground);
-            // `ID_FLAGS` and `IN_GROUND` go back to their defaults when the
-            // trident clears them (it hits a block), so the client learns too.
+            // Reset `ID_FLAGS` to default 0 when crit/no_physics clear so tracked clients see it.
             e.defaults.push((8, serializer::BYTE, Value::Byte(0)));
             // Entity.DATA_SHARED_FLAGS_ID: FLAG_ONFIRE.
             if t.fire_ticks > 0 {
@@ -2734,9 +2733,7 @@ mod tests {
         assert_eq!(meta_cap2, meta_cap);
     }
 
-    /// `AbstractArrow.ID_FLAGS`: bit 1 is `critical`, bit 2 `noPhysics`, so a
-    /// critical trident's client learns the crit flag (the daily fuzz's
-    /// `summon minecraft:trident {crit:1b}`).
+    /// `AbstractArrow.ID_FLAGS`: bit 1 is `critical` and bit 2 is `noPhysics`.
     #[test]
     fn a_critical_trident_reports_the_crit_flag_in_id_flags() {
         let mut only_crit = Vec::new();

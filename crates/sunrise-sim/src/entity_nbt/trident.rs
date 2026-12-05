@@ -14,9 +14,7 @@ pub struct TridentSave<'a> {
     pub life: i32,
     pub shake: i32,
     pub dealt_damage: bool,
-    /// `AbstractArrow.isCritArrow`: the `crit` flag `readAdditionalSaveData`
-    /// sets from `getBooleanOr("crit", false)`. A thrown trident is never
-    /// critical, so this is only ever true from `/summon` or `/data merge`.
+    /// `AbstractArrow.isCritArrow` (`crit` NBT boolean byte).
     pub critical: bool,
     pub pickup: Pickup,
     pub left_owner: bool,

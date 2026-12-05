@@ -282,9 +282,7 @@ mod tests {
         assert!(trident.piston_release_bounds().is_none());
     }
 
-    /// The daily fuzz's `summon minecraft:trident {crit:1b}`: `/data get`
-    /// reads `crit:1b` back, a chunk save/reload keeps it, and a `/data merge`
-    /// that clears it (`crit:0b`) sticks.
+    /// `summon minecraft:trident {crit:1b}` survives `/data get`, chunk reload, and `/data merge {crit:0b}`.
     #[test]
     fn a_trident_keeps_its_crit_flag_through_summon_data_and_reload() {
         use sunrise_core::nbt::Tag;

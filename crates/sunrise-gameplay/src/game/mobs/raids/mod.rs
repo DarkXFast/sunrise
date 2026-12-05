@@ -450,13 +450,8 @@ impl crate::game::ServerGame<'_> {
         let biome = self
             .common
             .world
-            .biome_name_at(
-                self.server.streaming.biome_zoom,
-                self.common.res.biomes(),
-                at[0],
-                at[1],
-                at[2],
-            )
+            .noise_biome(at[0], at[1], at[2])
+            .map(|id| self.common.res.biomes().get(id).name.as_str())
             .unwrap_or_default();
         attributes.value(
             key,
@@ -1573,13 +1568,8 @@ impl crate::game::ServerGame<'_> {
         let biome_ok = |game: &crate::game::ServerGame<'_>, at: [i32; 3]| {
             let biome = game
                 .world
-                .biome_name_at(
-                    game.server.streaming.biome_zoom,
-                    game.res.biomes(),
-                    at[0],
-                    at[1],
-                    at[2],
-                )
+                .noise_biome(at[0], at[1], at[2])
+                .map(|id| game.res.biomes().get(id).name.as_str())
                 .unwrap_or_default();
             attributes.value(
                 sunrise_sim::patrol::CAN_PILLAGER_PATROL_SPAWN,

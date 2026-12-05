@@ -55,6 +55,32 @@ pub(in crate::game) fn has_smoke_trail(kind: &ProjectileKind) -> bool {
 }
 
 #[cfg(feature = "client")]
+fn push_trident_crit_events(
+    crit: Option<(Vec3, Vec3)>,
+    out: &mut Vec<(Vec3, sunrise_sim::entities::arrows::ArrowEvent)>,
+) {
+    use sunrise_sim::entities::arrows::{ArrowEvent, ArrowParticle};
+    let Some((origin, movement)) = crit else {
+        return;
+    };
+    for i in 0..4 {
+        let f = f64::from(i) / 4.0;
+        out.push((
+            origin,
+            ArrowEvent::Particle {
+                kind: ArrowParticle::Crit,
+                position: Vec3::new(
+                    origin.x + movement.x * f,
+                    origin.y + movement.y * f,
+                    origin.z + movement.z * f,
+                ),
+                velocity: Vec3::new(-movement.x, -movement.y + 0.2, -movement.z),
+            },
+        ));
+    }
+}
+
+#[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
     /// `Arrow.handleEntityEvent(0)`: a tipped arrow stuck for 600 ticks bursts
     /// into twenty particles in its colour. The server turns it into a plain
@@ -271,8 +297,7 @@ impl crate::game::ClientGame<'_> {
                 .iter_mut()
                 .find(|t| t.core.id == id)
             {
-                // AbstractArrow.ID_FLAGS (critical, no physics) and IN_GROUND,
-                // and ThrownTrident.ID_LOYALTY.
+                // AbstractArrow.ID_FLAGS, IN_GROUND, and ThrownTrident.ID_LOYALTY.
                 match (index, value) {
                     (5, Value::Bool(no_gravity)) => t.no_gravity = *no_gravity,
                     (8, Value::Byte(flags)) => {
@@ -542,11 +567,12 @@ impl crate::game::ClientGame<'_> {
                         });
                         for t in &mut tridents {
                             visited.push(t.core.id);
-                            crate::game::client_side::trident_client::remote_tick(
+                            let crit = crate::game::client_side::trident_client::remote_tick(
                                 t,
                                 &world,
                                 game.remote_eye(t.owner),
                             );
+                            push_trident_crit_events(crit, &mut arrow_events);
                             game.pick_section_move(t.core.id, t.core.position.components());
                         }
                     }
@@ -770,7 +796,8 @@ impl crate::game::ClientGame<'_> {
                 };
                 let eye = self.remote_eye(tridents[i].owner);
                 let t = &mut tridents[i];
-                crate::game::client_side::trident_client::remote_tick(t, &world, eye);
+                let crit = crate::game::client_side::trident_client::remote_tick(t, &world, eye);
+                push_trident_crit_events(crit, arrow_events);
                 self.pick_section_move(t.core.id, t.core.position.components());
             }
             if round.post() {

@@ -80,14 +80,15 @@ impl ClientGame<'_> {
         if y < self.common.world.bottom_y() || y >= self.common.world.top_y() {
             return;
         }
-        if self.common.world.chunks.contains_key(&(x >> 4, z >> 4))
-            && let Some(biome) =
-                self.common
-                    .world
-                    .biome_at(self.client.streaming.biome_zoom, x, y, z)
-            && let Some(biome) = self.common.res.biomes().list.get(biome as usize)
-        {
-            d.line(format!("Biome: {}", biome.name));
+        if let Some(biome) = self.common.world.biome_name_at_loaded_or(
+            self.client.streaming.biome_zoom,
+            world_biomes!(self),
+            x,
+            y,
+            z,
+            true,
+        ) {
+            d.line(format!("Biome: {biome}"));
         }
     }
     /// `Entity.pick(20, 0, false)` from the camera: the block outline hit.

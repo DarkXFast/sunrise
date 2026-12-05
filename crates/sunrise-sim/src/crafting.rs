@@ -2447,10 +2447,7 @@ impl Recipes {
         self.dyes.get(item).copied()
     }
 
-    /// A stack's effective `dye` component (`ItemStack.get(DataComponents.DYE)`):
-    /// absent when the stack removed it, else its own `minecraft:dye` colour name
-    /// when it carries one, else the item's default. Matching, the recipe-book
-    /// preview and the wolf and cat collar tags share this read.
+    /// A stack's effective `minecraft:dye` colour index, honoring overrides and `!minecraft:dye` removals.
     pub fn effective_dye(&self, stack: &ItemStack) -> Option<usize> {
         if stack
             .data()
@@ -2488,7 +2485,7 @@ impl Recipes {
                 {
                     return None;
                 }
-                u8::try_from(self.stack_dye(&result)?).ok()
+                u8::try_from(self.effective_dye(&result)?).ok()
             })
         })
     }
@@ -4335,9 +4332,7 @@ mod crafting_remainder_tests {
         assert_eq!(ctx.max_stack("minecraft:ender_pearl"), 16);
         assert_eq!(ctx.max_stack("minecraft:unknown_item"), 64);
 
-        // The stack's effective `dye` component: a plain stack reads the item's
-        // default, an override wins, a removal clears it, and a non-dye item
-        // still answers for a component it carries.
+        // Effective `minecraft:dye` respects item defaults, overrides, removals, and non-dye items.
         let mut dye = ItemStack::new("minecraft:red_dye", 1);
         assert_eq!(recipes.effective_dye(&dye), Some(14));
         dye.data_mut()

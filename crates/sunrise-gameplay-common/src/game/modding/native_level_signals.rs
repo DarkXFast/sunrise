@@ -481,7 +481,7 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
         let Some(zoom) = self.game.native_level_biome_zoom(self.level) else {
             return false;
         };
-        crate::game::native_rain_read::rain_at(
+        crate::game::native_rain_read::rain_at_with_fallback(
             self.world,
             self.game.res.facts(),
             crate::world_biomes!(self.game),
@@ -489,6 +489,7 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
             self.game.res.behaviours(),
             self.dim,
             BlockPos::new(pos[0], pos[1], pos[2]),
+            !self.game.is_logical_server(),
         )
     }
 

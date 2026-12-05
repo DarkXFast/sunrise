@@ -908,9 +908,7 @@ mod tests {
         world.chunks.insert((cx, cz), Arc::new(chunk));
     }
 
-    /// At world seed 12345 block `(16, 64, 8)` lies in chunk `1 0`'s own quart, but
-    /// `BiomeManager.getBiome`'s zoom picks a quart in chunk `0 0`; `LevelReader.getBiome`
-    /// therefore reads the neighbouring chunk's biome, as `ReadOnlyLevel::biome_name` must.
+    /// At seed 12345, `(16, 64, 8)` zooms into chunk `0 0`, so `ReadOnlyLevel::biome_name` reads the neighbour.
     #[test]
     fn read_only_level_biome_name_follows_the_biome_zoom() {
         use serde_json::json;

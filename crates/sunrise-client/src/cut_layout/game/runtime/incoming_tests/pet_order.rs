@@ -1,7 +1,4 @@
-//! `Wolf.mobInteract` and `Cat.mobInteract` for the owner of a tame pet
-//! (#6908, #12939): the collar-dye tag decides eligibility and the stack's
-//! effective `minecraft:dye` component decides the colour, so an override, a
-//! removed dye or a content item in the tag behaves as vanilla 26.3 does.
+//! `Wolf.mobInteract` and `Cat.mobInteract` collar-dye tag and `minecraft:dye` component tests (#6908).
 #![cfg(feature = "client")]
 use super::*;
 use std::sync::Arc;
@@ -67,8 +64,7 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
     let mut resources = None;
     let mut game = game(&mut resources);
 
-    // A `minecraft:dye` override that differs from the item's own name colours
-    // the collar with the override, uses one up, and never sits the pet.
+    // A `minecraft:dye` override colours the collar, consumes one item, and does not sit the pet.
     let mut override_blue = ItemStack::new("minecraft:red_dye", 2);
     override_blue
         .data_mut()
@@ -82,8 +78,7 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
     assert_eq!(sunrise_level::dyes::DYE_NAMES[usize::from(color)], "blue");
     assert_eq!(left, 1);
 
-    // A removed `minecraft:dye` leaves the collar alone: the wolf stays as it
-    // was, while the cat falls through to the sit toggle (26.3's `goto`).
+    // A removed `minecraft:dye` leaves the wolf untouched and lets the cat fall through to sit.
     let mut removed = ItemStack::new("minecraft:red_dye", 2);
     removed
         .data_mut()
@@ -91,8 +86,7 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
     assert_eq!(use_on(&mut game, WOLF, removed.clone()), (false, 11, 2));
     assert_eq!(use_on(&mut game, CAT, removed), (true, 11, 2));
 
-    // A content item added to the tag with a `minecraft:dye` component dyes the
-    // collar; outside the tag it would only toggle the sit.
+    // A content item added to the collar-dye tag with `minecraft:dye` colours the collar.
     let mut items = game.items().clone();
     for tag in ["minecraft:wolf_collar_dyes", "minecraft:cat_collar_dyes"] {
         items
@@ -109,13 +103,11 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
     assert_eq!(use_on(&mut game, WOLF, tagged.clone()), (false, 13, 1));
     assert_eq!(use_on(&mut game, CAT, tagged.clone()), (true, 13, 1));
 
-    // Re-applying the colour the collar already has consumes nothing; the wolf
-    // stays as it was and the cat still toggles its sit, exactly as 26.3 does.
+    // Re-applying the current collar colour consumes nothing; wolf passes and cat toggles sit.
     assert_eq!(use_on(&mut game, WOLF, tagged.clone()), (false, 13, 2));
     assert_eq!(use_on(&mut game, CAT, tagged), (false, 13, 2));
 
-    // An item outside the tag, even carrying a `minecraft:dye` component, does
-    // not dye the collar and only toggles the sit.
+    // An item outside the collar-dye tag only toggles sit even with a `minecraft:dye` component.
     let mut outside = ItemStack::new("minecraft:bone", 2);
     outside
         .data_mut()
@@ -123,9 +115,7 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
     assert_eq!(use_on(&mut game, WOLF, outside.clone()), (true, 13, 2));
     assert_eq!(use_on(&mut game, CAT, outside), (true, 13, 2));
 
-    // In 26.3, a tag hit without a differing dye skips wolf armor equip
-    // (`Wolf.mobInteract` jumps to `super.mobInteract`) and skips cat healing
-    // (`Cat.mobInteract` jumps to `super.mobInteract` -> sit toggle).
+    // A collar-dye tag hit without a differing dye skips wolf armor equip and cat healing.
     let mut items = game.items().clone();
     items
         .item_tags
@@ -161,8 +151,7 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
         .unwrap();
     game.entities.mobs.update(cat_idx, |c| {
         c.health = 2.0;
-        // On breeding cooldown so `Animal.mobInteract` passes and `Cat.mobInteract`
-        // reaches the sit toggle instead of consuming the fish to breed.
+        // Breeding cooldown makes `Animal.mobInteract` pass so `Cat.mobInteract` reaches sit toggle.
         c.extra.age = 600;
     });
     assert_eq!(

@@ -1018,27 +1018,42 @@ mod tests {
         });
     }
 
-    /// #7509: a mod's `kill` of a non-living entity takes its row out at the call and leaves no
-    /// removal mark. Row-resolving callers (`native_orb_ref`, `native_orb_mut`,
-    /// `level_target_by_uuid`, `level_entity_by_uuid`, `boat_by_uuid`, `vehicle_by_uuid`) already
-    /// read it gone without an extra residency lookup on `resident_source_target_visible`, and the
-    /// post-callback orb-take lane (`host_take_orb`) now also requires the live orb row so a kill
-    /// during `player_xp_change` returns `false`. An aborted transactional kill restores both the
-    /// row and its visibility.
+    /// #7509: a killed non-living entity is invisible immediately and restored only on transaction abort.
     #[test]
     #[ignore = "daily"]
     fn a_killed_non_living_entity_is_not_visible_until_an_abort_restores_it() {
-        use super::super::native_entity_refs::tests::{bind_local_player, with_resident_game};
+        use super::super::native_entity_refs::tests::{
+            bind_local_player, prepare_entity_ticking_neighborhood, with_game_at,
+        };
+        use super::super::native_guest_turn_tests::with_guests_at;
         use std::sync::{
             Arc,
             atomic::{AtomicBool, AtomicU32, Ordering},
         };
         use sunrise_core::geometry::Vec3;
+        use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
         use sunrise_gameplay_common::game::GameGameExt3 as _;
         use sunrise_gameplay_common::game::boats_common::Boat;
         use sunrise_gameplay_common::game::commands_common::Target;
         use sunrise_items::items::ItemStack;
-        use sunrise_sim::{entities::ExperienceOrb, motion::PlayerMotion};
+        use sunrise_protocol::{buf::Reader, ids::play::clientbound::TAKE_ITEM_ENTITY};
+        use sunrise_sim::{
+            entities::ExperienceOrb,
+            lan::{Out, PlayerSender},
+            motion::PlayerMotion,
+        };
+
+        let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+        let with_prepared_resident_game =
+            |test: Box<dyn FnOnce(&mut crate::game::ServerGame<'_>)>| {
+                with_game_at(root.clone(), |game| {
+                    prepare_entity_ticking_neighborhood(
+                        game,
+                        sunrise_core::position::ChunkPos::new(0, 0),
+                    );
+                    test(game);
+                });
+            };
 
         struct KillOrbOnXpChange {
             orb_id: Arc<AtomicU32>,
@@ -1062,8 +1077,7 @@ mod tests {
             }
         }
 
-        // 1. Post-callback orb take: killing the orb inside `player_xp_change` must make
-        //    `host_take_orb` see the removal and return `false`.
+        // 1. Killing the orb inside `player_xp_change` makes `host_take_orb` return `false`.
         let callback_orb_id = Arc::new(AtomicU32::new(0));
         let callback_killed = Arc::new(AtomicBool::new(false));
         let mods = vec![mod_api::ModEntry::new(
@@ -1075,7 +1089,7 @@ mod tests {
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
-            with_resident_game(|game| {
+            with_prepared_resident_game(Box::new(|game| {
                 game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 70.0, 0.5)));
                 bind_local_player(game, 20, 123);
                 game.server.lan_acting_name = Some("OrbProbe".into());
@@ -1093,16 +1107,95 @@ mod tests {
                 );
                 assert!(callback_killed.load(Ordering::Relaxed));
                 assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
+            }));
+        });
+
+        // 2. Killing the orb inside `player_exp_cooldown_change` prevents guest `TakeItemEntity`.
+        struct KillOrbOnCooldown {
+            orb_id: Arc<AtomicU32>,
+            killed: Arc<AtomicBool>,
+        }
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for KillOrbOnCooldown {
+            fn player_exp_cooldown_change(
+                &self,
+                host: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::PlayerExpCooldownChangeEvent<'_>,
+            ) {
+                let id = self.orb_id.load(Ordering::Relaxed);
+                let killed = host
+                    .entity(id)
+                    .expect("orb handle live during cooldown callback")
+                    .kill(host);
+                assert_eq!(killed, Ok(true));
+                self.killed.store(true, Ordering::Relaxed);
+            }
+        }
+        let guest_orb_id = Arc::new(AtomicU32::new(0));
+        let guest_killed = Arc::new(AtomicBool::new(false));
+        let guest_mods = vec![mod_api::ModEntry::new(
+            "kill-orb-on-cooldown",
+            Box::new(KillOrbOnCooldown {
+                orb_id: Arc::clone(&guest_orb_id),
+                killed: Arc::clone(&guest_killed),
+            }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(guest_mods, || {
+            with_guests_at(root.clone(), |game| {
+                prepare_entity_ticking_neighborhood(
+                    game,
+                    sunrise_core::position::ChunkPos::new(0, 0),
+                );
+                let (tx, rx) = std::sync::mpsc::channel();
+                let at = [3.0, 64.0, 5.0];
+                let (conn, guest_entity_id, guest_uuid, guest_name) = {
+                    let hub = &mut game.server.lan.as_mut().unwrap().hub;
+                    hub.guests.update(0, |guest| {
+                        guest.sender = PlayerSender::new(tx, Default::default());
+                        guest.loaded = true;
+                        guest.position = at;
+                    });
+                    (
+                        hub.guests[0].conn,
+                        hub.guests[0].entity_id,
+                        hub.guests[0].uuid,
+                        hub.guests[0].name.clone(),
+                    )
+                };
+                let orb_id = game.take_entity_id();
+                guest_orb_id.store(orb_id, Ordering::Relaxed);
+                let mut orb =
+                    ExperienceOrb::new(orb_id, Vec3::new(at[0], at[1], at[2]), Vec3::ZERO, 5);
+                orb.count = 2;
+                game.entities.orbs.push(orb);
+                let index = game.entities.orbs.len() - 1;
+                let _ = rx.try_iter().count();
+                assert!(
+                    !game.guest_take_orb(conn, guest_entity_id, at, guest_uuid, &guest_name, index),
+                    "guest_take_orb must return false when cooldown callback kills the orb"
+                );
+                assert!(guest_killed.load(Ordering::Relaxed));
+                assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
+                let sent_take = rx.try_iter().any(|out| {
+                    let Out::Packet(body) = out else {
+                        return false;
+                    };
+                    Reader::new(&body).varint().ok() == Some(TAKE_ITEM_ENTITY)
+                });
+                assert!(
+                    !sent_take,
+                    "guest_take_orb must not send TakeItemEntity after cooldown callback kills the orb"
+                );
             });
         });
 
-        // 2. Audited #7509 row-resolving callers & transactional abort.
-        with_resident_game(|game| {
+        // 3. Audited #7509 row-resolving callers & transactional abort.
+        with_prepared_resident_game(Box::new(|game| {
             let overworld = mod_api::DimensionKey::OVERWORLD;
             let level = game.native_current_level().unwrap();
 
-            // Experience orb: native_orb_ref, native_orb_mut, level_target_by_uuid,
-            // level_entity_by_uuid all read a killed orb as gone.
+            // Experience orb: row-resolving callers read a killed orb as gone.
             let orb_id = game.take_entity_id();
             game.entities.orbs.push(ExperienceOrb::new(
                 orb_id,
@@ -1133,8 +1226,7 @@ mod tests {
             assert_eq!(game.level_entity_by_uuid(level, orb_uuid), None);
             assert!(game.entity(orb_id).is_none());
 
-            // Boat: boat_by_uuid (`boat_leads.rs`) and vehicle_by_uuid (`persist.rs`) read a
-            // killed boat as gone.
+            // Boat: boat_by_uuid and vehicle_by_uuid read a killed boat as gone.
             let boat_id = game.take_entity_id();
             game.entities.boats.push(Boat::new(
                 boat_id,
@@ -1171,8 +1263,7 @@ mod tests {
             );
             assert!(game.entity(item_id).is_none());
 
-            // A kill inside a transaction is hidden until it commits; an abort puts the row
-            // and its visibility back.
+            // Transactional kill stays hidden until commit and restores on abort.
             let kept_id = game.take_entity_id();
             game.entities.orbs.push(ExperienceOrb::new(
                 kept_id,
@@ -1203,7 +1294,7 @@ mod tests {
                 Some(kept)
             );
             assert!(game.entity(kept_id).is_some());
-        });
+        }));
     }
 }
 

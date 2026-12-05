@@ -28,10 +28,7 @@ pub struct ThrownTrident {
     /// `AbstractArrow.shakeTime`: seven ticks after sticking, no pickup.
     pub shake: i32,
     pub dealt_damage: bool,
-    /// `AbstractArrow.isCritArrow`: the `ID_FLAGS` bit `1` the entity data
-    /// syncs, set from `crit` on load and cleared when it hits a block. A
-    /// trident is never thrown critical, so only `/summon` or `/data merge`
-    /// makes it true.
+    /// `AbstractArrow.isCritArrow` (`ID_FLAGS` bit 1), loaded from `crit` NBT and cleared on block hit.
     pub critical: bool,
     pub loyalty: u32,
     pub no_physics: bool,

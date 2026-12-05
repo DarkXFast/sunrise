@@ -80,12 +80,13 @@ impl adv::World for View<'_, '_> {
     fn biome(&self, p: [i32; 3]) -> String {
         self.0
             .world
-            .biome_name_at(
+            .biome_name_at_loaded_or(
                 self.0.server.streaming.biome_zoom,
-                self.0.res.biomes(),
+                world_biomes!(self.0),
                 p[0],
                 p[1],
                 p[2],
+                false,
             )
             .map(str::to_owned)
             .unwrap_or_default()

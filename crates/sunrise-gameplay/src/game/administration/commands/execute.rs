@@ -609,20 +609,17 @@ impl crate::game::ServerGame<'_> {
         }
         Ok((true, count))
     }
-    /// The biome name at a block position (`execute if biome`: `ServerLevel.getBiome`,
-    /// which runs `BiomeManager`'s zoom).
+    /// Zoomed biome name at `p` (`execute if biome`), using the world's biome table.
     pub(in crate::game::server_side) fn biome_name_at_block(&self, p: [i32; 3]) -> Option<String> {
-        // The world's table (`world_biomes!`): a packed biome's id is past
-        // the built-in list, and `Biomes::get` would clamp it to the last
-        // vanilla one. `ServerLevel.getBiome` runs `BiomeManager`'s zoom.
         self.common
             .world
-            .biome_name_at(
+            .biome_name_at_loaded_or(
                 self.server.streaming.biome_zoom,
                 world_biomes!(self),
                 p[0],
                 p[1],
                 p[2],
+                false,
             )
             .map(str::to_owned)
     }

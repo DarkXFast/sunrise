@@ -998,8 +998,7 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        // A callback may have discarded the orb (row kept until the sweep, hidden by its mark)
-        // or killed it (row gone at once, no mark): check both the live slot and removal marks.
+        // Callbacks can discard (mark) or kill (remove row), so check both slot and marks.
         let live = |game: &Self| {
             !game.server.held_out.contains(&orb_id)
                 && game.common.entities.orbs.locate(join).is_some()

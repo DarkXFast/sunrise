@@ -3854,11 +3854,7 @@ impl crate::game::ServerGame<'_> {
             .items()
             .get(&item)
             .is_some_and(|i| i.max_damage > 0);
-        // Wolf.mobInteract / Cat.mobInteract: #wolf_collar_dyes and
-        // #cat_collar_dyes decide eligibility from the active item tags, and the
-        // colour comes from the stack's effective `minecraft:dye` component, so
-        // a stack with an override, a removed dye or a content item in the tag
-        // behaves as vanilla does.
+        // Wolf.mobInteract / Cat.mobInteract read active collar-dye tags and stack effective dye.
         let items = world_items!(self);
         let wolf_collar_dye = items
             .item_tags
@@ -4046,10 +4042,7 @@ impl crate::game::ServerGame<'_> {
                 );
                 consume = true;
             }
-            // Wolf.mobInteract: an item of #wolf_collar_dyes dyes the collar to
-            // the stack's effective `minecraft:dye`; a removed dye, a tag item
-            // without one, or the colour the collar already has jumps straight
-            // to `super.mobInteract`, skipping armor equip/repair and sitting.
+            // Wolf.mobInteract: #wolf_collar_dyes dyes with a differing effective dye or falls through to super.
             Species::Wolf
                 if m.extra.tame
                     && m.extra.owner == Some(acting)
@@ -4148,10 +4141,7 @@ impl crate::game::ServerGame<'_> {
                     m.core.position.z.floor() as i32 >> 4,
                 ));
             }
-            // Cat.mobInteract: an item of #cat_collar_dyes dyes the collar to
-            // the stack's effective `minecraft:dye`; a removed dye, a tag item
-            // without one, or the colour the collar already has skips the heal
-            // branch and falls through to `super.mobInteract` and the sit toggle.
+            // Cat.mobInteract: #cat_collar_dyes dyes with a differing effective dye or skips healing to super/sit.
             Species::Cat
                 if m.extra.tame
                     && m.extra.owner == Some(acting)

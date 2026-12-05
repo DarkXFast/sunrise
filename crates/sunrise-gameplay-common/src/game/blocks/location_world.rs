@@ -79,7 +79,7 @@ impl World for LevelLocation<'_> {
     }
     fn biome(&self, p: [i32; 3]) -> String {
         self.world
-            .biome_name_at(self.biome_zoom, self.biomes, p[0], p[1], p[2])
+            .biome_name_at_loaded_or(self.biome_zoom, self.biomes, p[0], p[1], p[2], false)
             .map(str::to_owned)
             .unwrap_or_default()
     }

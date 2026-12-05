@@ -4035,11 +4035,7 @@ use self::item_abilities::ItemAbilitiesGameExt1 as _;
 use self::transactions::entities::EntityRemovalGameExt as _;
 
 pub trait GameGameExt3<'__sg>: crate::game::SideGame<'__sg> {
-    /// Whether a known-present resident row in `dimension` is still visible (not hidden by an
-    /// absent guest body, removal mark, or pending transaction removal). Callers must have
-    /// confirmed the row still exists — either via its container or residency table before calling
-    /// this, or by re-locating the row after a mod callback where `Entity.kill` removes a
-    /// non-living row immediately without leaving a deferred removal mark.
+    /// Whether a known-present resident row in `dimension` is not hidden by a removal mark or pending removal.
     fn resident_source_target_visible(
         &self,
         dimension: mod_api::DimensionKey,

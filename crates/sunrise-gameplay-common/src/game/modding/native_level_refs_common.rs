@@ -14,9 +14,7 @@ pub fn horizontal_in_bounds(pos: [i32; 3]) -> bool {
 }
 
 pub trait NativeLevelRefsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
-    /// The `BiomeManager` zoom of the level a handle names now: the active level's on either
-    /// side, a parked dimension's on the server. None for a stale handle or a dimension this
-    /// side does not hold.
+    /// The `BiomeManager` zoom selected by `level`'s dimension key (callers validate handle freshness first).
     fn native_level_biome_zoom(&self, level: LevelRef) -> Option<sunrise_core::biome::BiomeZoom> {
         if level.dimension() == self.native_level_key() {
             Some(crate::game::Side::streaming_state(self.side_state()).biome_zoom)
@@ -29,8 +27,7 @@ pub trait NativeLevelRefsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         }
     }
 
-    /// `LevelReader.getBiome`: the noise cell selected by this level's BiomeManager zoom.
-    /// Unlike a generating server query, an absent selected column returns None.
+    /// `LevelReader.getBiome` via this level's `BiomeZoom` (`None` when the selected column is absent).
     fn native_read_biome(&self, level: LevelRef, pos: [i32; 3]) -> Option<String> {
         let world = self.native_level_read_world(level)?;
         let [qx, qy, qz] = self

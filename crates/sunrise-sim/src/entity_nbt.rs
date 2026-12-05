@@ -3665,8 +3665,7 @@ mod tests {
         assert_eq!(tag.get("HasBeenShot"), Some(&Tag::Byte(0)));
         assert_eq!(tag.get("pickup"), Some(&Tag::Byte(0)));
     }
-    /// `AbstractArrow.readAdditionalSaveData`/`addAdditionalSaveData` round-trip
-    /// `crit` for both bytes (`/summon minecraft:trident {crit:1b}`).
+    /// `AbstractArrow` NBT save/load round-trips `crit` for both false and true.
     #[test]
     fn a_trident_round_trips_its_crit_flag() {
         let item = ItemStack::new("minecraft:trident", 1);

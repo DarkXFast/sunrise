@@ -22,11 +22,28 @@ pub fn rain_at(
     dim: Dim,
     pos: BlockPos,
 ) -> bool {
+    rain_at_with_fallback(
+        world, facts, biomes, biome_zoom, behaviours, dim, pos, false,
+    )
+}
+
+/// `Level.isRainingAt` over `world`, selecting client plains fallback when the zoomed column is absent.
+pub fn rain_at_with_fallback(
+    world: &World,
+    facts: &sunrise_items::blocks::BlockFacts,
+    biomes: &sunrise_level::biome::Biomes,
+    biome_zoom: sunrise_core::biome::BiomeZoom,
+    behaviours: &sunrise_world::level::Behaviours,
+    dim: Dim,
+    pos: BlockPos,
+    client_plains_fallback: bool,
+) -> bool {
     let view = RainView {
         world,
         facts,
         biomes,
         biome_zoom,
+        client_plains_fallback,
         dimension: dim.level(),
         raining: weather_flags(weather_for_world(world, dim == Dim::End)).0,
         random: LegacyRandom::new(0),
@@ -34,14 +51,14 @@ pub fn rain_at(
     behaviours.is_raining_at(&view, pos)
 }
 
-/// A read-only view of one level's column for `Level.isRainingAt`, so a level parked
-/// while the server ticks another answers like the one in place.
+/// A read-only view of one level's column for `Level.isRainingAt`.
 struct RainView<'a> {
     world: &'a World,
     facts: &'a sunrise_items::blocks::BlockFacts,
     biomes: &'a sunrise_level::biome::Biomes,
     /// `BiomeManager`'s zoom of this level, for `LevelReader.getBiome`.
     biome_zoom: sunrise_core::biome::BiomeZoom,
+    client_plains_fallback: bool,
     dimension: LevelDimension,
     raining: bool,
     /// `LevelAccess::random` asks for a generator; the read draws none.
@@ -79,8 +96,14 @@ impl LevelAccess for RainView<'_> {
         self.world.world_surface(x, z, |s| self.facts.is_air(s))
     }
     fn biome_name(&self, pos: BlockPos) -> Option<&str> {
-        self.world
-            .biome_name_at(self.biome_zoom, self.biomes, pos.x, pos.y, pos.z)
+        self.world.biome_name_at_loaded_or(
+            self.biome_zoom,
+            self.biomes,
+            pos.x,
+            pos.y,
+            pos.z,
+            self.client_plains_fallback,
+        )
     }
     fn is_raining(&self) -> bool {
         self.raining
@@ -242,6 +265,7 @@ mod tests {
             facts: &facts,
             biomes: &biomes,
             biome_zoom: BiomeZoom::new(obfuscate_seed(12345)),
+            client_plains_fallback: true,
             dimension: LevelDimension::Overworld,
             raining: true,
             random: LegacyRandom::new(0),
@@ -257,5 +281,21 @@ mod tests {
             Some("minecraft:desert")
         );
         assert_eq!(view.biome_name(BlockPos::new(40, 64, 8)), None);
+        // With winning chunk (0, 0) absent and queried chunk (1, 0) loaded, client falls back to plains.
+        world.chunks.remove(&(0, 0));
+        let client_view = RainView {
+            world: &world,
+            facts: &facts,
+            biomes: &biomes,
+            biome_zoom: BiomeZoom::new(obfuscate_seed(12345)),
+            client_plains_fallback: true,
+            dimension: LevelDimension::Overworld,
+            raining: true,
+            random: LegacyRandom::new(0),
+        };
+        assert_eq!(
+            client_view.biome_name(BlockPos::new(16, 64, 8)),
+            Some("minecraft:plains")
+        );
     }
 }

@@ -123,7 +123,7 @@ impl super::GameLevel<'_> {
             let pos = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
             let biome = self
                 .world
-                .biome_name_at(self.biome_zoom, self.biomes, pos.0, pos.1, pos.2)
+                .biome_name_at_loaded_or(self.biome_zoom, self.biomes, pos.0, pos.1, pos.2, false)
                 .map(str::to_owned);
             let key = (
                 i32::MAX - 15,
@@ -192,7 +192,7 @@ impl super::GameLevel<'_> {
         };
         let biome = self
             .world
-            .biome_name_at(self.biome_zoom, self.biomes, key.0, key.1, key.2)
+            .biome_name_at_loaded_or(self.biome_zoom, self.biomes, key.0, key.1, key.2, false)
             .map(str::to_owned);
         let Some(entity) = self.world.block_entities.get(&key) else {
             return;
