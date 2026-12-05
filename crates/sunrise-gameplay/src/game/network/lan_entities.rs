@@ -1236,7 +1236,9 @@ impl ServerGame<'_> {
             // Projectile.getAddEntityPacket: the owner's id, the guest's that
             // threw it.
             e.data = data;
-            push_arrow_meta(&mut e.meta, false, t.no_physics, 0, t.in_ground);
+            push_arrow_meta(&mut e.meta, t.critical, t.no_physics, 0, t.in_ground);
+            // Reset `ID_FLAGS` to default 0 when crit/no_physics clear so tracked clients see it.
+            e.defaults.push((8, serializer::BYTE, Value::Byte(0)));
             // Entity.DATA_SHARED_FLAGS_ID: FLAG_ONFIRE.
             if t.fire_ticks > 0 {
                 e.meta.push((0, serializer::BYTE, Value::Byte(1)));
@@ -2729,6 +2731,24 @@ mod tests {
         assert_eq!(kind_ptr2, kind_ptr);
         assert_eq!(meta_ptr2, meta_ptr);
         assert_eq!(meta_cap2, meta_cap);
+    }
+
+    /// `AbstractArrow.ID_FLAGS`: bit 1 is `critical` and bit 2 is `noPhysics`.
+    #[test]
+    fn a_critical_trident_reports_the_crit_flag_in_id_flags() {
+        let mut only_crit = Vec::new();
+        push_arrow_meta(&mut only_crit, true, false, 0, false);
+        assert_eq!(only_crit, [(8, serializer::BYTE, Value::Byte(1))]);
+
+        let mut both = Vec::new();
+        push_arrow_meta(&mut both, true, true, 0, true);
+        assert!(both.contains(&(8, serializer::BYTE, Value::Byte(3))));
+        assert!(both.contains(&(10, serializer::BOOLEAN, Value::Bool(true))));
+
+        // Neither flag set: no ID_FLAGS entry.
+        let mut none = Vec::new();
+        push_arrow_meta(&mut none, false, false, 0, false);
+        assert!(none.is_empty());
     }
 }
 
