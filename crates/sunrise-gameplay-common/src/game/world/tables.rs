@@ -437,10 +437,14 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
             _ => "Mod parts refused".to_owned(),
         })?;
         let block_states = api_values::prepare_block_states(registry)?;
+        let block_tags = (self.is_logical_server()
+            && items.tags_loaded(sunrise_items::items::TagRegistry::Block))
+        .then(|| Arc::new(items.block_tags.clone()));
         let cauldrons = self.prepare_cauldron_interactions(items)?;
         Ok(PreparedParts {
             cauldrons,
             block_states,
+            block_tags,
             parts,
         })
     }
@@ -472,6 +476,7 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
                 prepared.parts.as_ref(),
                 &prepared.block_states,
                 self.pack.assets.registry,
+                prepared.block_tags,
             );
         }
         api_values::install_block_states(&self.tick, prepared.block_states);
