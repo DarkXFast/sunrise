@@ -1001,12 +1001,9 @@ pub struct ServerState {
     /// The buffers a vehicle's block walk reuses from one pass to the next.
     pub(in crate::game) vehicle_walk:
         std::cell::Cell<crate::game::entity_server::VehicleWalkBuffers>,
-    /// The minecart a block hurt took out of the level in the middle of its
-    /// tick (`ServerGame::hurt_ticked_cart`), for the rest of that tick.
+    /// The minecart a block hurt took out of the level in the middle of its tick (`ServerGame::hurt_ticked_cart`), for the rest of that tick.
     pub(in crate::game) broken_cart: Option<crate::game::entity_server::BrokenCart>,
-    /// While a ticked minecart's block hurts run on its stored row
-    /// (`ServerGame::hurt_ticked_cart`): its id, and whether a hurt broke it
-    /// and its row stays listed, removed, for the rest of its tick.
+    /// While a ticked minecart's block hurts run on its stored row (`ServerGame::hurt_ticked_cart`): its id, and whether a hurt broke it and its row stays listed, removed, for the rest of its tick.
     pub(in crate::game) hurt_cart: Option<(u32, bool)>,
     /// The registries native mods registered data map types for, as of the
     /// server tables' last build: what `data_maps_updated` fires for.

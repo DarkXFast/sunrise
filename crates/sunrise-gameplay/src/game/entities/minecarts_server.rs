@@ -428,15 +428,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.cart_fire_pass(c, old)
     }
-    /// `AbstractMinecart.tick`'s own lava check, after the behaviour and
-    /// `updateFluidInteraction`, for a cart in lava fluid (`isInLava`; a lava
-    /// cauldron holds none): `Entity.lavaIgnite` (`igniteForSeconds(15)`,
-    /// whose `igniteForTicks` clears the frost), `Entity.lavaHurt`
-    /// ([`Self::hurt_ticked_cart`]), and the fall halved. It comes on top of
-    /// the lava its passes met and outside `applyEffectsFromBlocks`, so no
-    /// extinguish sound follows. Returns false when the hurt took the cart
-    /// out of the level. For a cart a pass already broke, see
-    /// [`Self::broken_cart_lava_hurt`].
+    /// `AbstractMinecart.tick`'s own lava check, after the behaviour and `updateFluidInteraction`, for a cart in lava fluid (`isInLava`; a lava cauldron holds none): `Entity.lavaIgnite` (`igniteForSeconds(15)`, whose `igniteForTicks` clears the frost), `Entity.lavaHurt` ([`Self::hurt_ticked_cart`]), and the fall halved. It comes on top of the lava its passes met and outside `applyEffectsFromBlocks`, so no extinguish sound follows. Returns false when the hurt took the cart out of the level. For a cart a pass already broke, see [`Self::broken_cart_lava_hurt`].
     pub(in crate::game::server_side) fn cart_in_lava(&mut self, c: &mut Minecart) -> bool {
         c.fire_ticks = c.fire_ticks.max(300);
         c.ticks_frozen = 0;
@@ -446,8 +438,7 @@ impl crate::game::ServerGame<'_> {
         c.fall_distance *= 0.5;
         alive
     }
-    /// Whether a block hurt in this tick took `c` out of the level
-    /// ([`Self::hurt_ticked_cart`]).
+    /// Whether a block hurt in this tick took `c` out of the level ([`Self::hurt_ticked_cart`]).
     pub(in crate::game::server_side) fn hurt_broke(&self, c: &Minecart) -> bool {
         self.server.broken_cart.is_some_and(|b| b.id == c.core.id)
     }
@@ -707,8 +698,7 @@ impl crate::game::ServerGame<'_> {
             self.max_speed(c)
         }
     }
-    /// `comeOffTrack`. Returns false when the cart left the level in its
-    /// move, unless a block hurt broke it there. `slot` is where the cart is stored.
+    /// `comeOffTrack`. Returns false when the cart left the level in its move, unless a block hurt broke it there. `slot` is where the cart is stored.
     pub(in crate::game::server_side) fn come_off_track(
         &mut self,
         c: &mut Minecart,
@@ -885,8 +875,7 @@ impl crate::game::ServerGame<'_> {
         ) * if c.in_water { 0.5 } else { 1.0 }
             / 20.0
     }
-    /// `OldMinecartBehavior.moveAlongTrack`. Returns false when the cart
-    /// left the level in its move, unless a block hurt broke it there.
+    /// `OldMinecartBehavior.moveAlongTrack`. Returns false when the cart left the level in its move, unless a block hurt broke it there.
     pub(in crate::game::server_side) fn move_along_track(
         &mut self,
         c: &mut Minecart,
@@ -965,8 +954,7 @@ impl crate::game::ServerGame<'_> {
             0.0,
             (scale * c.core.velocity.z).clamp(-max, max),
         );
-        // A hurt-broken cart moves on: `OldMinecartBehavior.moveAlongTrack` has no `isAlive` check.
-        // `AbstractMinecart.move`'s pass senses at the rail's top height (below it is lowered).
+        // A hurt-broken cart moves on: `OldMinecartBehavior.moveAlongTrack` has no `isAlive` check. `AbstractMinecart.move`'s pass senses at the rail's top height (below it is lowered).
         if !self.move_cart(c, delta, Some(slot)) && !self.hurt_broke(c) {
             return false;
         }
@@ -1162,9 +1150,7 @@ impl crate::game::ServerGame<'_> {
             };
             movement_left = left;
             self.finish_cart_step(c, step_start, initial);
-            // NewMinecartBehavior.moveAlongTrack applies block effects twice,
-            // after recording the step, including a stationary first step.
-            // The loop goes on only while the cart `isAlive`.
+            // NewMinecartBehavior.moveAlongTrack applies block effects twice, after recording the step, including a stationary first step. The loop goes on only while the cart `isAlive`.
             if (first || c.core.position.distance(step_start) > f64::from(1.0e-5_f32))
                 && !self.cart_block_passes(c, step_start)
             {
@@ -1174,10 +1160,7 @@ impl crate::game::ServerGame<'_> {
         }
         true
     }
-    /// `NewMinecartBehavior.moveAlongTrack`'s two `applyEffectsFromBlocks`
-    /// after a track step. A cart the first one breaks is removed, so the
-    /// second does nothing (`Entity.isAffectedByBlocks`). Returns false when a
-    /// hurt took the cart out of the level.
+    /// `NewMinecartBehavior.moveAlongTrack`'s two `applyEffectsFromBlocks` after a track step. A cart the first one breaks is removed, so the second does nothing (`Entity.isAffectedByBlocks`). Returns false when a hurt took the cart out of the level.
     fn cart_block_passes(&mut self, c: &mut Minecart, step_start: Vec3) -> bool {
         self.cart_block_effects(c, step_start, None) && self.cart_block_effects(c, step_start, None)
     }
@@ -1801,13 +1784,7 @@ impl crate::game::ServerGame<'_> {
         index.near = near;
         pushed
     }
-    /// Runs `push_from_cart` for the cart being ticked (`c` is a copy of the
-    /// stored one, kept at `slot`): the stored cart is replaced by `c` for the
-    /// push and `c` takes back what the push changed. The rolled loot stays
-    /// with `c`: the stored cart is without it for the whole tick
-    /// (`tick_carts_now`), and a mineshaft's chest cart carries its whole roll
-    /// as NBT. A legacy cart a block hurt broke in this tick pushes from its
-    /// row, still listed but removed ([`Self::with_ticked_cart_row`]).
+    /// Runs `push_from_cart` for the cart being ticked (`c` is a copy of the stored one, kept at `slot`): the stored cart is replaced by `c` for the push and `c` takes back what the push changed. The rolled loot stays with `c`: the stored cart is without it for the whole tick (`tick_carts_now`), and a mineshaft's chest cart carries its whole roll as NBT. A legacy cart a block hurt broke in this tick pushes from its row, still listed but removed ([`Self::with_ticked_cart_row`]).
     pub(in crate::game::server_side) fn push_from_ticked_cart(
         &mut self,
         c: &mut Minecart,
@@ -1881,12 +1858,7 @@ impl crate::game::ServerGame<'_> {
         c.yaw = yaw % 360.0;
         c.pitch = pitch.clamp(-45.0, 45.0) % 360.0;
     }
-    /// `AbstractMinecart.tick` for one cart; returns false once it is gone.
-    /// `slot` is where the cart is stored (where to look first). The block
-    /// hurts of its passes land as they come ([`Self::hurt_ticked_cart`]);
-    /// when one took the cart out of the level, `ServerState::broken_cart`
-    /// names it afterwards, and its row, which stayed in the list (removed)
-    /// for the rest of the tick, leaves it now.
+    /// `AbstractMinecart.tick` for one cart; returns false once it is gone. `slot` is where the cart is stored (where to look first). The block hurts of its passes land as they come ([`Self::hurt_ticked_cart`]); when one took the cart out of the level, `ServerState::broken_cart` names it afterwards, and its row, which stayed in the list (removed) for the rest of the tick, leaves it now.
     pub fn tick_cart(
         &mut self,
         c: &mut Minecart,

@@ -12,8 +12,7 @@ const CASE: &str = "SUNRISE_LAVA_CAULDRON_CONTACT_CASE";
 /// The cauldron's cell: inside the forceloaded chunk, away from the origin.
 pub(super) const CAULDRON: [i32; 3] = [12, 64, 12];
 
-/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk
-/// entity-ticking. The fixture has no player for an orb to follow.
+/// A server level with a filled lava cauldron at [`CAULDRON`] and its chunk entity-ticking. The fixture has no player for an orb to follow.
 pub(super) fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
     let root = crate::prepared_test_root::prepared_root(&[
         sunrise_core::prepared_test_support::SERVER_INPUTS,

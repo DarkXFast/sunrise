@@ -1,15 +1,4 @@
-//! A minecart's block hurts land in the middle of its tick, as
-//! `Entity.applyEffectsFromBlocks` applies them (`stepOn`, then
-//! `InsideBlockEffectApplier.applyAndClear`), not after it (#7643): the burn
-//! sound comes before the pass's extinguish sound, and a cart a hurt breaks
-//! takes no later block pass but runs the rest of its tick: a spawner
-//! minecart still spawns, a minecart still pushes and picks up a mob, a
-//! primed TNT minecart still explodes, and a command block minecart still
-//! runs its command. The TNT fuse a lava hurt primes is counted down
-//! in the same tick in `lava_cauldron_contact_tests`'s
-//! `tnt_minecart_draws_from_its_own_random` and in
-//! `tools/command_exec_corpus.py`'s `tnt cart lava fuse` group, which reads it
-//! from a vanilla 26.3 server.
+//! A minecart's block hurts land in the middle of its tick, as `Entity.applyEffectsFromBlocks` applies them (`stepOn`, then `InsideBlockEffectApplier.applyAndClear`), not after it (#7643): the burn sound comes before the pass's extinguish sound, and a cart a hurt breaks takes no later block pass but runs the rest of its tick: a spawner minecart still spawns, a minecart still pushes and picks up a mob, a primed TNT minecart still explodes, and a command block minecart still runs its command. The TNT fuse a lava hurt primes is counted down in the same tick in `lava_cauldron_contact_tests`'s `tnt_minecart_draws_from_its_own_random` and in `tools/command_exec_corpus.py`'s `tnt cart lava fuse` group, which reads it from a vanilla 26.3 server.
 use super::{
     ServerGame,
     lava_cauldron_contact_tests::{CAULDRON, host_lan, summon, with_cauldron, with_new_minecarts},
@@ -27,9 +16,7 @@ const CASE: &str = "SUNRISE_CART_BLOCK_HURT_CASE";
 /// How many times the stone's `step_on` Part ran.
 static STEPPED_ON: AtomicUsize = AtomicUsize::new(0);
 
-/// A `step_on` Part that hurts the stepping body for 5 cactus damage, which
-/// a vehicle takes ten times over: 50, past `VehicleEntity.hurtServer`'s 40,
-/// so the first one breaks a cart.
+/// A `step_on` Part that hurts the stepping body for 5 cactus damage, which a vehicle takes ten times over: 50, past `VehicleEntity.hurtServer`'s 40, so the first one breaks a cart.
 #[derive(Clone)]
 struct Spikes {
     damage_type: mod_api::DamageTypeKey,
@@ -161,8 +148,7 @@ fn with_spiked_stone(test: impl FnOnce()) {
     });
 }
 
-/// A level with spiked stone at (8, 63, 8), and a `kind` cart standing on
-/// it, given `fuse`, which `test` then runs on.
+/// A level with spiked stone at (8, 63, 8), and a `kind` cart standing on it, given `fuse`, which `test` then runs on.
 fn with_cart_on_spikes(
     kind: CartKind,
     fuse: i32,
@@ -197,8 +183,7 @@ fn with_cart_on_spikes(
     });
 }
 
-/// A cart standing on spiked stone through one real tick: how many times
-/// the stone's `step_on` ran, and whether the cart is still there.
+/// A cart standing on spiked stone through one real tick: how many times the stone's `step_on` ran, and whether the cart is still there.
 fn cart_on_spikes(new_minecarts: bool) -> (usize, bool) {
     let mut seen = (0, true);
     with_cart_on_spikes(CartKind::Rideable, -1, new_minecarts, |game| {
@@ -289,13 +274,7 @@ fn burn_and_extinguish_order(game: &mut ServerGame<'_>) -> Vec<&'static str> {
         .collect()
 }
 
-/// A command block minecart at the south end of a powered activator rail,
-/// its box reaching into a lava source past the end. It rides out its first
-/// ticks with the lava away, until its command has run once
-/// (`MinecartCommandBlock.activateMinecart` runs it at most every 4 ticks).
-/// Four ticks after that run, the lava is there and the cart has `damage`:
-/// each of its tick's two passes hurts it in the lava (`lavaHurt`, 40 each),
-/// which breaks it in the same tick, and the command still runs.
+/// A command block minecart at the south end of a powered activator rail, its box reaching into a lava source past the end. It rides out its first ticks with the lava away, until its command has run once (`MinecartCommandBlock.activateMinecart` runs it at most every 4 ticks). Four ticks after that run, the lava is there and the cart has `damage`: each of its tick's two passes hurts it in the lava (`lavaHurt`, 40 each), which breaks it in the same tick, and the command still runs.
 fn command_cart_into_lava(game: &mut ServerGame<'_>, damage: f32) {
     let command = |game: &mut ServerGame<'_>, command: &str| {
         assert!(game.as_console(|g| g.run_command(command)), "{command}");

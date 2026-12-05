@@ -147,9 +147,7 @@ impl ServerGame<'_> {
                 .body_motion(&game_side!(self))
                 .apply_block_speed(c.core.position, &mut c.core.velocity);
         }
-        // OldMinecartBehavior applies block effects here and at tick end.
-        // NewMinecartBehavior applies them after recording each track step.
-        // A hurt that breaks the cart there ends the move.
+        // OldMinecartBehavior applies block effects here and at tick end. NewMinecartBehavior applies them after recording each track step. A hurt that breaks the cart there ends the move.
         if !self.minecart_improvements() {
             let here = c.core.position;
             return (self.cart_block_effects(c, here, sense), vertical);
