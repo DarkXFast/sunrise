@@ -454,6 +454,9 @@ pub(in crate::game) mod pack_layers;
 #[path = "mobs/part_shearing_client.rs"]
 pub(in crate::game) mod part_shearing_client;
 #[cfg(feature = "client")]
+#[path = "entities/passenger_rotation_fixture.rs"]
+pub(in crate::game) mod passenger_rotation_fixture;
+#[cfg(feature = "client")]
 #[cfg(test)]
 #[path = "interface/shader_options_device_tests.rs"]
 mod shader_options_device_tests;
