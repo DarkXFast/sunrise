@@ -279,6 +279,50 @@ unknown value or uncompared state, and 2 for invalid input.
 
 A build with `--features net-trace` on `sunrise-game` or `sunrise-client` (off by default and compiled out; enabling it on `sunrise-sim` alone is for transport tests without gameplay tick updates) and `SUNRISE_PACKET_CAPTURE=<dir>` pointing at a fresh empty directory atomically claims `<dir>` via `.capture-claim` (failing server startup immediately if `<dir>` is nonempty, already claimed, or unwritable) and records each play connection into `<player>-<conn>.pkt` plus an atomically renamed `manifest.tsv` on server shutdown (covering process crashes and termination, not OS/power-loss durability). Each packet is assigned its per-connection sequence number on the connection's network worker only after framing succeeds—covering reliable sends (after holding and transaction scopes commit), prepared and pairing payloads, keep-alives, kicks, and live droppable payloads in exact wire order without changing pending-byte refund timing—while prepared decompression, hashing (packet id plus length and XXH3-128 of the uncompressed payload after the packet id), file opens/writes, and overflow logging run off both game and network threads on one bounded writer thread (capped in both entry count and retained bytes). The `tick` column is the owning server's world game time at admission for reliable sends and at worker selection for keep-alives, kicks, and droppable sends (so frozen ticks share one game time and pre-advance work carries the previous value). On shutdown, capture seals the play admission gate, waits up to a deadline for active sessions to acknowledge close, drains accepted records, and writes `# end` footers and `# manifest v2` with a terminal session count; incomplete, truncated, overflowed, timed-out, or unflushed recordings fail validation. To compare two runs, record each into its own empty directory and run `python3 tools/packet_capture_compare.py A B` (optionally pinning `--run-id-a` / `--run-id-b`): it validates the manifest, claim, unique connection IDs, contiguous per-player ordinals, filenames, and `# end` footers, matches connections by exact `(player, ordinal)`, prints the first difference per connection (sequence number, tick, packet id and name, lengths, and hashes), and exits non-zero on any difference, unequal count, unmatched connection, or invalid/incomplete capture. Pass `--ignore` (off by default; `--help` lists the protocol packets carrying wall-clock fields) only when needed—filtered passes prove equality solely for retained records, and controlled parity runs should avoid clock-dependent commands (such as `/debug stop`) and network-driven chunk batching.
 
+For offline TCP packet order, start
+`python3 tools/net_capture.py proxy --listen 25570 --target 127.0.0.1:25565 --out .local/a.jsonl --full --seal`
+and connect the bots or a watching client to `127.0.0.1:25570`. Disconnect them, let both directions reach EOF,
+then stop the proxy with Ctrl+C. Repeat with a fresh path for B. Compare with
+`python3 tools/net_capture.py diff .local/a.jsonl .local/b.jsonl --order`. This checks bundle boundaries and compares
+exact clientbound IDs and decoded payloads, matching by login name and reconnect ordinal where available, and by
+accept ID otherwise. Exit codes are 0 for a match, 1 for a difference, and 2 for an invalid or incomplete capture.
+
+To compare marker-delimited intervals in a scene, capture a single watcher and choose two unique, top-level play
+packets as exclusive anchors on each side. A tick function can increment `#c` on objective `t`. In this setup vanilla
+sends the score update at the opening of tick N, while Sunrise sends `lan_sync_scoreboard()` near the close of tick N
+(before `flush_attachment_sync()` and `flush_native_sounds()` in the same `tick_lan()` pass). With vanilla in A and
+Sunrise in B, use `--between` with markers N and N+1 for vanilla, and `--between-b` with markers N-1 and N for Sunrise;
+interpreting the window as one tick requires a scene where the traffic under comparison falls on the expected side of
+each marker. Using the same anchors on both sides compares different intervals and can report a misleading difference.
+This example uses the full `set_score` payloads for tick 240.
+
+```sh
+python3 tools/net_capture.py diff .local/vanilla.jsonl .local/sunrise.jsonl --order \
+  --between set_score:0223630174f0010000 set_score:0223630174f1010000 \
+  --between-b set_score:0223630174ef010000 set_score:0223630174f0010000 \
+  --ignore keep_alive,player_info_update,player_info_remove,chunk_batch_start,chunk_batch_finished,level_chunk_with_light,light_update
+```
+
+Use the actual lowercase payload hex from each capture. The optional `--ignore` reports the number of excluded
+packets of each name in the selected interval. Unequal counts per connection fail comparison unless you explicitly
+pass `--allow-unequal-ignored`. Choose exclusions with their effect on retained packets in mind.
+Use `--mask` for values that can differ by construction across runs. Use `add_entity.uuid` for UUIDs,
+`add_entity.velocity` and `set_entity_motion.velocity` for changes such as a primed TNT’s kick, and
+`add_entity.rotation` for pitch, yaw, and head yaw at creation.
+`set_time.game_time` masks the game time. `set_time.clock_values` masks each clock’s total ticks and partial tick,
+leaving the clock IDs, order, and rates exact. Repeat the flag or pass comma-separated names. The diff reports how
+many packets each mask touched on each side.
+
+Two runs of the same server are byte-comparable only if their random state is pinned by seeding both runs the same
+way, as the state digest scenes do. These masks leave later effects of randomness exact, including movement deltas
+after a random kick, fuse values, and random entity data. Pin the random state or narrow the comparison by window
+and packet kind. The tool does not offer `set_entity_data.<index>` masks because skipping earlier entries safely
+requires a complete Python decoder for every entity data value type, kept in step with the protocol crate.
+
+Entity IDs still compare exactly. The tool rewrites no IDs: turning them into first-seen ordinals is sound only with a mapping
+built over the whole capture that covers every ID-bearing field, and a partial rewrite can make a retargeted packet compare equal.
+Use `--all` for every differing hunk. For older captures without a footer, `--allow-unsealed` compares complete
+JSONL rows and warns that completeness is unverified.
 
 For packet comparisons of the dedicated player scene, bots acknowledge chunk batches at nine chunks per tick.
 The server sends a play Ping after each tick and before advancing from a console command batch.

@@ -1830,6 +1830,8 @@ fn ai_and_finish_tick(
     events: &mut Vec<MobEvent>,
     movement: Option<&mut Option<MobMovement>>,
 ) -> TickProgress {
+    // `AbstractFish.aiStep` runs before `LivingEntity.aiStep`, so even NoAI fish flop before travel.
+    super::aquatic::abstract_fish_ai_step(m, events);
     if super::creaking::is_creaking(m) {
         super::creaking::update(m, w, events);
     }
