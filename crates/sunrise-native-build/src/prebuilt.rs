@@ -1608,21 +1608,16 @@ const MINGW_RUNTIME_LIBRARIES: [&str; 2] = ["libgcc_s_seh-1.dll", "libwinpthread
 
 /// Both DLLs: the toolchain's own pair, else both from the first x64 MinGW compiler on `PATH` that has them.
 fn mingw_runtime_libraries(rust: &dyn Toolchain) -> Result<Vec<PathBuf>, String> {
-    let bundled: Vec<PathBuf> = MINGW_RUNTIME_LIBRARIES
-        .iter()
-        .map(|name| rust.mingw_bin().join(name))
-        .collect();
-    if bundled.iter().all(|path| path.is_file()) {
-        return Ok(bundled);
-    }
-    let candidates = X64MinGwCompiler::candidates_on_path(std::env::var_os("PATH").as_deref());
-    mingw_runtime_libraries_from(rust, &candidates)
+    mingw_runtime_libraries_with(rust, || {
+        let candidates = X64MinGwCompiler::candidates_on_path(std::env::var_os("PATH").as_deref());
+        candidates.iter().find_map(X64MinGwCompiler::runtime_pair)
+    })
 }
 
-/// The toolchain's pair when complete, else both DLLs from the first usable x64 MinGW compiler, else the first missing bundled path.
-fn mingw_runtime_libraries_from(
+/// The toolchain's pair when complete, else `system_pair()`, else the first genuinely missing bundled path.
+fn mingw_runtime_libraries_with(
     rust: &dyn Toolchain,
-    candidates: &[X64MinGwCompiler],
+    system_pair: impl FnOnce() -> Option<Vec<PathBuf>>,
 ) -> Result<Vec<PathBuf>, String> {
     let bundled: Vec<PathBuf> = MINGW_RUNTIME_LIBRARIES
         .iter()
@@ -1631,23 +1626,25 @@ fn mingw_runtime_libraries_from(
     if bundled.iter().all(|path| path.is_file()) {
         return Ok(bundled);
     }
-    for compiler in candidates {
-        if !is_x64_mingw(&compiler.program) {
-            continue;
-        }
-        if let Some(pair) = MINGW_RUNTIME_LIBRARIES
-            .iter()
-            .map(|name| compiler.runtime_library(name))
-            .collect::<Option<Vec<PathBuf>>>()
-        {
-            return Ok(pair);
-        }
+    if let Some(pair) = system_pair() {
+        return Ok(pair);
     }
     let missing = bundled
         .iter()
         .find(|path| !path.is_file())
         .expect("incomplete bundle has a missing file");
     Err(missing_runtime_library(missing))
+}
+
+/// The toolchain's pair when complete, else both DLLs from the first usable x64 MinGW compiler, else the first missing bundled path.
+#[cfg(test)]
+fn mingw_runtime_libraries_from(
+    rust: &dyn Toolchain,
+    candidates: &[X64MinGwCompiler],
+) -> Result<Vec<PathBuf>, String> {
+    mingw_runtime_libraries_with(rust, || {
+        candidates.iter().find_map(X64MinGwCompiler::runtime_pair)
+    })
 }
 
 /// An x64 MinGW compiler on `PATH`, whose folder holds the runtime DLLs it links against.
@@ -1668,6 +1665,17 @@ impl X64MinGwCompiler {
             }
         }
         out
+    }
+
+    /// Both MinGW runtime DLLs from this compiler if it targets x64 Windows (`x86_64-w64-mingw32`).
+    fn runtime_pair(&self) -> Option<Vec<PathBuf>> {
+        if !is_x64_mingw(&self.program) {
+            return None;
+        }
+        MINGW_RUNTIME_LIBRARIES
+            .iter()
+            .map(|name| self.runtime_library(name))
+            .collect()
     }
 
     /// The library `name` this compiler links against, from its answer or beside its program.
@@ -2739,18 +2747,18 @@ mod tests {
             fs::write(path, b"").unwrap();
         }
         assert_eq!(
-            super::mingw_runtime_libraries_from(&rust, &[]).unwrap(),
+            super::mingw_runtime_libraries_with(&rust, || None).unwrap(),
             pair
         );
         // Partial bundle names the actually missing second DLL, not the existing first one.
         fs::remove_file(&pair[1]).unwrap();
-        let partial_error = super::mingw_runtime_libraries_from(&rust, &[]).unwrap_err();
+        let partial_error = super::mingw_runtime_libraries_with(&rust, || None).unwrap_err();
         assert!(
             partial_error.contains(&bin.join("libwinpthread-1.dll").display().to_string()),
             "{partial_error}"
         );
         fs::remove_file(&pair[0]).unwrap();
-        let error = super::mingw_runtime_libraries_from(&rust, &[]).unwrap_err();
+        let error = super::mingw_runtime_libraries_with(&rust, || None).unwrap_err();
         assert!(
             error.contains(&bin.join("libgcc_s_seh-1.dll").display().to_string()),
             "{error}"
