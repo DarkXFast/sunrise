@@ -1442,6 +1442,7 @@ impl crate::game::ServerGame<'_> {
                     mob.extra.ambient_effects = kept.ambient;
                     mob.extra.hidden_effects = kept.hidden;
                     mob.effects_dirty = kept.dirty;
+                    mob.note_effects_replaced();
                 }
             });
         }
