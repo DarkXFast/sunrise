@@ -233,7 +233,7 @@ pub trait Tags {
     fn block_in_tag(&self, _block: BlockKey, _tag: TagKey<BlockKey>) -> Option<bool> {
         unimplemented!("Tags::block_in_tag")
     }
-    #[doc = "The names of the bound block tags that currently contain `block`, each once, in no specified order (`Holder.tags()` / NeoForge `DeferredHolder.tags()`). `None` means the block key cannot be resolved, authoritative block tags are unavailable, or a complete result cannot be returned. A resolved block in no tag returns an empty list. This does not allocate tag keys; read it again on `tags_updated` instead of per tick."]
+    #[doc = "The names of the bound block tags that currently contain `block`, each once, in no specified order (`Holder.tags()` / NeoForge `DeferredHolder.tags()`). Reserved engine-generated `sunrise:class/*` tags are excluded (direct membership checks via `block_in_tag` still support them). `None` means the block key cannot be resolved, authoritative block tags are unavailable, or a complete result cannot be returned. A resolved block in no tag returns an empty list. This does not allocate tag keys; read it again on `tags_updated` instead of per tick."]
     fn block_tags(&self, _block: BlockKey) -> Option<Vec<Identifier>> {
         None
     }
