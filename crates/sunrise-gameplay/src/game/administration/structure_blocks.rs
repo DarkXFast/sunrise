@@ -682,4 +682,38 @@ mod tests {
             }
         });
     }
+
+    /// A structure block saves under `generated/<ns>/structure/`, where the template reader looks.
+    #[test]
+    #[ignore = "daily"]
+    fn a_saved_template_is_placed_from_the_worlds_structure_folder() {
+        with_game(|game| {
+            prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+            let scratch = tempfile::tempdir().unwrap();
+            game.server.world_root = scratch.path().to_path_buf();
+            let registry = game.pack.assets.registry;
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            game.world.set(2, 2, 2, stone).unwrap();
+            assert!(game.save_structure_area(
+                "test:saved",
+                [2, 2, 2],
+                [1, 1, 1],
+                true,
+                "",
+                true,
+                false,
+            ));
+            let file = scratch.path().join("generated/test/structure/saved.nbt");
+            assert!(file.is_file(), "{}", file.display());
+            game.server.structure_templates.clear();
+            let entry = game.template_entry("test:saved").unwrap();
+            game.install_live_features();
+            let (mirror, rotation) = (Mirror::None, Rotation::None);
+            let settings = load_settings(mirror, rotation, 1.0, 0, false);
+            let at = BlockPos::new(5, 2, 2);
+            let placed = game.place_template_entry(&entry, at, settings, mirror, rotation);
+            assert!(placed);
+            assert_eq!(game.world.block(5, 2, 2), stone);
+        });
+    }
 }
