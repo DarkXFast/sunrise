@@ -467,6 +467,8 @@ class DependencyPathTests(unittest.TestCase):
                                                     'sunrise-core = { path = "../sunrise-core" }\n',
                 "crates/sunrise-client/src/client_lib.rs": "mod net;\n",
                 "crates/sunrise-client/src/net.rs": "pub fn login() {}\n",
+                "crates/sunrise-client/src/cases.rs": 'pub const CASES: &str =\n'
+                                                      '    include_str!("../tests/fixtures/cases.json");\n',
                 "crates/sunrise-client/tests/fixtures/cases.json": "[]\n",
                 "tools/test_libtest_parity.py": "", "tools/test_mixed_parity.py": "", "tools/test_clientlib_parity.py": "",
             }
@@ -481,8 +483,10 @@ class DependencyPathTests(unittest.TestCase):
             (deps / "sunrise_sim-0123abcd.d").write_text(f"{deps}/sunrise_sim-0123abcd: {' '.join(map(str, sim))}\n")
             examples = parity.TARGET / "debug" / "examples"
             examples.mkdir(parents=True)
-            (examples / "probe_x.d").write_text(f"{examples}/probe_x: {root}/crates/probes/examples/probe_x.rs "
-                                                f"{root}/crates/probes/src/lib.rs\n")
+            # The probe also links a source of the data file's crate that names the file but isn't reached.
+            probe = [root / "crates/probes/examples/probe_x.rs", root / "crates/probes/src/lib.rs",
+                     root / "crates/sunrise-client/src/cases.rs"]
+            (examples / "probe_x.d").write_text(f"{examples}/probe_x: {' '.join(map(str, probe))}\n")
             libtest = ["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib", "--", "mobs_tests::it_turns", "--exact"]
             traces = {"libtest": [libtest],
                       "mixed": [["cargo", "build", "-p", "probes", "--example", "probe_x"],
@@ -501,7 +505,8 @@ class DependencyPathTests(unittest.TestCase):
                     records[name] = parity.outcome(name, found[name], False, 1.0, trace)  # its record, not its outputs
                 self.assertEqual(records[name]["libtest_crates"], crates[name])
                 self.assertIn("crates/sunrise-core/src/lib.rs", records[name]["dependencies"])
-                self.assertEqual("no dep-info for sunrise-client-lib" in warnings.getvalue(), name == "clientlib")
+                said = warnings.getvalue().count("no dep-info for sunrise-client-lib")
+                self.assertEqual(said, 1 if name == "clientlib" else 0)
             for changed, selected in (("crates/sunrise-sim/src/mobs_tests.rs", {"libtest", "mixed"}),
                                       ("crates/sunrise-core/src/lib.rs", {"libtest", "mixed", "clientlib"}),
                                       ("crates/sunrise-client/src/net.rs", {"clientlib"}),

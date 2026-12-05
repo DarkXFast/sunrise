@@ -97,8 +97,8 @@ def unchecked_test_runs(source):
             seen.add(id(node))
             command = node.args[0]
             if isinstance(command, ast.Name):
-                earlier = [value for line, value in held.get(command.id, ()) if line <= node.lineno]
-                command = earlier[-1] if earlier else None
+                earlier = [item for item in held.get(command.id, ()) if item[0] <= node.lineno]
+                command = max(earlier, key=lambda item: item[0])[1] if earlier else None
             if not isinstance(command, (ast.List, ast.Tuple)) or not command.elts:
                 continue
             words = {item.value for item in command.elts if isinstance(item, ast.Constant)}

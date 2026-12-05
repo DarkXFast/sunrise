@@ -30,7 +30,9 @@ def snapshot_tests(build):
     for name, command in (
         ("snapshot-tests-sim",
          ["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib", "datapack_damage_", "--", "--include-ignored"]),
-        ("snapshot-tests-fixtures", [lab.parity_fixtures(), "datapack_damage_", "--include-ignored"]),
+        # One test at a time: a test rerunning this binary prints its children's output, which threads would mix.
+        ("snapshot-tests-fixtures",
+         [lab.parity_fixtures(), "datapack_damage_", "--include-ignored", "--test-threads=1"]),
     ):
         stdout += oracle_harness.run_tests(command, build, name, timeout=3600, env=env)
     passed = re.findall(r"^test (\S*datapack_damage_\S*) \.\.\. ok$", stdout, re.MULTILINE)
