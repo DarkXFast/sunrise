@@ -22,16 +22,17 @@ use core::ops::ControlFlow;
 #[allow(unused_imports)]
 use mod_api::{
     BlockFace, BlockShapeKind, BlockUpdateFlags, ClipBlock, ClipFluid, ClipHit, DimensionKey,
-    EntityRayHit, EntityRef, LevelReadError, LevelRef, LevelWriteError, NeighbourUpdate,
+    EntityRayHit, EntityRef, LevelReadError, LevelRef, LevelWriteError, NeighbourUpdate, PlayerRef,
 };
 #[allow(unused_imports)]
-use sunrise_core::geometry::{Aabb, Vec3};
+use sunrise_core::geometry::{Aabb, Direction, Vec3};
 use sunrise_gameplay_common::game::commands_common::target_id;
 #[allow(unused_imports)]
 use sunrise_gameplay_common::game::transactions::After;
 #[allow(unused_imports)]
 use sunrise_items::items::ItemStack;
 use sunrise_level::chunk::{CellAppearance, CellEdit};
+use sunrise_level::containers::BlockEntity;
 #[allow(unused_imports)]
 use sunrise_sim::join_seq::{
     JoinList, JoinSeq, Joined,
@@ -865,6 +866,59 @@ impl crate::game::ServerGame<'_> {
         }
         let _ = self.server_process_level_events();
         grown
+    }
+    /// One brush stroke on the block at `pos` (`BrushableBlockEntity.brush`), the way a player's
+    /// brush makes it: the block's dusted state advances and, on the tenth counted stroke, it
+    /// completes. `tool` is the brush in use (the loot roll's TOOL, None for an empty hand);
+    /// `player` runs the stroke in that player's turn (must be living and in this level), so the
+    /// roll uses their luck and the loot-table advancement is theirs, while `None` runs a
+    /// playerless brush (luck 0, no advancement, no player credited on `loot_drops`). False, with
+    /// nothing changed, for a block without a brushable block entity, a stale, dead or
+    /// foreign-level player, a stale handle, a client, an unloaded or out-of-height position, a
+    /// parked level, and an open transaction in this level: the stroke counters are not
+    /// journalled, so a stroke is refused rather than half-applied.
+    pub fn level_brush_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        face: Direction,
+        player: Option<PlayerRef>,
+        tool: Option<&ItemStack>,
+    ) -> bool {
+        if !self.native_level_write_allowed(level, pos)
+            || self.common.dim.key() != level.dimension()
+        {
+            return false;
+        }
+        // The stroke counters, the block entity's dust and the completion write are not
+        // journalled: refuse while a transaction in this level could roll them back.
+        if self.has_level_transaction() {
+            return false;
+        }
+        let key = (pos[0], pos[1], pos[2]);
+        if !matches!(
+            self.common.world.block_entities.get(&key),
+            Some(BlockEntity::Brushable(_))
+        ) {
+            return false;
+        }
+        let face = face.normal();
+        let tool = super::brush_server::BrushTool::Explicit(tool);
+        match player {
+            Some(player) => {
+                if !self.native_entity_here(player.entity()) {
+                    return false;
+                }
+                let mut completed = false;
+                if !self.native_as_player_handle(player, |game| {
+                    completed = game.brush_block(pos, face, tool, true);
+                }) {
+                    return false;
+                }
+                completed
+            }
+            None => self.brush_block(pos, face, tool, false),
+        }
     }
     /// Set the biome of the cell holding `pos` to `biome` (`/fillbiome` for one cell). False for a
     /// refused write, a stale or parked handle, a client, an unknown biome and an unchanged cell.
