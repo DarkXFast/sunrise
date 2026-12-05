@@ -581,11 +581,21 @@ fn reaches(
     false
 }
 
-fn program_enabled(sources: &BTreeMap<String, String>, folder: &str, program: &str) -> bool {
-    let properties = sources.get("shaders.properties").map_or("", String::as_str);
+fn program_enabled(
+    sources: &BTreeMap<String, String>,
+    properties_text: &str,
+    folder: &str,
+    program: &str,
+) -> bool {
     let mut macros = Macros::standard();
     macros.define_renderer(4);
-    sunrise_shaders::program_enabled_from_sources(properties, folder, program, sources, &macros)
+    sunrise_shaders::program_enabled_from_sources(
+        properties_text,
+        folder,
+        program,
+        sources,
+        &macros,
+    )
 }
 
 fn source_texts(files: &Files) -> BTreeMap<String, String> {
@@ -595,16 +605,17 @@ fn source_texts(files: &Files) -> BTreeMap<String, String> {
 #[cfg(test)]
 fn effective_properties(files: &Files) -> sunrise_shaders::Properties {
     let sources = source_texts(files);
-    effective_properties_from_sources(&sources)
+    let properties_text = cases::properties_text(files);
+    effective_properties_from_sources(&sources, &properties_text)
 }
 
 fn effective_properties_from_sources(
     sources: &BTreeMap<String, String>,
+    properties_text: &str,
 ) -> sunrise_shaders::Properties {
-    let text = sources.get("shaders.properties").map_or("", String::as_str);
     let mut macros = Macros::standard();
     macros.define_renderer(4);
-    sunrise_shaders::properties_from_sources(text, sources, &macros)
+    sunrise_shaders::properties_from_sources(properties_text, sources, &macros)
 }
 
 fn effective_option_macros_from_sources(sources: &BTreeMap<String, String>) -> Macros {
@@ -627,6 +638,7 @@ fn image_settings(properties: &sunrise_shaders::Properties) -> Vec<(String, Stri
 struct CandidateInputs {
     folder: String,
     sources: BTreeMap<String, String>,
+    properties_text: String,
     option_inputs: (BTreeSet<String>, BTreeMap<String, String>),
     properties: sunrise_shaders::Properties,
     option_macros: Macros,
@@ -639,18 +651,21 @@ struct CandidateInputs {
 impl CandidateInputs {
     fn new(dim: usize, files: &Files) -> Self {
         let sources = source_texts(files);
+        let properties_text = cases::properties_text(files);
         let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
-        Self::build(dim, files, sources, option_inputs)
+        Self::build(dim, files, sources, properties_text, option_inputs)
     }
 
     fn for_candidate(dim: usize, files: &Files, previous_files: &Files, previous: &Self) -> Self {
         let sources = source_texts(files);
+        let properties_text = cases::properties_text(files);
         let option_inputs = sunrise_shaders::source_options_and_switches(&sources);
         if previous.eligibility_unchanged(dim, files, previous_files, &sources, &option_inputs) {
-            let properties = effective_properties_from_sources(&sources);
+            let properties = effective_properties_from_sources(&sources, &properties_text);
             return Self {
                 folder: previous.folder.clone(),
                 sources,
+                properties_text,
                 option_inputs,
                 properties,
                 option_macros: previous.option_macros.clone(),
@@ -660,21 +675,23 @@ impl CandidateInputs {
                 enabled: RefCell::new(previous.enabled.borrow().clone()),
             };
         }
-        Self::build(dim, files, sources, option_inputs)
+        Self::build(dim, files, sources, properties_text, option_inputs)
     }
 
     fn build(
         dim: usize,
         files: &Files,
         sources: BTreeMap<String, String>,
+        properties_text: String,
         option_inputs: (BTreeSet<String>, BTreeMap<String, String>),
     ) -> Self {
         let folder = cases::active_folder(dim, files);
-        let properties = effective_properties_from_sources(&sources);
+        let properties = effective_properties_from_sources(&sources, &properties_text);
         let option_macros = effective_option_macros_from_sources(&sources);
         let mut inputs = Self {
             folder,
             sources,
+            properties_text,
             option_inputs,
             properties,
             option_macros,
@@ -737,7 +754,7 @@ impl CandidateInputs {
         if let Some(enabled) = self.enabled.borrow().get(name) {
             return *enabled;
         }
-        let enabled = program_enabled(&self.sources, &self.folder, name);
+        let enabled = program_enabled(&self.sources, &self.properties_text, &self.folder, name);
         self.enabled.borrow_mut().insert(name.to_owned(), enabled);
         enabled
     }

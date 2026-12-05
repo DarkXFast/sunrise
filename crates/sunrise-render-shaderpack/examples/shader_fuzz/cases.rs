@@ -174,32 +174,44 @@ pub fn active_folder(dim: usize, files: &BTreeMap<String, Vec<u8>>) -> String {
     }
 }
 
-#[doc = "Shader text and its depth- and byte-bounded included inputs, decoded once without copying non-text assets."]
+fn decode_utf8_without_bom(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+}
+
+pub fn properties_text(files: &BTreeMap<String, Vec<u8>>) -> String {
+    files
+        .get("shaders.properties")
+        .map_or_else(String::new, |bytes| decode_utf8_without_bom(bytes))
+}
+
+#[doc = "Shader text and its depth- and byte-bounded included inputs, decoded once without copying non-text assets or injecting un-included `shaders.properties`."]
 pub fn source_texts(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
-    let decode = |bytes: &[u8]| {
-        let text = String::from_utf8_lossy(bytes);
-        text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
-    };
     for (path, bytes) in files.iter().filter(|(path, _)| is_option_source(path)) {
-        sources.insert(path.clone(), decode(bytes));
+        sources.insert(path.clone(), decode_utf8_without_bom(bytes));
     }
     let mut extra = Vec::new();
     sunrise_shaders::walk_included_option_files(
         sources.iter().map(|(p, t)| (p.as_str(), t.as_str())),
-        |path| {
-            let bytes = files.get(path)?;
-            let text = decode(bytes);
-            let len = text.len();
-            Some((text, len))
+        |path, remaining| {
+            let Some(bytes) = files.get(path) else {
+                return sunrise_shaders::OptionRead::Missing;
+            };
+            if bytes.len() > remaining {
+                return sunrise_shaders::OptionRead::OverBudget;
+            }
+            let text = decode_utf8_without_bom(bytes);
+            let cost = bytes.len().max(text.len());
+            if cost > remaining {
+                return sunrise_shaders::OptionRead::OverBudget;
+            }
+            sunrise_shaders::OptionRead::Ok((text, cost))
         },
         String::as_str,
         |path, text| extra.push((path, text)),
     );
     sources.extend(extra);
-    if let Some(bytes) = files.get("shaders.properties") {
-        sources.insert("shaders.properties".to_owned(), decode(bytes));
-    }
     sources
 }
 
@@ -271,9 +283,9 @@ pub fn programs_in_sources(
         files.contains_key(&in_folder(folder, &format!("{name}.vsh")))
             && files.contains_key(&in_folder(folder, &format!("{name}.fsh")))
     };
-    let properties_text = sources.get("shaders.properties").map_or("", String::as_str);
-    let enabled = |name: &str| program_enabled(name, folder, properties_text, sources);
-    let properties = loader_properties(properties_text, sources);
+    let properties_text = properties_text(files);
+    let enabled = |name: &str| program_enabled(name, folder, &properties_text, sources);
+    let properties = loader_properties(&properties_text, sources);
     let mixed_particles = properties.get("particles.ordering").map(str::trim) == Some("mixed");
     let split_terrain = ["gbuffers_terrain_solid", "gbuffers_terrain_cutout"]
         .iter()
@@ -347,7 +359,7 @@ pub fn compute_stages_in_sources(
     } else {
         format!("{folder}/")
     };
-    let properties_text = sources.get("shaders.properties").map_or("", String::as_str);
+    let properties_text = properties_text(files);
     let listed: Vec<&str> = files
         .keys()
         .filter_map(|path| path.strip_prefix(&prefix))
@@ -370,8 +382,8 @@ pub fn compute_stages_in_sources(
                 && !blocked_pair
                 && sunrise_shaders::post_program_supported(owner)
                 && (!is_shadowcomp_program(owner) || shadow_pass)
-                && program_enabled(owner, folder, properties_text, sources)
-                && program_enabled(stage, folder, properties_text, sources)
+                && program_enabled(owner, folder, &properties_text, sources)
+                && program_enabled(stage, folder, &properties_text, sources)
         })
         .map(str::to_owned)
         .collect()

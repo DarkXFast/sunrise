@@ -63,7 +63,7 @@ pub fn source_options_and_switches(
 /// The value options and their defaults: `#define NAME VALUE // [A B C]`, a value and the list
 /// of the values it may take (8.1).
 pub fn value_options(pack: &Pack) -> BTreeMap<String, String> {
-    value_options_texts(&option_texts(pack, Pack::read_text))
+    value_options_texts(&option_texts(pack, true))
 }
 
 fn value_options_texts<S: AsRef<str>>(texts: &[S]) -> BTreeMap<String, String> {
@@ -346,7 +346,7 @@ struct Scan {
 }
 
 fn scan(pack: &Pack) -> Scan {
-    scan_texts(&option_texts(pack, Pack::read_text_as_written))
+    scan_texts(&option_texts(pack, false))
 }
 
 fn scan_texts<S: AsRef<str>>(texts: &[S]) -> Scan {
@@ -656,10 +656,30 @@ fn strip_bom(mut text: String) -> String {
 /// Maximum aggregate bytes read from transitively included non-source option files.
 pub const MAX_OPTION_INCLUDE_BYTES: usize = 64 << 20;
 
-#[doc = "Traverse non-source files transitively included from `roots` (depth 0) in shortest-depth breadth-first order up to `preprocess::MAX_DEPTH - 1` and `MAX_OPTION_INCLUDE_BYTES`."]
+/// Outcome of reading one included option file against the remaining byte budget.
+pub enum OptionRead<T> {
+    /// File was read within the remaining byte budget.
+    Ok(T),
+    /// File does not exist (traversal continues to remaining siblings).
+    Missing,
+    /// File exceeds the remaining byte budget (traversal stops immediately).
+    OverBudget,
+}
+
+#[doc = "Traverse non-source files transitively included from `roots` (depth 0) in shortest-depth breadth-first order up to `preprocess::MAX_DEPTH - 1` and `MAX_OPTION_INCLUDE_BYTES`, enforcing the remaining byte budget before reading each file."]
 pub fn walk_included_option_files<'a, T>(
     roots: impl IntoIterator<Item = (&'a str, &'a str)>,
-    mut read: impl FnMut(&str) -> Option<(T, usize)>,
+    read: impl FnMut(&str, usize) -> OptionRead<(T, usize)>,
+    text_of: impl FnMut(&T) -> &str,
+    emit: impl FnMut(String, T),
+) {
+    walk_included_option_files_with_cap(roots, MAX_OPTION_INCLUDE_BYTES, read, text_of, emit);
+}
+
+fn walk_included_option_files_with_cap<'a, T>(
+    roots: impl IntoIterator<Item = (&'a str, &'a str)>,
+    max_bytes: usize,
+    mut read: impl FnMut(&str, usize) -> OptionRead<(T, usize)>,
     mut text_of: impl FnMut(&T) -> &str,
     mut emit: impl FnMut(String, T),
 ) {
@@ -669,7 +689,7 @@ pub fn walk_included_option_files<'a, T>(
         seen.insert(path.to_owned());
         current_level.extend(crate::include_targets(path, text));
     }
-    let mut total_bytes: usize = 0;
+    let mut remaining = max_bytes;
     for depth in 1..crate::preprocess::MAX_DEPTH {
         if current_level.is_empty() {
             break;
@@ -679,13 +699,15 @@ pub fn walk_included_option_files<'a, T>(
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let Some((value, byte_len)) = read(&path) else {
-                continue;
+            let (value, byte_len) = match read(&path, remaining) {
+                OptionRead::Ok(result) => result,
+                OptionRead::Missing => continue,
+                OptionRead::OverBudget => return,
             };
-            if total_bytes.saturating_add(byte_len) > MAX_OPTION_INCLUDE_BYTES {
+            if byte_len > remaining {
                 return;
             }
-            total_bytes += byte_len;
+            remaining -= byte_len;
             if depth + 1 < crate::preprocess::MAX_DEPTH {
                 next_level.extend(crate::include_targets(&path, text_of(&value)));
             }
@@ -695,26 +717,34 @@ pub fn walk_included_option_files<'a, T>(
     }
 }
 
-#[doc = "The texts of the pack's sources and of the non-source files they transitively include, as `read` reads them."]
-fn option_texts(pack: &Pack, read: fn(&Pack, &str) -> Option<String>) -> Vec<String> {
+#[doc = "The texts of the pack's sources and of the non-source files they transitively include, as `apply_chosen` selects."]
+fn option_texts(pack: &Pack, apply_chosen: bool) -> Vec<String> {
+    option_texts_with_cap(pack, apply_chosen, MAX_OPTION_INCLUDE_BYTES)
+}
+
+fn option_texts_with_cap(pack: &Pack, apply_chosen: bool, max_bytes: usize) -> Vec<String> {
     let paths = pack.all_files();
     let known: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     let mut root_pairs: Vec<(&str, String)> = Vec::new();
     for path in paths.iter().filter(|path| source(path)) {
-        if let Some(text) = read(pack, path) {
+        let text = if apply_chosen {
+            pack.read_text(path)
+        } else {
+            pack.read_text_as_written(path)
+        };
+        if let Some(text) = text {
             root_pairs.push((path.as_str(), strip_bom(text)));
         }
     }
     let mut extra = Vec::new();
-    walk_included_option_files(
+    walk_included_option_files_with_cap(
         root_pairs.iter().map(|(p, t)| (*p, t.as_str())),
-        |path| {
+        max_bytes,
+        |path, remaining| {
             if !known.contains(path) {
-                return None;
+                return OptionRead::Missing;
             }
-            let text = strip_bom(read(pack, path)?);
-            let len = text.len();
-            Some((text, len))
+            pack.read_text_capped(path, remaining, apply_chosen)
         },
         String::as_str,
         |_, text| extra.push(text),
@@ -730,6 +760,13 @@ fn source(path: &str) -> bool {
 
 #[doc = "The option source files and the non-source files they transitively include, borrowed from already-decoded sources."]
 fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<&str> {
+    option_texts_from_sources_with_cap(files, MAX_OPTION_INCLUDE_BYTES)
+}
+
+fn option_texts_from_sources_with_cap(
+    files: &BTreeMap<String, String>,
+    max_bytes: usize,
+) -> Vec<&str> {
     let mut texts = Vec::new();
     let mut roots: Vec<(&str, &str)> = Vec::new();
     for (path, text) in files.iter().filter(|(path, _)| source(path)) {
@@ -737,12 +774,18 @@ fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<&str> {
         roots.push((path.as_str(), stripped));
         texts.push(stripped);
     }
-    walk_included_option_files(
+    walk_included_option_files_with_cap(
         roots,
-        |path| {
-            let text = files.get(path)?;
+        max_bytes,
+        |path, remaining| {
+            let Some(text) = files.get(path) else {
+                return OptionRead::Missing;
+            };
             let stripped = text.strip_prefix('\u{feff}').unwrap_or(text.as_str());
-            Some((stripped, stripped.len()))
+            if stripped.len() > remaining {
+                return OptionRead::OverBudget;
+            }
+            OptionRead::Ok((stripped, stripped.len()))
         },
         |s| *s,
         |_, text| texts.push(text),
@@ -1911,12 +1954,14 @@ mod tests {
     }
 
     #[test]
-    fn transitive_option_discovery_respects_depth_limit_and_shortest_path() {
-        // `a.fsh` walks d1..d10 (MAX_DEPTH=10 stops after d9); `z.fsh` reaches `shared.cfg` at depth 2.
+    fn transitive_option_discovery_respects_depth_limit_cycles_and_shortest_path() {
+        // `a.fsh` reaches `shared.cfg` at depth 9 (eligible, so its child `child.cfg` would be at
+        // depth 10, out of bounds); `z.fsh` reaches `shared.cfg` at depth 2 (so `child.cfg` is at
+        // depth 3, eligible). Also includes a cycle `cyc_a.cfg <-> cyc_b.cfg`.
         let mut entries: Vec<(String, String)> = vec![
             (
                 "shaders/a.fsh".to_owned(),
-                "#version 150\n#include \"d1.cfg\"\n#ifdef OPT_D9\n#endif\n#ifdef OPT_D10\n#endif\n#ifdef OPT_SHARED\n#endif\n"
+                "#version 150\n#include \"d1.cfg\"\n#include \"cyc_a.cfg\"\n#ifdef OPT_D9\n#endif\n#ifdef OPT_D10\n#endif\n#ifdef OPT_CHILD\n#endif\n#ifdef OPT_CYC\n#endif\n"
                     .to_owned(),
             ),
             (
@@ -1929,16 +1974,32 @@ mod tests {
             ),
             (
                 "shaders/shared.cfg".to_owned(),
-                "#define OPT_SHARED\n".to_owned(),
+                "#include \"child.cfg\"\n".to_owned(),
+            ),
+            (
+                "shaders/child.cfg".to_owned(),
+                "#define OPT_CHILD\n".to_owned(),
+            ),
+            (
+                "shaders/cyc_a.cfg".to_owned(),
+                "#include \"cyc_b.cfg\"\n".to_owned(),
+            ),
+            (
+                "shaders/cyc_b.cfg".to_owned(),
+                "#include \"cyc_a.cfg\"\n#define OPT_CYC\n".to_owned(),
             ),
         ];
-        for d in 1..=9 {
+        for d in 1..=8 {
             let mut body = format!("#include \"d{}.cfg\"\n", d + 1);
-            if d == 9 {
-                body.push_str("#include \"shared.cfg\"\n#define OPT_D9\n");
+            if d == 8 {
+                body.push_str("#include \"shared.cfg\"\n");
             }
             entries.push((format!("shaders/d{d}.cfg"), body));
         }
+        entries.push((
+            "shaders/d9.cfg".to_owned(),
+            "#include \"d10.cfg\"\n#define OPT_D9\n".to_owned(),
+        ));
         entries.push(("shaders/d10.cfg".to_owned(), "#define OPT_D10\n".to_owned()));
         let borrowed: Vec<(&str, &str)> = entries
             .iter()
@@ -1948,6 +2009,56 @@ mod tests {
         let switches = switches_on(&pack);
         assert!(switches.contains("OPT_D9"));
         assert!(!switches.contains("OPT_D10"));
-        assert!(switches.contains("OPT_SHARED"));
+        assert!(switches.contains("OPT_CHILD"));
+        assert!(switches.contains("OPT_CYC"));
+    }
+
+    #[test]
+    fn option_include_budget_stops_before_over_budget_files_on_pack_and_sources() {
+        let root = "#version 150\n#include \"a_small.cfg\"\n#include \"b_large.cfg\"\n#include \"c_after.cfg\"\n";
+        let a_small = "#define OPT_A\n";
+        let b_large = format!("#define OPT_B\n{}\n", " ".repeat(80));
+        let c_after = "#define OPT_C\n";
+
+        // Zip pack: cap admits `a_small.cfg` (14 bytes), stops on `b_large.cfg`, never reads `c_after.cfg`.
+        let zip_pack = Pack::from_zip_bytes(
+            "cap.zip",
+            crate::pack::tests::zip(&[
+                ("shaders/final.fsh", root),
+                ("shaders/a_small.cfg", a_small),
+                ("shaders/b_large.cfg", &b_large),
+                ("shaders/c_after.cfg", c_after),
+            ]),
+        )
+        .unwrap();
+        let zip_texts = option_texts_with_cap(&zip_pack, false, 40);
+        assert!(zip_texts.iter().any(|t| t.contains("OPT_A")));
+        assert!(!zip_texts.iter().any(|t| t.contains("OPT_B")));
+        assert!(!zip_texts.iter().any(|t| t.contains("OPT_C")));
+
+        // Folder pack enforces the exact same cap before/during file reads.
+        let dir = std::env::temp_dir().join(format!("sunrise-opt-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("shaders")).unwrap();
+        std::fs::write(dir.join("shaders/final.fsh"), root).unwrap();
+        std::fs::write(dir.join("shaders/a_small.cfg"), a_small).unwrap();
+        std::fs::write(dir.join("shaders/b_large.cfg"), &b_large).unwrap();
+        std::fs::write(dir.join("shaders/c_after.cfg"), c_after).unwrap();
+        let folder_pack = Pack::open(&dir).unwrap();
+        let folder_texts = option_texts_with_cap(&folder_pack, false, 40);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(folder_texts, zip_texts);
+
+        // Candidate decoded sources enforce the exact same cap and stopping point.
+        let sources = BTreeMap::from([
+            ("final.fsh".to_owned(), root.to_owned()),
+            ("a_small.cfg".to_owned(), a_small.to_owned()),
+            ("b_large.cfg".to_owned(), b_large),
+            ("c_after.cfg".to_owned(), c_after.to_owned()),
+        ]);
+        let cand_texts = option_texts_from_sources_with_cap(&sources, 40);
+        assert!(cand_texts.iter().any(|t| t.contains("OPT_A")));
+        assert!(!cand_texts.iter().any(|t| t.contains("OPT_B")));
+        assert!(!cand_texts.iter().any(|t| t.contains("OPT_C")));
     }
 }

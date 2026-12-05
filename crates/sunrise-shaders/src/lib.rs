@@ -50,10 +50,11 @@ pub use identity::{IRIS_VERSION, asked as asks_for_identity};
 pub use lang::Lang;
 pub use macros::{MC_VERSION, Macros, RENDER_STAGES, render_stage};
 pub use options::{
-    MAX_OPTION_INCLUDE_BYTES, PackOption, apply as apply_options, choose as choose_option,
-    chosen_file, chosen_text, options, options_from_sources, parse_chosen, properties_from_sources,
-    properties_macros, read_properties, read_properties_from_sources, source_options_and_switches,
-    switches_on, value_options, walk_included_option_files, with_options,
+    MAX_OPTION_INCLUDE_BYTES, OptionRead, PackOption, apply as apply_options,
+    choose as choose_option, chosen_file, chosen_text, options, options_from_sources, parse_chosen,
+    properties_from_sources, properties_macros, read_properties, read_properties_from_sources,
+    source_options_and_switches, switches_on, value_options, walk_included_option_files,
+    with_options,
 };
 pub use pack::{Pack, PackError};
 pub use post::{
