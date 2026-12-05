@@ -8,6 +8,9 @@ use {crate::game::*, sunrise_gameplay_common::game::*};
 #[cfg(feature = "client")]
 #[path = "runtime/activity.rs"]
 pub mod activity;
+#[cfg(all(test, feature = "client"))]
+#[path = "network/remote/add_entity_replace_tests.rs"]
+mod add_entity_replace_tests;
 #[cfg(feature = "client")]
 #[path = "interface/advancements/mod_client.rs"]
 pub(in crate::game) mod advancements_client;
