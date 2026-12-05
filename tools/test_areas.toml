@@ -242,6 +242,8 @@ paths = [
   "crates/sunrise-sim/src/lan/playerdata.rs",
   "crates/sunrise-sim/src/thrown_trident.rs",
   "crates/sunrise-gameplay/src/trident.rs",
+  "crates/sunrise-world/examples/probe/datafix_world.rs",
+  "mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaDataFixOracle.java",
 ]
 cargo = [
   { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::game_server::player_fire_tests::" },
@@ -315,6 +317,7 @@ cargo = [
   { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::maps_server::" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::use_hand::adventure_use_on_tests::" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::fishing::fishing_medium_tests::" },
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::client_side::hand_part_tests::" },
 ]
 harnesses = [
   "item_*", "*_item", "extra_items", "entity_attribute", "use_*", "inventory_*", "consum*", "consume_effect", "stored_*", "active_effect*",
@@ -347,6 +350,8 @@ paths = [
   "crates/sunrise-*/src/nbt_path.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/datapack_game_delivery_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/datapack_host_read_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/datapack_publication_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/mod.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/server_reload_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/server_reload/villager_secondary_reload_tests.rs", "crates/sunrise-gameplay/src/game/world/server_reload/mod.rs",
   "crates/sunrise-client-render/src/datapack*",
   "tools/command_exec_corpus.py", "tools/command_parse_corpus.py",
+  "crates/sunrise-gameplay-common/src/structure_blocks.rs",
+  "tools/ci/ignored-tests/daily-sunrise-gameplay-generated-templates.txt",
 ]
 cargo = [
   { package = "sunrise-command", target = "lib", filter = "" },
@@ -356,6 +361,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "game::client_side::commands_client::" },
   { package = "sunrise-client", target = "lib", filter = "game::server_side::commands_server::" }, { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::commands_server::" },
   { package = "sunrise-client", target = "lib", filter = "game::server_side::functions::" }, { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::functions::" },
+  { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::structure_blocks::tests::" },
   { package = "sunrise-client", target = "lib", filter = "game::server_side::server_reload::" },
   { package = "sunrise-client", target = "lib", filter = "game::mob_discard_tests::" },
 ]
@@ -500,6 +506,8 @@ cargo = [
   { package = "sunrise-gameplay", target = "lib", filter = "native_mods_installed_but_not_built_get_a_row_saying_so" },
   { package = "sunrise-gameplay", target = "lib", filter = "a_native_mod_the_player_did_not_ask_for_gets_no_not_built_row" },
   { package = "sunrise-mod-vocab", target = "lib", filter = "world::tags::tests::" },
+  { package = "sunrise-mod-api-gen-tests", target = "lib", filter = "reequip_parts_" },
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::client_side::hand_part_tests::" },
 ]
 harnesses = []
 lan = ["recipes-smod"]

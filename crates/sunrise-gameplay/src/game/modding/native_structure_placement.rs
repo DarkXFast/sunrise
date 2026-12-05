@@ -7,12 +7,12 @@ use super::{
 use mod_api::{
     LevelRef, StructureMirror, StructureRotation, StructureTemplateError, StructureTemplateSource,
 };
-use sunrise_core::nbt::{self, Limits};
+use sunrise_core::nbt::Limits;
 use sunrise_core::position::BlockPos;
 use sunrise_world::compression::Compression;
 use sunrise_world::level::TemplateSettings;
 use sunrise_world::registry::BlockRegistry;
-use sunrise_world::worldgen::structure::{StateTransforms, StructureTemplate};
+use sunrise_world::worldgen::structure::{StateTransforms, StructureTemplate, TemplateReadError};
 
 /// Native mods use this; nothing in Sunrise does.
 impl crate::game::ServerGame<'_> {
@@ -109,9 +109,7 @@ impl crate::game::ServerGame<'_> {
     }
 }
 
-/// `TemplateSource.readStructure` on bytes a mod supplied: a `structure/<namespace>/<path>.nbt`
-/// as the game saves one (gzipped) or the same NBT plain, read under vanilla's limits for a template
-/// file. `Err` says which of the two failed.
+/// `TemplateSource.readStructure` on gzipped or plain mod-supplied structure NBT under vanilla limits.
 fn template_from_nbt(
     bytes: &[u8],
     registry: &BlockRegistry,
@@ -125,20 +123,16 @@ fn template_from_nbt(
     } else {
         bytes.to_vec()
     };
-    // `NbtIo.readCompressed` refuses a file whose root is not a compound, where
-    // the streaming read answers an empty template instead.
+    // `NbtIo.readCompressed` refuses a file whose root is not a compound.
     if raw.first() != Some(&10) {
         return Err(StructureTemplateError::InvalidNbt);
     }
-    let invalid = |_| StructureTemplateError::InvalidNbt;
-    let read = StructureTemplate::from_bytes_versioned(&raw, limits, registry, transforms);
-    let (template, version) = read.map_err(invalid)?;
-    if version.is_none_or(|v| v >= sunrise_world::DATA_VERSION) {
-        return Ok(template);
-    }
-    let mut tag = nbt::read_named(&raw, limits).map_err(invalid)?.0.tag;
-    crate::game::commands::place::update_template(&mut tag);
-    Ok(StructureTemplate::from_nbt(&tag, registry, transforms))
+    StructureTemplate::from_bytes_upgraded(&raw, limits, registry, transforms).map_err(|error| {
+        match error {
+            TemplateReadError::Nbt(_) => StructureTemplateError::InvalidNbt,
+            TemplateReadError::LegacyTablesUnavailable => StructureTemplateError::Unavailable,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -225,7 +219,7 @@ mod tests {
                 ("nbt", Tag::compound([("id", Tag::String(id.into()))])),
             ])
         };
-        let read = |version: i32| {
+        let read = |version: i32, state_key: &str| {
             let tag = Tag::compound([
                 ("DataVersion", Tag::Int(version)),
                 (
@@ -235,7 +229,7 @@ mod tests {
                 (
                     "palette",
                     Tag::List(vec![Tag::compound([(
-                        "Name",
+                        state_key,
                         Tag::String("minecraft:stone".into()),
                     )])]),
                 ),
@@ -257,8 +251,79 @@ mod tests {
         };
         let stone = sunrise_world::registry::BlockStateId(1);
         // 4885 drops a bed's block entity data, and its stone, now plain, sorts first.
-        assert_eq!(read(4884), [(0, stone, false), (1, stone, true)]);
-        assert_eq!(read(DATA_VERSION), [(0, stone, true), (1, stone, true)]);
+        assert_eq!(read(4884, "Name"), [(0, stone, false), (1, stone, true)]);
+        assert_eq!(
+            read(DATA_VERSION, "id"),
+            [(0, stone, true), (1, stone, true)]
+        );
+    }
+
+    /// Unavailable legacy tables return `Unavailable` instead of panicking on an unversioned template.
+    #[test]
+    #[ignore = "daily"]
+    fn missing_legacy_tables_returns_unavailable_without_panicking() {
+        const CHILD: &str = "SUNRISE_TEMPLATE_NATIVE_MISSING_TABLES_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--include-ignored",
+                    "--exact",
+                    "game::server_side::native_structure_placement::tests::missing_legacy_tables_returns_unavailable_without_panicking",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let report = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                out.status.success()
+                    && report
+                        .lines()
+                        .any(|line| line.starts_with("test result: ok. 1 passed;")),
+                "native missing-tables child failed:\n{report}"
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        sunrise_world::datafix::set_resources(dir.path());
+        let registry = registry();
+        let transforms = transforms();
+        let named = nbt::NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                (
+                    "size",
+                    Tag::List(vec![Tag::Int(1), Tag::Int(1), Tag::Int(1)]),
+                ),
+                (
+                    "palette",
+                    Tag::List(vec![Tag::compound([(
+                        "Name",
+                        Tag::String("minecraft:stone".into()),
+                    )])]),
+                ),
+                (
+                    "blocks",
+                    Tag::List(vec![Tag::compound([
+                        (
+                            "pos",
+                            Tag::List(vec![Tag::Int(0), Tag::Int(0), Tag::Int(0)]),
+                        ),
+                        ("state", Tag::Int(0)),
+                        ("nbt", Tag::compound([("id", Tag::String("Chest".into()))])),
+                    ])]),
+                ),
+            ]),
+        };
+        let raw = nbt::write_named(&named, Limits::templates()).unwrap();
+        assert_eq!(
+            template_from_nbt(&raw, &registry, &transforms).unwrap_err(),
+            StructureTemplateError::Unavailable
+        );
     }
 
     #[test]

@@ -376,8 +376,7 @@ impl crate::game::ClientGame<'_> {
             (self.common.selected, main),
             (OFFHAND, self.common.offhand.clone()),
         ];
-        // FirstPersonHandsAndItems.tick: apply vanilla's immediate replacements
-        // first, before checking hands_busy or asking ItemParts.
+        // FirstPersonHandsAndItems.tick: apply vanilla's immediate replacements before hands_busy or ItemParts.
         let mut vanilla_same = [false; 2];
         for h in 0..2 {
             let replaced = self.client.hands_replaced[h];
@@ -391,10 +390,14 @@ impl crate::game::ClientGame<'_> {
         let hands_busy = self.hands_busy();
         let mut changed = [false; 2];
         if !hands_busy {
+            let has_hook =
+                mod_api::__private::has_part_hook(mod_api::HookId::ShouldCauseReequipAnimation);
             for h in 0..2 {
                 let mut reequip = !vanilla_same[h];
-                self.reequip_part(h, &next[h], &mut reequip);
-                if !reequip {
+                if has_hook {
+                    self.reequip_part(h, &next[h], &mut reequip);
+                }
+                if !reequip && !vanilla_same[h] {
                     self.client.visible_hands[h] = next[h].clone();
                     self.client.hands_replaced[h] = false;
                 }
@@ -415,11 +418,7 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    /// `ClientHooks.shouldCauseReequipAnimation` /
-    /// `IItemExtension.shouldCauseReequipAnimation` for hand `h` (0 main, 1
-    /// off) on the non-busy path: asked whenever both the shown and next held
-    /// stacks are nonempty. `reequip` starts with vanilla's answer and the
-    /// shown item's parts may leave it alone or replace it.
+    /// Asks the shown item's `should_cause_reequip_animation` parts for hand `h` (0 main, 1 off) on non-busy ticks when both stacks are nonempty.
     pub(in crate::game::client_side) fn reequip_part(
         &mut self,
         h: usize,

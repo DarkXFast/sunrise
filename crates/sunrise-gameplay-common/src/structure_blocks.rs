@@ -30,8 +30,7 @@ pub fn template_size(tag: &Tag) -> [i32; 3] {
     size
 }
 
-/// `FileUtil.isPathPortable`-like check of the path under `structure/`: no
-/// empty, `.` or `..` segments.
+/// Path check under `structure/`: rejects empty, `.`, and `..` segments.
 pub fn portable_path(path: &str) -> bool {
     path.split('/')
         .all(|s| !s.is_empty() && s != "." && s != "..")

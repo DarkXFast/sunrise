@@ -5,10 +5,7 @@ use sunrise_sim::first_person_sim::Hand;
 /// The hook points. Each does nothing in Sunrise.
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
-    /// `IItemExtension.shouldCauseReequipAnimation`: does `hand` (`slot`)
-    /// lower and rise again to show `stack` in place of `old`? `reequip`
-    /// arrives with vanilla's answer; the parts of `old`'s item may set it.
-    /// Client-side.
+    /// `IItemExtension.shouldCauseReequipAnimation`: client hook letting `old`'s parts override vanilla's `reequip` answer.
     #[inline(never)]
     pub(in crate::game) fn native_should_cause_reequip_animation(
         &self,

@@ -1577,8 +1577,7 @@ pub struct ClientState {
     /// Whether the main and off hand's slots were set to a new stack that
     /// the hand doesn't show yet (`Game::hand_stack_replaced`).
     pub(in crate::game::client_side) hands_replaced: [bool; 2],
-    /// Selected hotbar slot at the previous nonempty main-hand re-equip check
-    /// (`ClientHooks.slotMainHand`).
+    /// Selected hotbar slot at the previous nonempty main-hand re-equip check (`ClientHooks.slotMainHand`).
     pub(in crate::game::client_side) reequip_main_slot: usize,
     pub hand_strength: sunrise_sim::attack_strength::AttackStrength,
     /// Video options a mod set for this session only (`set_session_vsync`, `set_session_clouds`): never in `settings`, so never saved.

@@ -1,4 +1,4 @@
-/// A reequip part: records the stacks, hand, slot and answer it was given, then answers its own.
+/// A reequip part: records the stacks, hand, slot and answer it was given, mutates local inputs, and sets its own answer.
 struct ReequipProbe(bool, Arc<Mutex<Vec<(u32, u32, bool, bool)>>>);
 
 impl ItemPart for ReequipProbe {
@@ -18,6 +18,8 @@ impl ItemPart for ReequipProbe {
             event.slot_changed,
             event.reequip,
         ));
+        event.hand = Hand::Off;
+        event.slot_changed = false;
         event.reequip = self.0;
     }
 }
@@ -27,30 +29,34 @@ fn reequip_parts_start_from_vanillas_answer_and_answer_in_turn() {
     install(Vec::<ModEntry>::new().into());
     let heard = Arc::new(Mutex::new(Vec::new()));
     install_parts(Parts {
-        items: [true, false]
+        items: [false, true]
             .map(|answer| leak(ReequipProbe(answer, heard.clone())) as &dyn ItemPart)
             .into(),
         ..Default::default()
     });
-    let stick = |count| ItemStack {
+    let incoming = ItemStack {
+        item: "fixture:apple".into(),
+        count: 2,
+    };
+    let shown = ItemStack {
         item: "fixture:stick".into(),
-        count,
+        count: 1,
     };
     let mut reequip = true;
     dispatch_should_cause_reequip_animation(
         &TestHost,
-        &stick(2),
-        &stick(1),
+        &incoming,
+        &shown,
         Hand::Main,
         EquipmentSlot,
         true,
         &mut reequip,
     );
-    // The second part is given the first part's answer, and its own is the last word.
-    assert!(!reequip);
+    // Each part gets fresh engine inputs, while the first part's `reequip` answer carries to the next.
+    assert!(reequip);
     assert_eq!(
         *heard.lock().unwrap(),
-        [(2, 1, true, true), (2, 1, true, true)]
+        [(2, 1, true, true), (2, 1, true, false)]
     );
     install_parts(Parts::default());
 }
