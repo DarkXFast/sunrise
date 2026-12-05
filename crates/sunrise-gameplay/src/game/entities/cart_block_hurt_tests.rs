@@ -423,6 +423,7 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
             "broken_burning_minecart_in_rain_is_put_out",
             "broken_cart_lava_check_still_ignites",
             "slow_new_minecart_pushes_past_no_never_team",
+            "new_minecart_colliding_with_player_pushes_both",
         ],
     ) {
         return;
@@ -685,6 +686,46 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
                 pushes,
                 [(0.0, 0.0), (0.0, 0.0)],
                 "neither cart pushes the other"
+            );
+        }),
+        // `NewMinecartBehavior.pushEntities` pushes an intersecting player and rebounds an empty rideable cart, subject to team rules.
+        "new_minecart_colliding_with_player_pushes_both" => with_cauldron(|game| {
+            with_new_minecarts(game);
+            assert!(game.as_console(|g| g.run_command("fill 1 63 1 8 63 6 minecraft:stone")));
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::new(4.6, 64.0, 3.5),
+            ));
+            assert!(game.as_console(|g| {
+                g.run_command("summon minecraft:minecart 3.5 64 3.5 {Motion:[0.6d,0.0d,0.0d]}")
+            }));
+            game.tick_carts();
+            let player_vx = game.player.as_ref().unwrap().velocity.x;
+            let cart_vx = game.entities.carts[0].core.velocity.x;
+            assert!(
+                player_vx > 0.0,
+                "moving cart pushes player forward: {player_vx}"
+            );
+            assert!(cart_vx < 0.0, "empty cart rebounds from player: {cart_vx}");
+
+            for command in [
+                "kill @e[type=minecraft:minecart]",
+                "team add calm",
+                "team modify calm collisionRule never",
+                "summon minecraft:minecart 3.5 64 3.5 {Tags:[\"calm\"],Motion:[0.6d,0.0d,0.0d]}",
+                "team join calm @e[type=minecraft:minecart,tag=calm]",
+            ] {
+                assert!(game.as_console(|g| g.run_command(command)), "{command}");
+            }
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::new(4.6, 64.0, 3.5),
+            ));
+            game.tick_carts();
+            assert_eq!(
+                game.player.as_ref().unwrap().velocity.x,
+                0.0,
+                "collisionRule never keeps the player unpushed"
             );
         }),
         // `AbstractMinecart.tick`'s lava check on a broken cart: `lavaIgnite`, then half the fall.

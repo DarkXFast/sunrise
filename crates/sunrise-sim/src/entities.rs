@@ -5340,15 +5340,24 @@ mod orb_lava_tests {
             &crate::assets::Assets,
         ),
     ) {
-        let Some(v) = crate::test_fixtures::vanilla() else {
-            eprintln!("orb lava fixture unavailable: prepared resources missing");
-            return;
-        };
-        let (assets, facts) = (&v.assets, &v.facts);
-        let fluids = crate::motion::FluidResources::new(assets, facts).unwrap();
-        let collision = &v.collision;
+        static FIXTURE: std::sync::OnceLock<(
+            crate::assets::Assets,
+            BlockFacts,
+            BlockCollisionRegistry<'static>,
+            crate::motion::FluidResources,
+        )> = std::sync::OnceLock::new();
+        let (assets, facts, collision, fluids) = FIXTURE.get_or_init(|| {
+            let root = crate::prepared_test_root::prepared_root(&[
+                sunrise_core::prepared_test_support::SERVER_INPUTS,
+            ]);
+            let assets = crate::assets::Assets::load(&root).unwrap();
+            let facts = BlockFacts::load(&root, assets.registry).unwrap();
+            let collision = crate::collisions::load(&root, assets.registry).unwrap();
+            let fluids = crate::motion::FluidResources::new(&assets, &facts).unwrap();
+            (assets, facts, collision, fluids)
+        });
         let mut world = World::test_scene_with_placements(assets, &[], 3).unwrap();
-        f(&mut world, facts, collision, &fluids, assets);
+        f(&mut world, facts, collision, fluids, assets);
     }
 
     fn sample_orb(at: Vec3, health: i32) -> ExperienceOrb {

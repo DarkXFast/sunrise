@@ -52,7 +52,8 @@ pub trait ItemsHost {
     /// this side's language. An invalid stack is a [`TextFormError`].
     fn hover_name(&self, stack: &ItemStack) -> Result<Text, TextFormError>;
     /// Side: both.
-    /// `JukeboxSong.fromStack`: resolves `stack`'s effective `minecraft:jukebox_playable` component against the current side's `minecraft:jukebox_song` registry (data packs included), returning `None` when absent or unknown.
+    /// `JukeboxSong.fromStack` for registered `minecraft:jukebox_song` entries on the current side (data packs included), returning `None` when absent, unknown, or unavailable.
+    #[decline_unavailable]
     fn jukebox_song(&self, stack: &ItemStack) -> Option<JukeboxSongInfo>;
     /// Side: both.
     /// Item `item`'s cooking-fuel burn time in ticks (`FuelValues.burnDuration` of its `cooking_fuel`

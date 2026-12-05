@@ -110,10 +110,6 @@ import net.minecraft.world.phys.Vec3;
  * {@code respawn-bits on|off} (each respawn's dimension and the data it keeps), and
  * {@code end}, which writes each player's lines to OUT. {@code boats on|off} records boat paddle metadata;
  * {@code boat-damage on|off} records boat spawn, {@code VehicleEntity.DATA_ID_DAMAGE} updates and removal;
- * {@code boat-fire on|off} records each boat's on-fire shared flag as its entity data changes, by its spawn position;
- * {@code vehicle-moves NAME X,Y,Z,YAW,PITCH;...} sends a ServerboundMoveVehiclePacket for each move, all in one write
- * (so the server handles them in one tick), and {@code vehicle-corrections on|off} records each
- * ClientboundMoveVehiclePacket exactly;
  * {@code hooks on|off} records the entity a fishing bobber hooks, by type;
  * {@code paddle NAME LEFT RIGHT} sends the two boolean paddle states;
  * {@code sounds on|off} records typed sound packets and their complete payloads;

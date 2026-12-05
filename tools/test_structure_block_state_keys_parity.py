@@ -160,11 +160,26 @@ def main():
     actual = run_side('sunrise', sunrise, build, world)
     (build / 'vanilla.txt').write_text('\n'.join(expected) + '\n')
     (build / 'sunrise.txt').write_text('\n'.join(actual) + '\n')
-    passed = sum('Test passed' in l for l in expected)
-    loaded = sum(l.startswith(f'{name}: ') and 'Loaded template' in l for name, _, _ in TEMPLATES for l in expected)
-    # Each placed block is exactly one of the plain candidates.
-    if (loaded < len(TEMPLATES) or passed < sum(len(p) for _, _, p in TEMPLATES)
-            or not any(l.startswith('falling_merged: ') for l in expected)):
+    plain = [c for c in CANDIDATES if '[' not in c]
+    loaded_ok = all(
+        any(l.startswith(f'{name}: ') and 'Loaded template' in l for l in expected)
+        for name, _, _ in TEMPLATES
+    )
+    # Each placed block matches exactly one plain candidate, and every template's stairs face east.
+    blocks_ok = all(
+        sum(any(l.startswith(f'{name} {x} {c}: ') and 'Test passed' in l for l in expected) for c in plain) == 1
+        for name, _, palette in TEMPLATES
+        for x in range(len(palette))
+    )
+    stairs_ok = all(
+        any(l.startswith(f'{name} 1 minecraft:oak_stairs[facing=east]: ') and 'Test passed' in l for l in expected)
+        for name, _, _ in TEMPLATES
+    )
+    entities_ok = all(
+        any(l.startswith(f'{tag}: ') and 'has the following entity data:' in l for l in expected)
+        for tag, _, _, _ in ENTITIES
+    )
+    if not (loaded_ok and blocks_ok and stairs_ok and entities_ok):
         raise AssertionError(f'vanilla placed or read too little (see {build}/vanilla.txt)')
     if expected != actual:
         import difflib

@@ -1484,10 +1484,120 @@ impl crate::game::ServerGame<'_> {
             .bounds()
             .inflate(Vec3::new(reach, reach, reach));
         let mut pushed = rideable && self.cart_meets_mobs(i, hitbox, index, MobMeet::Push);
+        if rideable && let Some(i) = cart_at(&self.common.entities.carts, id, i) {
+            pushed |= self.push_players_and_boats_new(i, hitbox);
+        }
         if let Some(i) = cart_at(&self.common.entities.carts, id, i) {
             pushed |= self.push_carts_in(i, hitbox, index, true);
         }
         picked && !pushed
+    }
+    /// `NewMinecartBehavior.pushEntities` for players and (while occupied) boats in `hitbox`, under team collision rules.
+    fn push_players_and_boats_new(&mut self, i: usize, hitbox: Aabb) -> bool {
+        let (id, pos) = {
+            let c = &self.common.entities.carts[i];
+            (c.core.id, c.core.position)
+        };
+        let occupied = self.has_seated_passengers(id);
+        let host_hit = self.common.riding != Some(id)
+            && !self.common.spectator()
+            && self
+                .common
+                .player
+                .as_ref()
+                .is_some_and(|p| !p.health.dead_or_dying() && hitbox.intersects(p.bounds()));
+        let guest_hits: Vec<(Vec3, String)> = self
+            .server
+            .lan
+            .as_ref()
+            .map(|host| {
+                host.hub
+                    .guests
+                    .iter()
+                    .filter(|g| {
+                        host.hub.here(g)
+                            && g.loaded
+                            && !g.dead
+                            && !g.spectator()
+                            && g.vehicle != Some(id)
+                            && hitbox.intersects(g.bounds())
+                    })
+                    .map(|g| {
+                        let [x, y, z] = g.position;
+                        (Vec3::new(x, y, z), g.name.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let boat_hits: Vec<(usize, u32, Vec3)> = if occupied {
+            self.common
+                .entities
+                .boats
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| hitbox.intersects(b.bounds()))
+                .map(|(k, b)| (k, b.core.id, b.core.position))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !host_hit && guest_hits.is_empty() && boat_hits.is_empty() {
+            return false;
+        }
+        let own = self.team_with_owner(id, || None);
+        let host_allowed = host_hit && pushable_by(own, self.player_team(), true);
+        let guest_positions: Vec<Vec3> = guest_hits
+            .into_iter()
+            .filter(|(_, name)| pushable_by(own, self.common.score.board.players_team(name), true))
+            .map(|(g_pos, _)| g_pos)
+            .collect();
+        let allowed_boats: Vec<(usize, u32, Vec3)> = boat_hits
+            .into_iter()
+            .filter(|(_, b_id, _)| pushable_by(own, self.team_with_owner(*b_id, || None), true))
+            .collect();
+        let mut pushed = false;
+        if host_allowed {
+            pushed = true;
+            if let Some(p_pos) = self.common.player.as_ref().map(|p| p.position)
+                && let Some(v) =
+                    sunrise_gameplay_common::game::boats_common::push_impulse(pos, p_pos)
+            {
+                if !occupied {
+                    self.common
+                        .entities
+                        .carts
+                        .update(i, |c| c.core.velocity = c.core.velocity.subtract(v));
+                }
+                if let Some(p) = self.common.player.as_mut() {
+                    p.velocity = p.velocity.add_vector(v);
+                }
+            }
+        }
+        for g_pos in guest_positions {
+            pushed = true;
+            if !occupied
+                && let Some(v) =
+                    sunrise_gameplay_common::game::boats_common::push_impulse(pos, g_pos)
+            {
+                self.common
+                    .entities
+                    .carts
+                    .update(i, |c| c.core.velocity = c.core.velocity.subtract(v));
+            }
+        }
+        for (k, b_id, b_pos) in allowed_boats {
+            pushed = true;
+            if !self.has_seated_passengers(b_id)
+                && let Some(v) =
+                    sunrise_gameplay_common::game::boats_common::push_impulse(pos, b_pos)
+            {
+                self.common
+                    .entities
+                    .boats
+                    .update(k, |b| b.core.velocity = b.core.velocity.add_vector(v));
+            }
+        }
+        pushed
     }
     /// `AbstractMinecart.move` for a ticked cart stored at `slot`: `Entity.move`, then under `minecart_improvements` `pushAndPickupEntities` on the cart's row, and the rest of the move when it goes on. False when the cart left the level.
     pub(in crate::game::server_side) fn move_ticked_cart(
