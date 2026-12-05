@@ -340,11 +340,7 @@ fn command_cart_into_lava(game: &mut ServerGame<'_>, damage: f32) {
     );
 }
 
-/// A command block minecart on a powered activator rail whose command
-/// takes away the lava source its box reaches. Once its command has run (with
-/// no lava there) and four ticks have passed, the lava is put back: the move's
-/// pass hurts the cart (40), `activateMinecart` runs the command, which takes
-/// the lava away, and the tick's own pass finds none, so the cart survives.
+/// A command block minecart on a powered activator rail whose command takes away the lava source its box reaches. Once its command has run (with no lava there) and four ticks have passed, the lava is put back: the move's pass hurts the cart (40), `activateMinecart` runs the command, which takes the lava away, and the tick's own pass finds none, so the cart survives.
 fn command_cart_takes_the_lava_away(game: &mut ServerGame<'_>) {
     let command = |game: &mut ServerGame<'_>, command: &str| {
         assert!(game.as_console(|g| g.run_command(command)), "{command}");
@@ -401,10 +397,7 @@ fn command_cart_takes_the_lava_away(game: &mut ServerGame<'_>) {
     );
 }
 
-/// An experimental cart near the top of an ascending rail, `damage` taken,
-/// rolling up it; lava past the top. Its first track step ends at the top,
-/// where its box reaches the lava, whose hurt breaks it; a step on from
-/// there would come off the rail and reach the pig the case put past it.
+/// An experimental cart near the top of an ascending rail, `damage` taken, rolling up it; lava past the top. Its first track step ends at the top, where its box reaches the lava, whose hurt breaks it; a step on from there would come off the rail and reach the pig the case put past it.
 fn new_cart_up_into_lava(game: &mut ServerGame<'_>) {
     with_new_minecarts(game);
     let command = |game: &mut ServerGame<'_>, command: &str| {

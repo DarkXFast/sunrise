@@ -361,15 +361,7 @@ impl crate::game::ServerGame<'_> {
         let hit = CartHit::projectile(owner, guest);
         self.hurt_cart(i, damage, creative, false, hit);
     }
-    /// `applyEffectsFromBlocks` for a cart: the `stepOn` of the block under
-    /// it (a block contact's `EntityWrite::Hurt` lands now,
-    /// [`Self::hurt_ticked_cart`]); with `sense` (the cart's slot), the
-    /// entity-sensing blocks' `entityInside` ([`Self::cart_inside_blocks`]),
-    /// which `checkInsideBlocks` runs before `applyAndClear`; a bubble column
-    /// lifts or drags it and resets the fall distance, then the pass's lava
-    /// and fire ([`Self::cart_fire_pass`]). `old` is the cart's
-    /// `oldPosition`, which only a `NewMinecartBehavior` pass sweeps from.
-    /// Returns false when a hurt took the cart out of the level.
+    /// `applyEffectsFromBlocks` for a cart: the `stepOn` of the block under it (a block contact's `EntityWrite::Hurt` lands now, [`Self::hurt_ticked_cart`]); with `sense` (the cart's slot), the entity-sensing blocks' `entityInside` ([`Self::cart_inside_blocks`]), which `checkInsideBlocks` runs before `applyAndClear`; a bubble column lifts or drags it and resets the fall distance, then the pass's lava and fire ([`Self::cart_fire_pass`]). `old` is the cart's `oldPosition`, which only a `NewMinecartBehavior` pass sweeps from. Returns false when a hurt took the cart out of the level.
     pub(in crate::game::server_side) fn cart_block_effects(
         &mut self,
         c: &mut Minecart,
@@ -474,13 +466,7 @@ impl crate::game::ServerGame<'_> {
         }
         c.fall_distance *= 0.5;
     }
-    /// Runs `action` with the ticked copy of a cart in its place in the list
-    /// (at the index it is given), where a cart a block hurt broke stays,
-    /// removed, until its tick ends: code that reads the cart from the list
-    /// (its push, its command) works on it as its tick has left it, and `c`
-    /// takes back what `action` changed. The row holds the cart as it is, so
-    /// mods may reach it meanwhile. Nothing runs once the row is gone. False
-    /// when the row is gone afterwards; `c` is then not the cart's.
+    /// Runs `action` with the ticked copy of a cart in its place in the list (at the index it is given), where a cart a block hurt broke stays, removed, until its tick ends: code that reads the cart from the list (its push, its command) works on it as its tick has left it, and `c` takes back what `action` changed. The row holds the cart as it is, so mods may reach it meanwhile. Nothing runs once the row is gone. False when the row is gone afterwards; `c` is then not the cart's.
     pub(in crate::game::server_side) fn with_ticked_cart_row(
         &mut self,
         c: &mut Minecart,
@@ -522,10 +508,7 @@ impl crate::game::ServerGame<'_> {
             .update(i, |stored| trade_with_row(stored, c));
         true
     }
-    /// `MinecartCommandBlock.activateMinecart`'s `performCommand`, where the
-    /// tick calls it ([`Self::activate_cart`] marks it due): before the
-    /// tick's later block passes, on the cart's row holding the ticked copy.
-    /// False when the command took the cart out of the list.
+    /// `MinecartCommandBlock.activateMinecart`'s `performCommand`, where the tick calls it ([`Self::activate_cart`] marks it due): before the tick's later block passes, on the cart's row holding the ticked copy. False when the command took the cart out of the list.
     pub(in crate::game::server_side) fn run_activated_command(
         &mut self,
         c: &mut Minecart,
@@ -1198,8 +1181,7 @@ impl crate::game::ServerGame<'_> {
     fn cart_block_passes(&mut self, c: &mut Minecart, step_start: Vec3) -> bool {
         self.cart_block_effects(c, step_start, None) && self.cart_block_effects(c, step_start, None)
     }
-    /// `applyNaturalSlowdown` (with `MinecartFurnace`'s push); `factor` is
-    /// `getSlowdownFactor`: 0.997 riding, the empty cart's own by behavior.
+    /// `applyNaturalSlowdown` (with `MinecartFurnace`'s push); `factor` is `getSlowdownFactor`: 0.997 riding, the empty cart's own by behavior.
     pub fn natural_slowdown(&self, c: &mut Minecart, ridden: bool, factor: f64) -> Vec3 {
         let mut v = c.core.velocity;
         let water = c.in_water;
@@ -1386,10 +1368,7 @@ impl crate::game::ServerGame<'_> {
             .inflate(Vec3::new(reach, 0.0, reach));
         self.cart_meets_mobs(i, hitbox, index, MobMeet::Both);
     }
-    /// The living entities in `hitbox` that rideable cart `i` meets, as `meet`
-    /// says: each eligible mob boards it (`startRiding`) and the others get
-    /// `Entity.push(cart)`. True when a mob boarded (`Pickup`) or one was
-    /// pushed (`Push`), as `NewMinecartBehavior` counts them.
+    /// The living entities in `hitbox` that rideable cart `i` meets, as `meet` says: each eligible mob boards it (`startRiding`) and the others get `Entity.push(cart)`. True when a mob boarded (`Pickup`) or one was pushed (`Push`), as `NewMinecartBehavior` counts them.
     fn cart_meets_mobs(
         &mut self,
         i: usize,
@@ -1497,12 +1476,7 @@ impl crate::game::ServerGame<'_> {
         }
         met
     }
-    /// `NewMinecartBehavior.pushAndPickupEntities` for cart `i`, in
-    /// `AbstractMinecart.move` after its first `Entity.move`: an empty
-    /// rideable cart takes the first mob it can in its box grown 0.2
-    /// sideways (no speed needed); only a cart that `collided` pushes, the
-    /// carts and the mobs it cannot take in its box grown 1.0E-7. True when
-    /// the move goes on: a mob boarded and nothing was pushed.
+    /// `NewMinecartBehavior.pushAndPickupEntities` for cart `i`, in `AbstractMinecart.move` after its first `Entity.move`: an empty rideable cart takes the first mob it can in its box grown 0.2 sideways (no speed needed); only a cart that `collided` pushes, the carts and the mobs it cannot take in its box grown 1.0E-7. True when the move goes on: a mob boarded and nothing was pushed.
     fn push_and_pickup_new(&mut self, i: usize, collided: bool, index: &mut CartIndex) -> bool {
         let (id, rideable) = {
             let c = &self.common.entities.carts[i];
@@ -1532,10 +1506,7 @@ impl crate::game::ServerGame<'_> {
         }
         picked && !pushed
     }
-    /// `AbstractMinecart.move` for a ticked cart stored at `slot`: `Entity.move`,
-    /// then under `minecart_improvements` `pushAndPickupEntities` on the cart's
-    /// row, and the rest of the move when it goes on. False when the cart left
-    /// the level.
+    /// `AbstractMinecart.move` for a ticked cart stored at `slot`: `Entity.move`, then under `minecart_improvements` `pushAndPickupEntities` on the cart's row, and the rest of the move when it goes on. False when the cart left the level.
     pub(in crate::game::server_side) fn move_ticked_cart(
         &mut self,
         c: &mut Minecart,
@@ -1748,9 +1719,7 @@ impl crate::game::ServerGame<'_> {
         self.push_carts_in(i, hitbox, index, false);
         self.pickup_from_cart(i, index);
     }
-    /// Each other cart in `hitbox` gets `push(cart i)`: `pushOtherMinecart`
-    /// along cart `i`'s facing only, or under `new` (`minecart_improvements`)
-    /// from its own movement in any direction. True when a cart was in it.
+    /// Each other cart in `hitbox` gets `push(cart i)`: `pushOtherMinecart` along cart `i`'s facing only, or under `new` (`minecart_improvements`) from its own movement in any direction. True when a cart was in it.
     fn push_carts_in(&mut self, i: usize, hitbox: Aabb, index: &mut CartIndex, new: bool) -> bool {
         let mut near = std::mem::take(&mut index.near);
         if !index.carts_near(&self.common.entities.carts, i, hitbox, &mut near) {

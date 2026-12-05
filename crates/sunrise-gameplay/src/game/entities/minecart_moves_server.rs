@@ -5,15 +5,11 @@ use sunrise_gameplay_common::game::collision_source::Mover;
 use sunrise_level::collisions::SceneCollisions;
 
 impl ServerGame<'_> {
-    /// Entity.move for a cart: collisions zero the blocked components, the world border's walls
-    /// among them (`CollisionGetter.borderCollision`, asked for every entity). `sense` is the
-    /// cart's slot when an `OldMinecartBehavior` pass here senses blocks.
+    /// Entity.move for a cart: collisions zero the blocked components, the world border's walls among them (`CollisionGetter.borderCollision`, asked for every entity). `sense` is the cart's slot when an `OldMinecartBehavior` pass here senses blocks.
     pub fn move_cart(&mut self, c: &mut Minecart, delta: Vec3, sense: Option<usize>) -> bool {
         self.move_cart_colliding(c, delta, sense).0
     }
-    /// [`Self::move_cart`], and whether the move's Y was cut short
-    /// (`Entity.move`'s `verticalCollision`, on the move the gate and the
-    /// stuck multiplier left).
+    /// [`Self::move_cart`], and whether the move's Y was cut short (`Entity.move`'s `verticalCollision`, on the move the gate and the stuck multiplier left).
     pub(in crate::game::server_side) fn move_cart_colliding(
         &mut self,
         c: &mut Minecart,
