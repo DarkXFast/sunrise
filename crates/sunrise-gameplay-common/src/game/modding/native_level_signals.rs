@@ -506,6 +506,9 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
     fn dimension(&self) -> Option<mod_api::DimensionKey> {
         Some(self.level.dimension())
     }
+    fn game_time(&self) -> Option<i64> {
+        Some(self.world().game_time)
+    }
     #[inline]
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.game.enabled_feature_ids().clone())

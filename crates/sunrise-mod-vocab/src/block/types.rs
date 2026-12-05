@@ -166,6 +166,15 @@ pub struct BlockEntityRef {
     pub(crate) generation: u64,
 }
 
+impl BlockEntityRef {
+    /// The level this block entity handle belongs to, so a listener holding only a level view
+    /// can address the level's container (`container_size`, `with_container_stack`) at the
+    /// entity's position without a host.
+    pub fn level(self) -> LevelRef {
+        self.level
+    }
+}
+
 /// Why a block-entity operation could not resolve its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

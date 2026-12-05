@@ -11,6 +11,10 @@ pub trait Hooks {
     /// as it is now, if it still ticks randomly. Lava's fluid random tick
     /// runs either way.
     /// Its disabled owner's subscribed Part keeps the block inert instead of running the template tick.
+    /// The level view is the random-ticking level's own: `LevelHost::game_time` reads the
+    /// game time, and `LevelHost::block_entity(pos)` lends the block's block entity, whose
+    /// `BlockEntityRef::level` builds the `BlockSide` that `LevelHost::container_size` and
+    /// `LevelHost::with_container_stack` take.
     #[hook(
         dispatch = "flat",
         side = "server",
