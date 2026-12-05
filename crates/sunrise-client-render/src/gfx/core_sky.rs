@@ -1,10 +1,11 @@
-//! A resource pack's `core/sky` and `core/stars` shaders: the overworld's sky disc and stars drawn
-//! with the pack's GLSL (`SkyRenderer.renderSkyDisc`, `renderStars`), as a pack that adds a haze
+//! A resource pack's `core/sky` and `core/stars` shaders: the overworld's sky discs and stars drawn
+//! with the pack's GLSL (`SkyRenderer.renderSkyDisc`, `renderDarkDisc`, `renderStars`), as a pack that adds a haze
 //! to the horizon or tints the night sky expects. Without one the sky draws natively (`fs_sky` in
 //! terrain.wgsl, stars.rs).
 
 use crate::polytone_post::ExpressionUniform;
-use glam::Mat4;
+use glam::{Mat4, Vec3};
+use sunrise_core::geometry::trig::{DEG_TO_RAD, Mth};
 use sunrise_glsl::{Glue, Translated};
 use wgpu::util::DeviceExt;
 
@@ -23,15 +24,25 @@ pub(crate) const GLUE: Glue = Glue {
 /// `SkyRenderer.buildSkyDisc(16)`: a fan around the point 16 above the camera, out to 512 every
 /// 45 degrees, as a triangle list.
 pub(crate) fn disc_triangles() -> Vec<[f32; 3]> {
+    sky_disc_triangles(16.0)
+}
+
+/// `SkyRenderer.buildSkyDisc(-16)`: the lower fan with reversed winding.
+pub(crate) fn dark_disc_triangles() -> Vec<[f32; 3]> {
+    sky_disc_triangles(-16.0)
+}
+
+fn sky_disc_triangles(y: f32) -> Vec<[f32; 3]> {
+    let x_radius = y.signum() * 512.0;
     let rim: Vec<[f32; 3]> = (-180..=180)
         .step_by(45)
         .map(|i: i32| {
-            let a = (i as f32).to_radians();
-            [512.0 * a.cos(), 16.0, 512.0 * a.sin()]
+            let a = i as f32 * DEG_TO_RAD;
+            [x_radius * a.mcos(), y, 512.0 * a.msin()]
         })
         .collect();
     rim.windows(2)
-        .flat_map(|edge| [[0.0, 16.0, 0.0], edge[0], edge[1]])
+        .flat_map(|edge| [[0.0, y, 0.0], edge[0], edge[1]])
         .collect()
 }
 
@@ -169,9 +180,10 @@ impl Part {
     }
 }
 
-/// The packs' sky disc and stars pipelines, each present when a pack replaces that shader.
+/// The packs' sky discs and stars pipelines, present when a pack replaces the corresponding shader.
 pub(crate) struct CoreSky {
     disc: Option<Part>,
+    dark: Option<Part>,
     stars: Option<Part>,
 }
 
@@ -221,6 +233,18 @@ impl CoreSky {
         };
         let disc = disc.filter(fits(SKY[0].pipeline));
         let stars = stars.filter(fits(STARS[0].pipeline));
+        let dark = disc
+            .map(|program| {
+                Part::new(
+                    device,
+                    format,
+                    program,
+                    ("dark sky", SKY[0].pipeline),
+                    None,
+                    &dark_disc_triangles(),
+                )
+            })
+            .transpose()?;
         let disc = disc.map(|program| {
             // RenderPipelines.SKY: ColorTargetState.DEFAULT, no blending.
             let name = ("sky", SKY[0].pipeline);
@@ -246,7 +270,7 @@ impl CoreSky {
             Part::new(device, format, program, name, Some(overlay), &triangles)
         });
         let stars = stars.transpose()?;
-        Ok((disc.is_some() || stars.is_some()).then_some(Self { disc, stars }))
+        Ok((disc.is_some() || stars.is_some()).then_some(Self { disc, dark, stars }))
     }
 
     pub(super) fn draws_disc(&self) -> bool {
@@ -257,18 +281,23 @@ impl CoreSky {
         self.stars.is_some()
     }
 
-    /// Uploads the disc's and the stars' blocks: `sky` and `stars` from [`uniforms`], then each
-    /// one's Polytone blocks (the frame's `PolyGlobals` and its expression uniforms).
+    /// Uploads the sky discs' and the stars' vanilla blocks, then each one's Polytone blocks
+    /// (the frame's `PolyGlobals` and its expression uniforms).
     pub(super) fn prepare(
         &self,
         uploads: &mut super::upload::Uploads,
         encoder: &mut wgpu::CommandEncoder,
         sky: &[u8],
+        dark: &[u8],
         stars: Option<&[u8]>,
     ) {
         if let Some(disc) = &self.disc {
             uploads.buffer(encoder, &disc.uniform, 0, sky);
             disc.extra.upload(uploads, encoder, &disc.uniform);
+        }
+        if let Some(part) = &self.dark {
+            uploads.buffer(encoder, &part.uniform, 0, dark);
+            part.extra.upload(uploads, encoder, &part.uniform);
         }
         if let (Some(part), Some(data)) = (&self.stars, stars) {
             uploads.buffer(encoder, &part.uniform, 0, data);
@@ -276,11 +305,11 @@ impl CoreSky {
         }
     }
 
-    /// The disc's and the stars' expression uniforms.
+    /// The sky discs' and the stars' expression uniforms.
     pub(super) fn expression_blocks(
         &mut self,
     ) -> impl Iterator<Item = &mut super::expression_blocks::ExpressionBlocks> {
-        [self.disc.as_mut(), self.stars.as_mut()]
+        [self.disc.as_mut(), self.dark.as_mut(), self.stars.as_mut()]
             .into_iter()
             .flatten()
             .map(|part| &mut part.extra)
@@ -290,6 +319,13 @@ impl CoreSky {
     pub(super) fn draw_disc(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(disc) = &self.disc {
             disc.draw(pass);
+        }
+    }
+
+    /// `SkyRenderer.renderDarkDisc`: the caller sets its own group 0 again after.
+    pub(super) fn draw_dark_disc(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(dark) = &self.dark {
+            dark.draw(pass);
         }
     }
 
@@ -327,24 +363,64 @@ pub(super) fn uniforms(
     bytes
 }
 
+/// `SkyRenderer.renderDarkDisc` draws a black fan translated to four blocks below the camera.
+pub(super) fn dark_disc_uniforms(
+    globals: [u8; 48],
+    projection: Mat4,
+    view: Mat4,
+    fog_color: [f32; 4],
+    fog: [f32; 6],
+) -> Vec<u8> {
+    uniforms(
+        globals,
+        projection,
+        view * Mat4::from_translation(Vec3::new(0.0, 12.0, 0.0)),
+        [0.0, 0.0, 0.0, 1.0],
+        fog_color,
+        fog,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sunrise_core::geometry::trig::{cos, sin};
 
-    /// `buildSkyDisc(16)`: eight triangles from the point above the camera to the rim, which
-    /// starts and ends at x -512 (cos 180°) and passes through z -512, x 512 and z 512.
+    fn assert_sky_fan(triangles: &[[f32; 3]], y: f32, x_radius: f32) {
+        let rim = [-180.0, -135.0, -90.0, -45.0, 0.0, 45.0, 90.0, 135.0, 180.0].map(|degrees| {
+            let angle = f64::from(degrees * DEG_TO_RAD);
+            [x_radius * cos(angle), y, 512.0 * sin(angle)]
+        });
+        assert_eq!(triangles.len(), 24);
+        for (sector, triangle) in triangles.chunks_exact(3).enumerate() {
+            let expected = [[0.0, y, 0.0], rim[sector], rim[sector + 1]];
+            assert_eq!(triangle, expected, "sector {sector}");
+        }
+    }
+
+    #[test]
+    fn the_dark_disc_is_vanillas_lower_fan() {
+        assert_sky_fan(&dark_disc_triangles(), -16.0, -512.0);
+    }
+
+    #[test]
+    fn dark_disc_translation_follows_the_camera_pitch() {
+        let view = Mat4::from_rotation_x(std::f32::consts::FRAC_PI_6);
+        let blocks = dark_disc_uniforms([0; 48], Mat4::IDENTITY, view, [0.0; 4], [0.0; 6]);
+        let read_vec4 = |offset: usize| {
+            std::array::from_fn::<_, 4, _>(|i| {
+                let start = (offset + i) * 4;
+                f32::from_ne_bytes(blocks[start..start + 4].try_into().unwrap())
+            })
+        };
+        let [x, y, z, _] = view.y_axis.to_array();
+        assert_eq!(read_vec4(128 + 12), [12.0 * x, 12.0 * y, 12.0 * z, 1.0]);
+        assert_eq!(read_vec4(160), [0.0, 0.0, 0.0, 1.0]);
+    }
+
     #[test]
     fn the_disc_is_vanillas_fan_as_triangles() {
-        let triangles = disc_triangles();
-        assert_eq!(triangles.len(), 24);
-        assert!(triangles.chunks(3).all(|t| t[0] == [0.0, 16.0, 0.0]));
-        let rim: Vec<[f32; 3]> = triangles.chunks(3).map(|t| t[1]).collect();
-        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
-        assert!(near(rim[0], [-512.0, 16.0, 0.0]));
-        assert!(near(rim[2], [0.0, 16.0, -512.0]));
-        assert!(near(rim[4], [512.0, 16.0, 0.0]));
-        assert!(near(rim[6], [0.0, 16.0, 512.0]));
-        assert!(near(triangles[23], [-512.0, 16.0, 0.0]));
+        assert_sky_fan(&disc_triangles(), 16.0, 512.0);
     }
 
     /// The sky's and the stars' pipelines are made on a frame of linear light too, which keeps
