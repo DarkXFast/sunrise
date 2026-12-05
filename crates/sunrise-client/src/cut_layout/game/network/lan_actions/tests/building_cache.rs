@@ -228,4 +228,82 @@ fn a_guest_put_in_spectator_mid_tick_no_longer_blocks() {
     assert_eq!(cached, fresh);
 }
 
+/// `BlockItem.canPlace` outside a guest's turn (the host placing a block): the
+/// Mover's dead body blocks the cell for its death ticks 0 to 19, and the host
+/// places at tick 20, when `LivingEntity.tickDeath` has removed the body
+/// (`EntityGetter.isUnobstructed` skips only removed entities and spectators).
+/// The host's path reads the guests through `lan_block_trigger_boxes`, not the
+/// shared building cache a guest's own turn uses.
+#[test]
+#[ignore = "daily"]
+fn a_host_placement_is_refused_at_a_dead_guests_body_until_it_is_removed() {
+    use sunrise_gameplay_common::game::Hit;
+    use sunrise_items::items::ItemStack;
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let (floor, cell) = ([8, 99, 8], [8, 100, 8]);
+    game.player.as_mut().unwrap().position = Vec3::new(10.5, 100.0, 8.5);
+    let air = game.world.block(cell[0], cell[1], cell[2]);
+    let hit = Hit {
+        pos: floor,
+        face: [0, 1, 0],
+        point: [8.5, 100.0, 8.5],
+        inside: false,
+    };
+    for death_time in [0, 19, 20] {
+        game.server
+            .lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |mover| {
+                mover.position = [8.5, 100.0, 8.5];
+                mover.health = 0.0;
+                mover.dead = true;
+                mover.death_time = death_time;
+            });
+        game.common.using = None;
+        game.common.cooldowns = Default::default();
+        *game.held_mut() = Some(ItemStack::new("minecraft:stone", 1));
+        game.server.use_failed = false;
+        game.use_hand(Some(&hit)).unwrap();
+        let placed = game.world.block(cell[0], cell[1], cell[2]) != air;
+        assert_eq!(placed, death_time >= 20, "death tick {death_time}");
+    }
+}
+
+/// A stone pressure plate under the Mover's dead body stays pressed for its
+/// death ticks 0 to 19 and releases at tick 20, when `LivingEntity.tickDeath`
+/// has removed the body (`BasePressurePlateBlock.getEntityCount` uses
+/// `EntitySelector.NO_SPECTATORS`, which has no `isAlive` check).
+#[test]
+#[ignore = "daily"]
+fn a_dead_guests_body_keeps_a_pressure_plate_pressed_until_it_is_removed() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let plate = [8, 100, 8];
+    for death_time in [0, 19, 20] {
+        // A fresh, unpressed plate each round: a pressed one would not re-check
+        // itself through `entityInside` and would keep the previous round's tick.
+        assert!(game.run_command("setblock 8 100 8 minecraft:stone_pressure_plate"));
+        game.server
+            .lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |mover| {
+                mover.position = [8.5, 100.0, 8.5];
+                mover.health = 0.0;
+                mover.dead = true;
+                mover.death_time = death_time;
+            });
+        game.tick_blocks().unwrap();
+        let state = game.world.block(plate[0], plate[1], plate[2]);
+        let powered = game.prop(state, "powered").as_deref() == Some("true");
+        assert_eq!(powered, death_time < 20, "death tick {death_time}");
+    }
+}
+
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
