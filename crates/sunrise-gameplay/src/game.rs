@@ -2,11 +2,17 @@
 #[path = "game/server_side.rs"]
 pub mod server_side;
 #[cfg(test)]
+#[path = "game/entities/cart_block_hurt_tests.rs"]
+mod cart_block_hurt_tests;
+#[cfg(test)]
 #[path = "game/entities/entity_tick_families_tests.rs"]
 mod entity_tick_families_tests;
 #[cfg(test)]
 #[path = "game/entities/entity_tick_schedule_tests.rs"]
 mod entity_tick_schedule_tests;
+#[cfg(test)]
+#[path = "game/entities/lava_cauldron_contact_tests.rs"]
+mod lava_cauldron_contact_tests;
 #[path = "game/state_seam.rs"]
 mod state_seam;
 #[allow(unused_imports)]

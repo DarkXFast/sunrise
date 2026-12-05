@@ -124,11 +124,12 @@ pub struct Minecart {
     pub damage: f32,
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
-    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`), a cart never melts it.
+    /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds it up (`InsideBlockEffectType.FREEZE`), fire blocks and lava clear it (`CLEAR_FREEZE`); a cart never thaws on its own.
     pub ticks_frozen: i32,
-    /// `Entity.remainingFireTicks` is persisted as the signed-short `Fire` tag.
+    /// `Entity.remainingFireTicks`, persisted as the signed-short `Fire` tag. Fire blocks and lava light a cart; water, powder snow and rain put it out; a cart runs no `Entity.baseTick`, so its fire never burns down or hurts it.
     pub fire_ticks: i32,
+    /// `Entity.movementThisTick`: the moves `Entity.move` recorded since the cart's last `applyEffectsFromBlocks`, which sweeps them.
+    pub recorded_moves: Vec<sunrise_sim::entities::Movement>,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
     /// stays between ticks (it sets the push's length), only saving drops it.
@@ -428,6 +429,7 @@ impl Minecart {
             no_gravity: false,
             ticks_frozen: 0,
             fire_ticks: 0,
+            recorded_moves: Vec::new(),
             items: vec![None; kind.slots()],
             fuel: 0,
             push: Vec3::ZERO,
