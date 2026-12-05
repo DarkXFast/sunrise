@@ -24,7 +24,7 @@ use crate::Pack;
 use crate::condition::{self, Conditionals, split_directive};
 use crate::pack::normalize;
 
-const MAX_DEPTH: usize = 10;
+pub(crate) const MAX_DEPTH: usize = 10;
 /// The most bytes of code a stage may grow to, and what the translator lets naga read of it
 /// (`sunrise_mod_pipeline::guard::refusal_within`).
 pub(crate) const MAX_STAGE_BYTES: usize = 4 << 20;
@@ -307,68 +307,180 @@ const MAX_INCLUDE_DIRECTIVE_BYTES: usize = 4096;
 enum IncludeLineState {
     LeadingWhitespace,
     DirectivePrefix,
-    Include,
+    IncludeTarget,
+    IncludeTrailing,
     Skip,
 }
 
-#[doc = "The pack-relative targets of `#include` directives in `text`, resolved as [`preprocess`] resolves them while streaming lines in bounded memory."]
+/// Streams comment-stripped physical lines (with trailing `\r` removed) from `text`,
+/// optionally recording `(start_line_index, body)` for block comments when `comments` is `Some`.
+struct StrippedLines<'a, 'c> {
+    rest: &'a str,
+    line: usize,
+    in_block: bool,
+    in_line: bool,
+    block_start: usize,
+    block_body: String,
+    comments: Option<&'c mut Vec<(usize, String)>>,
+    finished: bool,
+}
+
+impl<'a, 'c> StrippedLines<'a, 'c> {
+    fn new(text: &'a str, comments: Option<&'c mut Vec<(usize, String)>>) -> Self {
+        Self {
+            rest: text,
+            line: 0,
+            in_block: false,
+            in_line: false,
+            block_start: 0,
+            block_body: String::new(),
+            comments,
+            finished: false,
+        }
+    }
+
+    fn has_next(&self) -> bool {
+        !self.finished
+    }
+
+    fn next_line(&mut self) -> Option<std::borrow::Cow<'a, str>> {
+        if self.finished {
+            return None;
+        }
+        let (raw_with_cr, next_rest) = match self.rest.find('\n') {
+            Some(at) => (&self.rest[..at], Some(&self.rest[at + 1..])),
+            None => (self.rest, None),
+        };
+        match next_rest {
+            Some(next) => self.rest = next,
+            None => {
+                self.rest = "";
+                self.finished = true;
+            }
+        }
+        let current_line = self.line;
+        self.line += 1;
+
+        if self.in_line {
+            self.in_line = raw_with_cr.trim_end_matches('\r').ends_with('\\');
+            return Some(std::borrow::Cow::Borrowed(""));
+        }
+        if !self.in_block && !raw_with_cr.as_bytes().contains(&b'/') {
+            return Some(std::borrow::Cow::Borrowed(
+                raw_with_cr.trim_end_matches('\r'),
+            ));
+        }
+        let mut out = String::new();
+        let mut cursor = raw_with_cr;
+        while !cursor.is_empty() {
+            if self.in_block {
+                if let Some(end) = cursor.find("*/") {
+                    if let Some(comments) = self.comments.as_deref_mut() {
+                        self.block_body.push_str(&cursor[..end]);
+                        comments.push((self.block_start, std::mem::take(&mut self.block_body)));
+                    }
+                    self.in_block = false;
+                    cursor = &cursor[end + 2..];
+                } else {
+                    if self.comments.is_some() {
+                        self.block_body.push_str(cursor);
+                        if !self.finished {
+                            self.block_body.push('\n');
+                        }
+                    }
+                    break;
+                }
+            } else if let Some(at) = cursor.find('/') {
+                let (before, from) = cursor.split_at(at);
+                out.push_str(before);
+                if let Some(body) = from.strip_prefix("//") {
+                    self.in_line = body.trim_end_matches('\r').ends_with('\\');
+                    break;
+                } else if let Some(after) = from.strip_prefix("/*") {
+                    out.push(' ');
+                    if let Some(end) = after.find("*/") {
+                        if let Some(comments) = self.comments.as_deref_mut() {
+                            comments.push((current_line, after[..end].to_owned()));
+                        }
+                        cursor = &after[end + 2..];
+                    } else {
+                        self.in_block = true;
+                        self.block_start = current_line;
+                        if self.comments.is_some() {
+                            self.block_body.clear();
+                            self.block_body.push_str(after);
+                            if !self.finished {
+                                self.block_body.push('\n');
+                            }
+                        }
+                        break;
+                    }
+                } else {
+                    out.push('/');
+                    cursor = &from[1..];
+                }
+            } else {
+                out.push_str(cursor);
+                break;
+            }
+        }
+        if self.finished && self.in_block {
+            if let Some(comments) = self.comments.as_deref_mut() {
+                comments.push((self.block_start, std::mem::take(&mut self.block_body)));
+            }
+            self.in_block = false;
+        }
+        while out.ends_with('\r') {
+            out.pop();
+        }
+        Some(std::borrow::Cow::Owned(out))
+    }
+}
+
+#[doc = "The pack-relative targets of `#include` directives in `text`, resolved via the same comment-stripping and logical-line continuation rules as [`preprocess`] in bounded memory."]
 pub fn include_targets(from_file: &str, text: &str) -> Vec<String> {
     if !text.contains("include") && !text.contains('\\') {
         return Vec::new();
     }
     let mut targets = Vec::new();
-    let mut lines = text
-        .split('\n')
-        .map(|line| line.trim_end_matches('\r'))
-        .peekable();
-    let (mut in_block, mut in_line) = (false, false);
+    let mut lines = StrippedLines::new(text, None);
     let mut state = IncludeLineState::LeadingWhitespace;
     let mut scratch = String::new();
-    while let Some(raw) = lines.next() {
-        let has_next = lines.peek().is_some();
-        if in_line {
-            in_line = raw.ends_with('\\');
-            if state == IncludeLineState::Include
-                && let Some(target) = parse_include_directive(from_file, &scratch)
+    let mut pending_bs: usize = 0;
+    while let Some(seg) = lines.next_line() {
+        let has_next = lines.has_next();
+        if state == IncludeLineState::LeadingWhitespace && pending_bs == 0 && !seg.ends_with('\\') {
+            if seg.as_bytes().contains(&b'#')
+                && let Some(target) = parse_include_directive(from_file, &seg)
             {
                 targets.push(target);
             }
-            state = IncludeLineState::LeadingWhitespace;
-            scratch.clear();
             continue;
         }
-        if state == IncludeLineState::LeadingWhitespace && !in_block {
-            let bytes = raw.as_bytes();
-            let has_slash = bytes.contains(&b'/');
-            let ends_bs = bytes.last() == Some(&b'\\');
-            if !has_slash && !ends_bs {
-                if bytes.contains(&b'#')
-                    && let Some(target) = parse_include_directive(from_file, raw)
-                {
-                    targets.push(target);
-                }
-                continue;
-            }
+        let seg_bs = seg.bytes().rev().take_while(|&b| b == b'\\').count();
+        if seg_bs == seg.len() {
+            pending_bs += seg_bs;
+        } else {
+            flush_backslashes(&mut pending_bs, &mut state, &mut scratch);
+            push_include_chunk(&seg[..seg.len() - seg_bs], &mut state, &mut scratch);
+            pending_bs = seg_bs;
         }
-        let continued = scan_line_for_include(
-            raw,
-            has_next,
-            &mut in_block,
-            &mut in_line,
-            &mut state,
-            &mut scratch,
-        );
-        if !continued {
-            if matches!(
-                state,
-                IncludeLineState::DirectivePrefix | IncludeLineState::Include
-            ) && let Some(target) = parse_include_directive(from_file, &scratch)
-            {
-                targets.push(target);
-            }
-            state = IncludeLineState::LeadingWhitespace;
-            scratch.clear();
+        if pending_bs > 0 && has_next {
+            pending_bs -= 1;
+            continue;
         }
+        flush_backslashes(&mut pending_bs, &mut state, &mut scratch);
+        if matches!(
+            state,
+            IncludeLineState::DirectivePrefix
+                | IncludeLineState::IncludeTarget
+                | IncludeLineState::IncludeTrailing
+        ) && let Some(target) = parse_include_directive(from_file, &scratch)
+        {
+            targets.push(target);
+        }
+        state = IncludeLineState::LeadingWhitespace;
+        scratch.clear();
     }
     targets
 }
@@ -383,12 +495,33 @@ fn parse_include_directive(from_file: &str, line: &str) -> Option<String> {
     resolve(from_file, target)
 }
 
+fn flush_backslashes(pending_bs: &mut usize, state: &mut IncludeLineState, scratch: &mut String) {
+    if *pending_bs == 0 {
+        return;
+    }
+    let count = std::mem::take(pending_bs);
+    if *state == IncludeLineState::Skip {
+        return;
+    }
+    if *state == IncludeLineState::LeadingWhitespace {
+        *state = IncludeLineState::Skip;
+        return;
+    }
+    for _ in 0..count {
+        push_include_chunk("\\", state, scratch);
+        if *state == IncludeLineState::Skip {
+            break;
+        }
+    }
+}
+
 fn push_include_chunk(chunk: &str, state: &mut IncludeLineState, scratch: &mut String) {
     if chunk.is_empty() || *state == IncludeLineState::Skip {
         return;
     }
-    let rest = if *state == IncludeLineState::LeadingWhitespace {
-        let trimmed = chunk.trim_start();
+    let mut rest = chunk;
+    if *state == IncludeLineState::LeadingWhitespace {
+        let trimmed = rest.trim_start();
         if trimmed.is_empty() {
             return;
         }
@@ -397,120 +530,92 @@ fn push_include_chunk(chunk: &str, state: &mut IncludeLineState, scratch: &mut S
             return;
         }
         *state = IncludeLineState::DirectivePrefix;
-        trimmed
-    } else {
-        chunk
-    };
-    if *state == IncludeLineState::DirectivePrefix {
-        if scratch.len() + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
-            let take = MAX_INCLUDE_DIRECTIVE_BYTES.saturating_sub(scratch.len());
-            let take = rest.floor_char_boundary(take);
-            scratch.push_str(&rest[..take]);
-        } else {
-            scratch.push_str(rest);
-        }
-        let after_hash = scratch[1..].trim_start();
-        if after_hash.is_empty() {
+        scratch.push('#');
+        rest = &trimmed[1..];
+        if rest.is_empty() {
             return;
         }
-        let word_end = after_hash
+    }
+    if *state == IncludeLineState::DirectivePrefix {
+        // Skip arbitrary whitespace between `#` and the directive keyword without buffering it.
+        if scratch.len() == 1 {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                return;
+            }
+        }
+        let word_end = rest
             .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(after_hash.len());
-        let word = &after_hash[..word_end];
-        if word_end < after_hash.len() {
-            if word == "include" && scratch.len() <= MAX_INCLUDE_DIRECTIVE_BYTES {
-                *state = IncludeLineState::Include;
+            .unwrap_or(rest.len());
+        let word_part = &rest[..word_end];
+        let after_word = &rest[word_end..];
+        if scratch.len() - 1 + word_part.len() > "include".len() {
+            *state = IncludeLineState::Skip;
+            scratch.clear();
+            return;
+        }
+        scratch.push_str(word_part);
+        let word = &scratch[1..];
+        if word_end < rest.len() {
+            if word == "include" {
+                scratch.push(' ');
+                *state = IncludeLineState::IncludeTarget;
+                rest = after_word;
             } else {
                 *state = IncludeLineState::Skip;
                 scratch.clear();
+                return;
             }
         } else if !"include".starts_with(word) {
             *state = IncludeLineState::Skip;
             scratch.clear();
+            return;
+        } else {
+            return;
         }
-        return;
     }
-    if *state == IncludeLineState::Include {
-        if scratch.len() + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+    if *state == IncludeLineState::IncludeTarget {
+        const PREFIX_LEN: usize = "#include ".len();
+        if scratch.len() == PREFIX_LEN {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                return;
+            }
+        }
+        if let Some(ws) = rest.find(char::is_whitespace) {
+            let part = &rest[..ws];
+            if scratch.len() + part.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+                *state = IncludeLineState::Skip;
+                scratch.clear();
+                return;
+            }
+            scratch.push_str(part);
+            *state = IncludeLineState::IncludeTrailing;
+            rest = &rest[ws..];
+        } else {
+            if scratch.len() + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
+                *state = IncludeLineState::Skip;
+                scratch.clear();
+                return;
+            }
+            scratch.push_str(rest);
+            return;
+        }
+    }
+    if *state == IncludeLineState::IncludeTrailing {
+        // After the target token, any trailing whitespace is skipped; non-whitespace tokens are
+        // still appended (up to the bound) so `split_directive` sees the exact `rest`.
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if scratch.len() + 1 + rest.len() > MAX_INCLUDE_DIRECTIVE_BYTES {
             *state = IncludeLineState::Skip;
             scratch.clear();
-        } else {
-            scratch.push_str(rest);
+            return;
         }
+        scratch.push_str(rest);
     }
-}
-
-fn emit_stripped(
-    chunk: &str,
-    pending_bs: &mut bool,
-    state: &mut IncludeLineState,
-    scratch: &mut String,
-) {
-    if chunk.is_empty() {
-        return;
-    }
-    if *pending_bs {
-        push_include_chunk("\\", state, scratch);
-        *pending_bs = false;
-    }
-    if let Some(without_bs) = chunk.strip_suffix('\\') {
-        push_include_chunk(without_bs, state, scratch);
-        *pending_bs = true;
-    } else {
-        push_include_chunk(chunk, state, scratch);
-    }
-}
-
-fn scan_line_for_include(
-    raw: &str,
-    has_next: bool,
-    in_block: &mut bool,
-    in_line: &mut bool,
-    state: &mut IncludeLineState,
-    scratch: &mut String,
-) -> bool {
-    let mut rest = raw;
-    let mut pending_bs = false;
-    while !rest.is_empty() {
-        if *in_block {
-            if let Some(end) = rest.find("*/") {
-                *in_block = false;
-                emit_stripped(" ", &mut pending_bs, state, scratch);
-                rest = &rest[end + 2..];
-            } else {
-                break;
-            }
-        } else if let Some(at) = rest.find('/') {
-            let (before, from) = rest.split_at(at);
-            emit_stripped(before, &mut pending_bs, state, scratch);
-            if from.starts_with("//") {
-                *in_line = from.ends_with('\\');
-                break;
-            } else if let Some(after) = from.strip_prefix("/*") {
-                if let Some(end) = after.find("*/") {
-                    emit_stripped(" ", &mut pending_bs, state, scratch);
-                    rest = &after[end + 2..];
-                } else {
-                    *in_block = true;
-                    emit_stripped(" ", &mut pending_bs, state, scratch);
-                    break;
-                }
-            } else {
-                emit_stripped("/", &mut pending_bs, state, scratch);
-                rest = &from[1..];
-            }
-        } else {
-            emit_stripped(rest, &mut pending_bs, state, scratch);
-            break;
-        }
-    }
-    if pending_bs {
-        if has_next {
-            return true;
-        }
-        push_include_chunk("\\", state, scratch);
-    }
-    false
 }
 
 /// Join one preprocessor logical line, returning the next physical line after it.
@@ -766,45 +871,19 @@ fn resolve(from_file: &str, target: &str) -> Option<String> {
     }
 }
 
-/// `text` with comments replaced by spaces (new lines kept, so line numbers hold), and the body of
-/// each block comment with the index of the line it starts on.
+#[doc = "`text` with comments replaced by spaces (new lines kept, so line numbers hold), and the body of each block comment with the index of the line it starts on."]
 fn strip_comments(text: &str) -> (String, Vec<(usize, String)>) {
     let mut out = String::with_capacity(text.len());
     let mut comments = Vec::new();
-    let (mut rest, mut line) = (text, 0);
-    while let Some(at) = rest.find('/') {
-        let (before, from) = rest.split_at(at);
-        out.push_str(before);
-        line += before.matches('\n').count();
-        if let Some(body) = from.strip_prefix("//") {
-            // A line comment ending in a backslash includes the next line (GLSL 4.60, 3.4; Iris
-            // does so too): such a comment runs on. Its line breaks stay.
-            let mut end = body.len();
-            for (at, _) in body.match_indices('\n') {
-                if !body[..at].trim_end_matches('\r').ends_with('\\') {
-                    end = at;
-                    break;
-                }
-            }
-            let joined = body[..end].matches('\n').count();
-            line += joined;
-            out.extend(std::iter::repeat_n('\n', joined));
-            rest = &body[end..];
-        } else if let Some(body) = from.strip_prefix("/*") {
-            let end = body.find("*/").unwrap_or(body.len());
-            let comment = &body[..end];
-            comments.push((line, comment.to_owned()));
-            let newlines = comment.matches('\n').count();
-            line += newlines;
-            out.push(' ');
-            out.extend(std::iter::repeat_n('\n', newlines));
-            rest = body.get(end + 2..).unwrap_or("");
-        } else {
-            out.push('/');
-            rest = &from[1..];
+    let mut lines = StrippedLines::new(text, Some(&mut comments));
+    let mut first = true;
+    while let Some(line) = lines.next_line() {
+        if !first {
+            out.push('\n');
         }
+        first = false;
+        out.push_str(&line);
     }
-    out.push_str(rest);
     (out, comments)
 }
 
@@ -1502,6 +1581,11 @@ mod tests {
             "#define HUGE \\\n{}1\n#include \"after_huge_define.cfg\"\n",
             "  + 1 \\\n".repeat(4_000)
         );
+        let wide_trivia = format!(
+            "#include{}\"wide_trivia.cfg\"{}// comment\n",
+            " ".repeat(6_000),
+            " ".repeat(6_000),
+        );
         let cases = [
             "\
             #version 150\n\
@@ -1523,6 +1607,10 @@ mod tests {
             "\\\n\n#include \"after_blank_splice.cfg\"\n",
             "#include \"before_comment_splice.cfg\" \\ // comment\n#include \"next_line.cfg\"\n",
             "#include \"eof_backslash.cfg\"\\",
+            "#inc\\\r// discarded\nlude \"lib/settings.cfg\"\n",
+            "#inc\\\\\n\nlude \"lib/settings.cfg\"\n",
+            "#define X \\\\\n\n#include \"lib/decoy.cfg\"\n",
+            wide_trivia.as_str(),
             huge_define.as_str(),
         ];
         for source in cases {
@@ -1532,6 +1620,31 @@ mod tests {
                 "streaming include_targets diverged on:\n{source:.120}"
             );
         }
+        assert_eq!(
+            include_targets(
+                "world0/final.fsh",
+                "#inc\\\r// discarded\nlude \"lib/settings.cfg\"\n"
+            ),
+            vec!["world0/lib/settings.cfg"]
+        );
+        assert_eq!(
+            include_targets(
+                "world0/final.fsh",
+                "#inc\\\\\n\nlude \"lib/settings.cfg\"\n"
+            ),
+            vec!["world0/lib/settings.cfg"]
+        );
+        assert!(
+            include_targets(
+                "world0/final.fsh",
+                "#define X \\\\\n\n#include \"lib/decoy.cfg\"\n"
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            include_targets("world0/final.fsh", &wide_trivia),
+            vec!["world0/wide_trivia.cfg"]
+        );
         assert_eq!(
             include_targets(
                 "world0/final.fsh",

@@ -653,31 +653,74 @@ fn strip_bom(mut text: String) -> String {
     text
 }
 
+/// Maximum aggregate bytes read from transitively included non-source option files.
+pub const MAX_OPTION_INCLUDE_BYTES: usize = 64 << 20;
+
+#[doc = "Traverse non-source files transitively included from `roots` (depth 0) in shortest-depth breadth-first order up to `preprocess::MAX_DEPTH - 1` and `MAX_OPTION_INCLUDE_BYTES`."]
+pub fn walk_included_option_files<'a, T>(
+    roots: impl IntoIterator<Item = (&'a str, &'a str)>,
+    mut read: impl FnMut(&str) -> Option<(T, usize)>,
+    mut text_of: impl FnMut(&T) -> &str,
+    mut emit: impl FnMut(String, T),
+) {
+    let mut seen = BTreeSet::new();
+    let mut current_level = BTreeSet::new();
+    for (path, text) in roots {
+        seen.insert(path.to_owned());
+        current_level.extend(crate::include_targets(path, text));
+    }
+    let mut total_bytes: usize = 0;
+    for depth in 1..crate::preprocess::MAX_DEPTH {
+        if current_level.is_empty() {
+            break;
+        }
+        let mut next_level = BTreeSet::new();
+        for path in current_level {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Some((value, byte_len)) = read(&path) else {
+                continue;
+            };
+            if total_bytes.saturating_add(byte_len) > MAX_OPTION_INCLUDE_BYTES {
+                return;
+            }
+            total_bytes += byte_len;
+            if depth + 1 < crate::preprocess::MAX_DEPTH {
+                next_level.extend(crate::include_targets(&path, text_of(&value)));
+            }
+            emit(path, value);
+        }
+        current_level = next_level;
+    }
+}
+
 #[doc = "The texts of the pack's sources and of the non-source files they transitively include, as `read` reads them."]
 fn option_texts(pack: &Pack, read: fn(&Pack, &str) -> Option<String>) -> Vec<String> {
     let paths = pack.all_files();
     let known: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    let mut pending = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut texts = Vec::new();
+    let mut root_pairs: Vec<(&str, String)> = Vec::new();
     for path in paths.iter().filter(|path| source(path)) {
-        seen.insert(path.clone());
-        let Some(text) = read(pack, path) else {
-            continue;
-        };
-        pending.extend(crate::include_targets(path, &text));
-        texts.push(strip_bom(text));
-    }
-    while let Some(path) = pending.pop_first() {
-        if !seen.insert(path.clone()) || !known.contains(path.as_str()) {
-            continue;
+        if let Some(text) = read(pack, path) {
+            root_pairs.push((path.as_str(), strip_bom(text)));
         }
-        let Some(text) = read(pack, &path) else {
-            continue;
-        };
-        pending.extend(crate::include_targets(&path, &text));
-        texts.push(strip_bom(text));
     }
+    let mut extra = Vec::new();
+    walk_included_option_files(
+        root_pairs.iter().map(|(p, t)| (*p, t.as_str())),
+        |path| {
+            if !known.contains(path) {
+                return None;
+            }
+            let text = strip_bom(read(pack, path)?);
+            let len = text.len();
+            Some((text, len))
+        },
+        String::as_str,
+        |_, text| extra.push(text),
+    );
+    let mut texts: Vec<String> = root_pairs.into_iter().map(|(_, t)| t).collect();
+    texts.extend(extra);
     texts
 }
 
@@ -687,24 +730,23 @@ fn source(path: &str) -> bool {
 
 #[doc = "The option source files and the non-source files they transitively include, borrowed from already-decoded sources."]
 fn option_texts_from_sources(files: &BTreeMap<String, String>) -> Vec<&str> {
-    let mut pending = BTreeSet::new();
-    let mut seen = BTreeSet::new();
     let mut texts = Vec::new();
+    let mut roots: Vec<(&str, &str)> = Vec::new();
     for (path, text) in files.iter().filter(|(path, _)| source(path)) {
-        seen.insert(path.clone());
-        pending.extend(crate::include_targets(path, text));
-        texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
+        let stripped = text.strip_prefix('\u{feff}').unwrap_or(text.as_str());
+        roots.push((path.as_str(), stripped));
+        texts.push(stripped);
     }
-    while let Some(path) = pending.pop_first() {
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let Some(text) = files.get(&path) else {
-            continue;
-        };
-        pending.extend(crate::include_targets(&path, text));
-        texts.push(text.strip_prefix('\u{feff}').unwrap_or(text.as_str()));
-    }
+    walk_included_option_files(
+        roots,
+        |path| {
+            let text = files.get(path)?;
+            let stripped = text.strip_prefix('\u{feff}').unwrap_or(text.as_str());
+            Some((stripped, stripped.len()))
+        },
+        |s| *s,
+        |_, text| texts.push(text),
+    );
     texts
 }
 
@@ -1866,5 +1908,46 @@ mod tests {
             !off_names.contains(&"composite"),
             "composite should be gated off when USE_BLOOM=false: {off_names:?}"
         );
+    }
+
+    #[test]
+    fn transitive_option_discovery_respects_depth_limit_and_shortest_path() {
+        // `a.fsh` walks d1..d10 (MAX_DEPTH=10 stops after d9); `z.fsh` reaches `shared.cfg` at depth 2.
+        let mut entries: Vec<(String, String)> = vec![
+            (
+                "shaders/a.fsh".to_owned(),
+                "#version 150\n#include \"d1.cfg\"\n#ifdef OPT_D9\n#endif\n#ifdef OPT_D10\n#endif\n#ifdef OPT_SHARED\n#endif\n"
+                    .to_owned(),
+            ),
+            (
+                "shaders/z.fsh".to_owned(),
+                "#version 150\n#include \"shallow.cfg\"\n".to_owned(),
+            ),
+            (
+                "shaders/shallow.cfg".to_owned(),
+                "#include \"shared.cfg\"\n".to_owned(),
+            ),
+            (
+                "shaders/shared.cfg".to_owned(),
+                "#define OPT_SHARED\n".to_owned(),
+            ),
+        ];
+        for d in 1..=9 {
+            let mut body = format!("#include \"d{}.cfg\"\n", d + 1);
+            if d == 9 {
+                body.push_str("#include \"shared.cfg\"\n#define OPT_D9\n");
+            }
+            entries.push((format!("shaders/d{d}.cfg"), body));
+        }
+        entries.push(("shaders/d10.cfg".to_owned(), "#define OPT_D10\n".to_owned()));
+        let borrowed: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let pack = Pack::from_zip_bytes("depth.zip", crate::pack::tests::zip(&borrowed)).unwrap();
+        let switches = switches_on(&pack);
+        assert!(switches.contains("OPT_D9"));
+        assert!(!switches.contains("OPT_D10"));
+        assert!(switches.contains("OPT_SHARED"));
     }
 }

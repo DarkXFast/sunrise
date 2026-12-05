@@ -174,31 +174,31 @@ pub fn active_folder(dim: usize, files: &BTreeMap<String, Vec<u8>>) -> String {
     }
 }
 
-/// Shader text and its recursively included inputs, decoded once and without copying pack assets
-/// such as textures or buffer data into strings.
+#[doc = "Shader text and its depth- and byte-bounded included inputs, decoded once without copying non-text assets."]
 pub fn source_texts(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
-    let mut pending: Vec<String> = files
-        .keys()
-        .filter(|path| is_option_source(path))
-        .cloned()
-        .collect();
-    if files.contains_key("shaders.properties") {
-        pending.push("shaders.properties".to_owned());
-    }
-    while let Some(path) = pending.pop() {
-        if sources.contains_key(&path) {
-            continue;
-        }
-        let Some(bytes) = files.get(&path) else {
-            continue;
-        };
+    let decode = |bytes: &[u8]| {
         let text = String::from_utf8_lossy(bytes);
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
-        if path != "shaders.properties" {
-            pending.extend(sunrise_shaders::include_targets(&path, &text));
-        }
-        sources.insert(path, text);
+        text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+    };
+    for (path, bytes) in files.iter().filter(|(path, _)| is_option_source(path)) {
+        sources.insert(path.clone(), decode(bytes));
+    }
+    let mut extra = Vec::new();
+    sunrise_shaders::walk_included_option_files(
+        sources.iter().map(|(p, t)| (p.as_str(), t.as_str())),
+        |path| {
+            let bytes = files.get(path)?;
+            let text = decode(bytes);
+            let len = text.len();
+            Some((text, len))
+        },
+        String::as_str,
+        |path, text| extra.push((path, text)),
+    );
+    sources.extend(extra);
+    if let Some(bytes) = files.get("shaders.properties") {
+        sources.insert("shaders.properties".to_owned(), decode(bytes));
     }
     sources
 }

@@ -228,9 +228,19 @@ impl<'a> PackSources<'a> {
     }
 }
 
+fn is_canonical_pack_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 impl SourceInventory for PackSources<'_> {
     fn contains(&self, path: &str) -> bool {
-        self.pack.exists(path)
+        is_canonical_pack_path(path) && self.pack.exists(path)
     }
 
     fn line_count(&mut self, path: &str) -> Option<usize> {
@@ -1581,6 +1591,10 @@ mod tests {
         let mut sources = PackSources::new(&pack);
         assert!(!located_note_has_subject(
             "lib/missing.cfg:1: bad token",
+            &mut sources
+        ));
+        assert!(!located_note_has_subject(
+            "ghost/../final.fsh:1: non-canonical path",
             &mut sources
         ));
         assert!(!located_note_has_subject(
