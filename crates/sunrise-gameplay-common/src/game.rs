@@ -1389,6 +1389,7 @@ pub struct WorldTables {
 
 pub struct PreparedParts {
     block_states: Arc<api_values::block_state::Index>,
+    block_tags: Option<Arc<native_worldgen_parts::BlockTagTables>>,
     parts: Option<mod_api::Parts>,
     cauldrons: Arc<cauldron_interactions::Table>,
 }
