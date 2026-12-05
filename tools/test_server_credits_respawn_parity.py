@@ -45,6 +45,9 @@ def script(configured):
     ]
 
 
+PORTAL_TRAVEL_EVENT = '1032'
+
+
 def shown(lines):
     """The credits step's own teleport and signal, then the server's answer to the reply: the Respawn, the
     teleport and the loading-start. A Respawn or loading-start before the reply, or a second teleport, is extra."""
@@ -56,10 +59,11 @@ def shown(lines):
         _, step, kind, value = prefix
         if kind == 'game-event':
             event = json.loads(value)['event']
-            if (step, event) in (('step=credits', WIN_GAME), ('step=credits', LEVEL_CHUNKS_LOAD_START),
-                                 ('step=respawn', LEVEL_CHUNKS_LOAD_START)):
+            if step in REPLY_STEPS and event in (WIN_GAME, LEVEL_CHUNKS_LOAD_START):
                 packets.append(line)
         elif step in REPLY_STEPS and kind in ('respawn', 'teleport-bits'):
+            packets.append(line)
+        elif step == 'step=respawn' and kind == 'event' and value.split(' ', 1)[0] == PORTAL_TRAVEL_EVENT:
             packets.append(line)
         elif step == 'step=respawn' and kind == 'sound-wire':
             event = json.loads(value)['event']

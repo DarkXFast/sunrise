@@ -568,24 +568,15 @@ fn button_to_kind(button: Button) -> MountedWidgetKind {
     }
 }
 
-/// The geometry and hover state read from a mounted custom widget before it draws.
-///
-/// The widget's own accessors (`visible`, `bounds`, `tooltip`) run inside [`call_owner`] so a
-/// widget that panics is contained and disabled instead of unwinding through the frame.
+/// Geometry and hover state read from a mounted custom widget inside `call_owner`.
 #[cfg(feature = "client")]
 struct CustomWidgetFrame {
     bounds: [f32; 4],
     hovered: bool,
-    tip: Option<(WidgetTooltip, [f32; 4], ui::WidgetTooltipPositioner)>,
 }
 
 #[cfg(feature = "client")]
-fn custom_widget_frame(
-    widget: &dyn ScreenWidget,
-    mouse: [f32; 2],
-    focused: bool,
-    keyboard_input: bool,
-) -> Option<CustomWidgetFrame> {
+fn custom_widget_frame(widget: &dyn ScreenWidget, mouse: [f32; 2]) -> Option<CustomWidgetFrame> {
     if !widget.visible() {
         return None;
     }
@@ -594,20 +585,10 @@ fn custom_widget_frame(
         return None;
     }
     let hovered = point_in_rect(mouse, bounds);
-    let tip = ui::widget_tooltip_display(hovered, focused, keyboard_input)
-        .and_then(|positioner| widget.tooltip().map(|tip| (tip, bounds, positioner)));
-    Some(CustomWidgetFrame {
-        bounds,
-        hovered,
-        tip,
-    })
+    Some(CustomWidgetFrame { bounds, hovered })
 }
 
-/// Read the frame of a mounted custom widget and draw it under its owner's panic policy.
-///
-/// Every widget accessor runs inside [`call_owner`], so a widget that panics in `bounds` or
-/// `render` is contained and disabled instead of unwinding through the frame. `render` receives
-/// the widget because [`ScreenWidget::render`] takes `&mut self` and narration is read after it.
+/// Reads and draws a mounted custom widget under its owner's panic policy, preserving callback order.
 #[cfg(feature = "client")]
 #[allow(clippy::too_many_arguments)]
 fn draw_mounted_custom_widget(
@@ -622,22 +603,16 @@ fn draw_mounted_custom_widget(
     scheduled_tooltip: &mut Option<(widgets::PendingWidgetTooltip, bool)>,
     render: impl FnOnce(&mut dyn ScreenWidget, &mut HudBatch, bool),
 ) {
-    if *disabled || !owner.is_enabled() {
-        *disabled = true;
+    if *disabled {
         return;
     }
     let paint = batch.paint_checkpoint();
     let mut custom_tip = None;
     let mut custom_narration = None;
     let outcome = call_owner(owner, disabled, "screen_widget_render", || {
-        let Some(frame) = custom_widget_frame(widget, mouse, focused, keyboard_input) else {
+        let Some(CustomWidgetFrame { bounds, hovered }) = custom_widget_frame(widget, mouse) else {
             return;
         };
-        let CustomWidgetFrame {
-            bounds,
-            hovered,
-            tip,
-        } = frame;
         if widget.active() {
             widgets::target_as(
                 bounds,
@@ -647,7 +622,8 @@ fn draw_mounted_custom_widget(
                 },
             );
         }
-        custom_tip = tip;
+        custom_tip = ui::widget_tooltip_display(hovered, focused, keyboard_input)
+            .and_then(|positioner| widget.tooltip().map(|tip| (tip, bounds, positioner)));
         render(widget, batch, hovered);
         custom_narration = widget
             .narration(mouse)
@@ -4426,6 +4402,51 @@ mod custom_widget_frame_tests {
             |_, _, _| {},
         );
         assert_eq!(widget.bounds_calls(), 1);
+    }
+
+    #[test]
+    fn healthy_widget_checks_input_queries_before_tooltip() {
+        struct OrderProbe(std::cell::RefCell<Vec<&'static str>>);
+        impl ScreenWidget for OrderProbe {
+            fn bounds(&self) -> [f32; 4] {
+                self.0.borrow_mut().push("bounds");
+                [0.0, 0.0, 20.0, 20.0]
+            }
+            fn active(&self) -> bool {
+                self.0.borrow_mut().push("active");
+                true
+            }
+            fn captures_input(&self) -> bool {
+                self.0.borrow_mut().push("captures_input");
+                true
+            }
+            fn tooltip(&self) -> Option<mod_api::WidgetTooltip> {
+                self.0.borrow_mut().push("tooltip");
+                None
+            }
+        }
+        let owner = widget_callback_owner();
+        let mut widget = OrderProbe(std::cell::RefCell::new(Vec::new()));
+        let mut disabled = false;
+        let mut scheduled_tooltip = None;
+        let mut batch = HudBatch::scratch([320, 240]);
+        draw_mounted_custom_widget(
+            &owner,
+            &mut disabled,
+            1,
+            &mut widget,
+            &mut batch,
+            [5.0, 5.0],
+            false,
+            false,
+            &mut scheduled_tooltip,
+            |_, _, _| {},
+        );
+        assert!(!disabled);
+        assert_eq!(
+            *widget.0.borrow(),
+            ["bounds", "active", "captures_input", "tooltip"]
+        );
     }
 }
 

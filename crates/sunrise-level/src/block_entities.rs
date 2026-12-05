@@ -188,9 +188,10 @@ pub struct BlockEntities {
     /// The signs a player's editor is on (`SignBlockEntity.playerWhoMayEdit`
     /// set), so the level's tick checks those alone instead of every sign.
     sign_editors: FxHashSet<Pos>,
-    /// The sculk block entities that may not be idle (vibrations or catalyst
-    /// cursors in flight), so `tick_sculk_blocks` skips idle sculk blocks.
+    /// Sculk block entities that may not be idle, so `tick_sculk_blocks` skips idle ones.
     active_sculk: FxHashSet<Pos>,
+    /// Positions where a sculk block entity left the map, drained by `sculk_sync_index`.
+    retired_sculk: FxHashSet<Pos>,
     asleep: FxHashSet<Pos>,
     /// The sleeping positions that are hoppers, a subset of `asleep`: the item and
     /// vehicle scans look at these alone, never at another kind's sleep.
@@ -813,14 +814,21 @@ impl BlockEntities {
             self.sign_editors.remove(&pos);
         }
     }
-    /// Keeps `pos` listed in `active_sculk` whenever `entity` is a non-idle sculk
-    /// block entity.
+    /// Keeps `pos` listed in `active_sculk` whenever `entity` is a non-idle sculk block entity.
     fn note_sculk(&mut self, pos: Pos, entity: &BlockEntity) {
         if matches!(entity, BlockEntity::Sculk(sculk) if !sculk.idle()) {
             self.active_sculk.insert(pos);
         } else {
             self.active_sculk.remove(&pos);
         }
+    }
+    /// Whether any sculk block entity positions were retired since the last drain.
+    pub fn has_retired_sculk(&self) -> bool {
+        !self.retired_sculk.is_empty()
+    }
+    /// Drains positions where a sculk block entity was removed, unloaded, or replaced by non-sculk.
+    pub fn drain_retired_sculk(&mut self) -> impl Iterator<Item = Pos> + '_ {
+        self.retired_sculk.drain()
     }
     /// Whether no sculk block entity is currently marked active.
     pub fn active_sculk_empty(&self) -> bool {
@@ -989,7 +997,13 @@ impl BlockEntities {
         self.note_sculk(pos, &entity);
         self.wake_at(&pos);
         self.wake_below(&pos);
+        let new_is_sculk = matches!(entity, BlockEntity::Sculk(_));
         let old = self.map.insert(pos, entity);
+        if new_is_sculk {
+            self.retired_sculk.remove(&pos);
+        } else if matches!(old, Some(BlockEntity::Sculk(_))) {
+            self.retired_sculk.insert(pos);
+        }
         list(&mut self.columns, pos);
         if self.on_load_enabled && new_identity && new_is_mod {
             self.on_load.push_back((pos, self.generations[&pos]));
@@ -1055,6 +1069,9 @@ impl BlockEntities {
         self.wake_at(pos);
         self.cancel(pos);
         let removed = self.map.remove(pos);
+        if matches!(removed, Some(BlockEntity::Sculk(_))) {
+            self.retired_sculk.insert(*pos);
+        }
         unlist(&mut self.mods, *pos);
         unlist(&mut self.columns, *pos);
         self.boxes.remove(pos);
@@ -1209,7 +1226,10 @@ impl BlockEntities {
         self.column_unload_entries += listed.len() as u64;
         let doomed: Vec<Pos> = listed.iter().filter(|p| gone(p)).copied().collect();
         for pos in doomed {
-            if self.map.remove(&pos).is_some() {
+            if let Some(removed) = self.map.remove(&pos) {
+                if matches!(removed, BlockEntity::Sculk(_)) {
+                    self.retired_sculk.insert(pos);
+                }
                 self.unloaded(pos);
             } else {
                 // Taken out: its lease goes, as `retire_taken` drops it.
@@ -1229,9 +1249,13 @@ impl BlockEntities {
         self.clear_asleep();
         let mut gone = Vec::new();
         let active_sculk = &mut self.active_sculk;
+        let retired_sculk = &mut self.retired_sculk;
         self.map.retain(|p, e| {
             let kept = keep(p, e);
             if !kept {
+                if matches!(e, BlockEntity::Sculk(_)) {
+                    retired_sculk.insert(*p);
+                }
                 gone.push(*p);
             } else if matches!(e, BlockEntity::Sculk(s) if !s.idle()) {
                 active_sculk.insert(*p);
@@ -1278,6 +1302,7 @@ impl BlockEntities {
         self.boxes.clear();
         self.sign_editors.clear();
         self.active_sculk.clear();
+        self.retired_sculk.clear();
         self.clear_asleep();
         self.tickers = Arc::default();
         self.live.clear();
@@ -2136,21 +2161,23 @@ mod tests {
         assert!(b.put(lease, taken));
         assert_eq!(active(&b), [q]);
 
-        // Chunk load notes non-idle sculk entities; column unload clears them.
+        // Chunk load notes non-idle sculk entities; column unload clears them and marks them retired.
         b.load_chunk(vec![(r, active_sensor())]);
         assert_eq!(active(&b), [q, r]);
         b.unload_column((r.0 >> 4, r.2 >> 4));
         assert_eq!(active(&b), [q]);
+        assert_eq!(b.drain_retired_sculk().collect::<Vec<_>>(), [r]);
+        assert!(!b.has_retired_sculk());
 
-        // Replace with idle or another block entity clears active.
+        // Replace with idle or another block entity clears active; removal marks retired.
         b.insert(q, idle_sensor());
         assert!(b.active_sculk_empty());
         b.insert(q, active_sensor());
         b.remove(&q);
         assert!(b.active_sculk_empty());
+        assert_eq!(b.drain_retired_sculk().collect::<Vec<_>>(), [q]);
 
-        // Retain updates active_sculk directly: activates newly non-idle rows,
-        // removes rows that became idle, and drops unretained rows.
+        // Retain updates active_sculk and marks dropped sculk rows retired.
         b.insert(p, active_sensor());
         b.insert(q, idle_sensor());
         b.insert(r, active_sensor());

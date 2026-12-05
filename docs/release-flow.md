@@ -77,23 +77,25 @@ to a fresh absolute directory on your build volume. The launcher and SDK tools
 may download their pinned dependencies. Set `CARGO_BUILD_JOBS` for your machine.
 
 ```sh
-set -eu
-RUSTUP_TOOLCHAIN=$(cat tools/ci/rust-version)
-export RUSTUP_TOOLCHAIN
-scratch=${FNR_SCRATCH:?}
-python3 tools/prebuilt_game.py build "$scratch/prebuilt" --server
-python3 tools/prebuilt_game.py pack "$scratch/prebuilt" "$scratch/legs/sdk-leg-server" --with-tool
-GITHUB_ENV="$scratch/key-env" tools/ci/assemble_sdk_folder.sh \
-  "$scratch/legs" "$scratch/sdk-base" "$(git rev-parse HEAD)"
-. "$scratch/key-env"
-export SUNRISE_SDK_TRUSTED_KEY
-tools/ci/launcher_checkout.sh "$scratch/sunrise-launcher"
-CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --release --locked \
-  --manifest-path "$scratch/sunrise-launcher/Cargo.toml" \
-  --target-dir "$scratch/sunrise-launcher/target"
-FNR_ROUTE=prebuilt FNR_SIDE=server FNR_MODS='alpha beta' tools/ci/fn_replace_check.sh \
-  "$scratch/sunrise-launcher/target/release/sunrise-launcher" \
-  "$scratch/sdk-base" "$scratch/check" "$PWD/.local/sunrise-client/26.3"
+(
+  set -eu
+  RUSTUP_TOOLCHAIN=$(cat tools/ci/rust-version)
+  export RUSTUP_TOOLCHAIN
+  scratch=${FNR_SCRATCH:?}
+  python3 tools/prebuilt_game.py build "$scratch/prebuilt" --server
+  python3 tools/prebuilt_game.py pack "$scratch/prebuilt" "$scratch/legs/sdk-leg-server" --with-tool
+  GITHUB_ENV="$scratch/key-env" tools/ci/assemble_sdk_folder.sh \
+    "$scratch/legs" "$scratch/sdk-base" "$(git rev-parse HEAD)"
+  . "$scratch/key-env"
+  export SUNRISE_SDK_TRUSTED_KEY
+  tools/ci/launcher_checkout.sh "$scratch/sunrise-launcher"
+  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --release --locked \
+    --manifest-path "$scratch/sunrise-launcher/Cargo.toml" \
+    --target-dir "$scratch/sunrise-launcher/target"
+  FNR_ROUTE=prebuilt FNR_SIDE=server FNR_MODS='alpha beta' tools/ci/fn_replace_check.sh \
+    "$scratch/sunrise-launcher/target/release/sunrise-launcher" \
+    "$scratch/sdk-base" "$scratch/check" "$PWD/.local/sunrise-client/26.3"
+)
 ```
 
 The resource argument enables the dedicated runtime check. The check supplies

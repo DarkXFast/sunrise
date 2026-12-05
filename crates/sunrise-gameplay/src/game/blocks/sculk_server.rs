@@ -167,9 +167,7 @@ pub struct Index {
     pub(in crate::game) cells: FxHashMap<(i32, i32, i32), Vec<(u64, (i32, i32, i32))>>,
     pub(in crate::game) next: u64,
 }
-/// Step through queued dropped-item positions, checking each item's support
-/// block immediately before handling it so neighbor updates from an earlier
-/// contact are observed by later items.
+/// Checks each queued dropped-item's support block right before handling so earlier neighbor writes apply.
 fn step_dropped_item_contacts<S>(
     state: &mut S,
     positions: &mut Vec<[f64; 3]>,
@@ -188,10 +186,7 @@ fn step_dropped_item_contacts<S>(
     }
 }
 
-/// Process snapshotted standing entities against the live sculk index at the
-/// point of each contact so index updates caused by an earlier entity's shriek
-/// or listener (for example placing or removing a sensor under a later mob)
-/// take effect in the same tick.
+/// Processes snapshotted standing entities against the live sculk index at each contact.
 fn step_standing_sculk_contacts<S>(
     state: &mut S,
     standing: &[(Who, [f64; 3])],
@@ -212,8 +207,7 @@ fn step_standing_sculk_contacts<S>(
     }
 }
 
-/// Collect active sculk block entities that are due to tick this step, sorted
-/// by their `Index` insertion rank so tick order matches `index.iter()` exactly.
+/// Collects active sculk block entities due this tick, sorted by `Index` insertion rank.
 fn collect_due_sculk(
     index: &Index,
     entities: &sunrise_level::block_entities::BlockEntities,
@@ -861,8 +855,7 @@ impl crate::game::ServerGame<'_> {
                     levels.block_ticking(cx, cz) && chunks.get(&(cx, cz)).is_some_and(|c| c.lit)
                 })
             };
-            // Visit only sculk block entities tracked as active and sort by their
-            // insertion rank so the tick order matches `index.iter()` exactly.
+            // Visit active sculk block entities sorted by insertion rank to match `index.iter()`.
             collect_due_sculk(
                 &self.server.sculk.level.index,
                 &self.common.world.block_entities,
@@ -1221,6 +1214,27 @@ impl crate::game::ServerGame<'_> {
             self.server.sculk.level.known = loaded;
         }
         self.sculk_sync_writes();
+        self.sculk_sync_retired();
+    }
+
+    fn sculk_sync_retired(&mut self) {
+        if !self.common.world.block_entities.has_retired_sculk() {
+            return;
+        }
+        let retired: Vec<_> = self
+            .common
+            .world
+            .block_entities
+            .drain_retired_sculk()
+            .collect();
+        for pos in retired {
+            if !matches!(
+                self.common.world.block_entities.get(&pos),
+                Some(BlockEntity::Sculk(_))
+            ) {
+                self.server.sculk.level.index.remove(&pos);
+            }
+        }
     }
 
     /// `LevelChunk.setBlockState`: finish sculk placement before a command
@@ -1933,6 +1947,7 @@ impl crate::game::ServerGame<'_> {
     /// `SculkSensorBlock.stepOn` and `SculkShriekerBlock.stepOn`: standing on
     /// them is heard (or seen) every tick.
     pub(in crate::game::server_side) fn sculk_step_on(&mut self) {
+        self.sculk_sync_retired();
         if self.server.sculk.level.index.is_empty() {
             return;
         }
@@ -1954,6 +1969,7 @@ impl crate::game::ServerGame<'_> {
     /// `stepOn` for the player in place: the host, or a guest swapped in
     /// (`guest_server_tick`), as a server has no player of its own.
     pub(in crate::game) fn sculk_step_on_player(&mut self) {
+        self.sculk_sync_retired();
         if self.server.sculk.level.index.is_empty() {
             return;
         }
@@ -3358,5 +3374,30 @@ mod swap_level_tests {
             vec![(-5, 70, -6), (-4, 70, -5)]
         );
         assert_eq!(sorted_coords(&parked.known), vec![(-3, -4)]);
+    }
+
+    #[test]
+    fn retired_sculk_positions_prune_missing_block_entities_from_index() {
+        use super::BlockEntity;
+        use sunrise_level::block_entities::BlockEntities;
+        use sunrise_sim::sculk::{SculkEntity, SculkKind};
+        let mut entities = BlockEntities::default();
+        let mut index = Index::default();
+        let pos = (4, 64, 4);
+        entities.insert(
+            pos,
+            BlockEntity::Sculk(Box::new(SculkEntity::new(SculkKind::Shrieker))),
+        );
+        index.insert(pos);
+        // Replacing the column with no shrieker block entity retires the position.
+        entities.unload_column((0, 0));
+        assert!(entities.has_retired_sculk());
+        let retired: Vec<_> = entities.drain_retired_sculk().collect();
+        for gone in retired {
+            if !matches!(entities.get(&gone), Some(BlockEntity::Sculk(_))) {
+                index.remove(&gone);
+            }
+        }
+        assert!(!index.contains(&pos));
     }
 }

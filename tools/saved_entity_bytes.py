@@ -520,7 +520,8 @@ def scan_dimensions(world, dimensions, regions):
                 dimensions.add(dimension_name(relative))
             if parts[-1] in (*REGION_FOLDERS, "data") and len(parts) >= 4:
                 owner = relative.parent
-                if parts[1] != "%invalid" or len(owner.parts) == 3:
+                under_data = "data" in owner.parts[3:]
+                if not under_data and (parts[1] != "%invalid" or len(owner.parts) == 3):
                     dimensions.add(dimension_name(owner))
         for child in entries(directory):
             mode = entry_mode(child)
@@ -727,7 +728,7 @@ def read_capture(path):
                     counts["entities" if "position" in row else "chunks"] += 1
                     listing[key] = row
                     line_numbers[key] = number
-            except (AttributeError, KeyError, TypeError, ValueError) as error:
+            except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as error:
                 raise ValueError(f"{path}:{number}: {error}") from error
     if not complete:
         raise ValueError(f"{path}:{number + 1}: missing capture trailer")
@@ -805,6 +806,13 @@ def ledger(rows, custom_uuids):
     }
 
 
+def parse_json_arg(text):
+    try:
+        return json.loads(text)
+    except (RecursionError, ValueError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -816,7 +824,7 @@ def main(argv=None):
     dump.add_argument("world", type=Path)
     dump.add_argument("file", help="world-relative .mca or .mcr file from a listing")
     dump.add_argument("chunk", nargs=2, type=int, metavar="COORD")
-    dump.add_argument("--position", type=json.loads, default=argparse.SUPPRESS, help='JSON list from a row, e.g. ["Entities",0]')
+    dump.add_argument("--position", type=parse_json_arg, default=argparse.SUPPRESS, help='JSON list from a row, e.g. ["Entities",0]')
     check = modes.add_parser("compare", help="report added, missing and changed byte fingerprints")
     check.add_argument("before", type=Path)
     check.add_argument("after", type=Path)

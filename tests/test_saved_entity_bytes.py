@@ -172,10 +172,18 @@ class SavedEntityBytesTest(unittest.TestCase):
         write_region(modern / "poi/r.0.0.mca", [])
         raw = named(b"", compound_list(b"Entities", entity(b"Item")))
         write_region(modern / "data/mod/live/entities/r.0.0.mca", [(0, 2, 3, raw)])
+        # Excluded .dat files inside data/region/ must not create a false dimension.
+        excluded = modern / "data/region/flags.dat"
+        excluded.parent.mkdir(parents=True)
+        excluded.write_bytes(b"out of scope")
         write_region(self.world / "dimensions/%invalid/6d3a2f/entities/r.0.0.mca", [(0, 2, 3, raw)])
         rows = list(gate.extract_rows(self.world, "world", []))
         self.assertEqual(rows[0]["dimensions"], ["m:/", "mod:path", "mod:path/data/mod/live"])
         self.assertEqual({row["dimension"] for row in rows[1:-1]}, {"m:/", "mod:path/data/mod/live"})
+        self.assertEqual(
+            self.cli("extract", self.world, "--require-dimension", "mod:path/data").returncode,
+            2,
+        )
 
     def test_unknown_dimension_entries_fail_with_path(self):
         for relative in ("dimensions/Bad/path", "dimensions/mod/path/extra.bin",
@@ -261,10 +269,20 @@ class SavedEntityBytesTest(unittest.TestCase):
     def test_codec_suffixes_and_partial_gzip_header(self):
         raw, end = b"test", bytes.fromhex("4c5a34426c6f636b16000000000000000000000000")
         block = struct.pack("<8sBIII", b"LZ4Block", 0x10, 4, 4, 0x06A3DC3A) + raw
-        self.assertEqual(gate.decode_region(4, block + end + b"x"), raw)
+        if gate.find_library("lz4") and gate.find_library("xxhash"):
+            self.assertEqual(gate.decode_region(4, block + end + b"x"), raw)
         self.assertEqual(gate.decode_region(1, gzip.compress(raw) + b"\x1f\x8b\x08"), raw)
         with self.assertRaises(ValueError):
             gate.decode_region(1, gzip.compress(raw) + gzip.compress(b"bad")[:-3])
+
+    def test_deeply_nested_json_exits_two(self):
+        nested = "[" * 2000 + "]" * 2000
+        listing = self.world / "nested.jsonl"
+        listing.write_text('{"type":"header","extra":' + nested + "}\n")
+        self.assertEqual(self.cli("compare", listing, listing).returncode, 2)
+        file = "entities/r.0.0.mca"
+        write_region(self.world / file, [(0, 2, 3, named(b"", compound_list(b"Entities", entity(b"Item"))))])
+        self.assertEqual(self.cli("dump", self.world, file, 0, 0, "--position", nested).returncode, 2)
 
     def test_dump_null_and_broken_pipe_exit_two(self):
         file = "entities/r.0.0.mca"
@@ -539,6 +557,10 @@ class SavedEntityBytesTest(unittest.TestCase):
                           ("changed", ["Entities", 1, "Passengers", 0]),
                           ("added", ["Entities", 1, "Passengers", 1])])
 
+    @unittest.skipUnless(
+        gate.find_library("lz4") and gate.find_library("xxhash"),
+        "optional liblz4/libxxhash not installed",
+    )
     def test_lz4_match_through_region_and_java_compatibility_error(self):
         path = self.world / "entities/r.0.0.mca"
         raw = named(b"", compound_list(b"Entities", entity(
@@ -574,6 +596,10 @@ class SavedEntityBytesTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result)
             self.assertIn(b"LZ4", result.stderr)
 
+    @unittest.skipUnless(
+        gate.find_library("lz4") and gate.find_library("xxhash"),
+        "optional liblz4/libxxhash not installed",
+    )
     def test_lz4_java_compressed_and_raw_blocks(self):
         gate.lz4_functions()
         # Fixed LZ4 block and checksum for b"test"; the LZ4 sequence is four final literals.
