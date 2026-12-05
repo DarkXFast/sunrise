@@ -1017,6 +1017,194 @@ mod tests {
             game.options.execution_role = role;
         });
     }
+
+    /// #7509: a mod's `kill` of a non-living entity takes its row out at the call and leaves no
+    /// removal mark. Row-resolving callers (`native_orb_ref`, `native_orb_mut`,
+    /// `level_target_by_uuid`, `level_entity_by_uuid`, `boat_by_uuid`, `vehicle_by_uuid`) already
+    /// read it gone without an extra residency lookup on `resident_source_target_visible`, and the
+    /// post-callback orb-take lane (`host_take_orb`) now also requires the live orb row so a kill
+    /// during `player_xp_change` returns `false`. An aborted transactional kill restores both the
+    /// row and its visibility.
+    #[test]
+    #[ignore = "daily"]
+    fn a_killed_non_living_entity_is_not_visible_until_an_abort_restores_it() {
+        use super::super::native_entity_refs::tests::{bind_local_player, with_resident_game};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU32, Ordering},
+        };
+        use sunrise_core::geometry::Vec3;
+        use sunrise_gameplay_common::game::GameGameExt3 as _;
+        use sunrise_gameplay_common::game::boats_common::Boat;
+        use sunrise_gameplay_common::game::commands_common::Target;
+        use sunrise_items::items::ItemStack;
+        use sunrise_sim::{entities::ExperienceOrb, motion::PlayerMotion};
+
+        struct KillOrbOnXpChange {
+            orb_id: Arc<AtomicU32>,
+            killed: Arc<AtomicBool>,
+        }
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for KillOrbOnXpChange {
+            fn player_xp_change(
+                &self,
+                host: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::PlayerXpChangeEvent<'_>,
+            ) -> mod_api::Flow {
+                let id = self.orb_id.load(Ordering::Relaxed);
+                let killed = host
+                    .entity(id)
+                    .expect("orb handle live during xp callback")
+                    .kill(host);
+                assert_eq!(killed, Ok(true));
+                self.killed.store(true, Ordering::Relaxed);
+                mod_api::Flow::Continue
+            }
+        }
+
+        // 1. Post-callback orb take: killing the orb inside `player_xp_change` must make
+        //    `host_take_orb` see the removal and return `false`.
+        let callback_orb_id = Arc::new(AtomicU32::new(0));
+        let callback_killed = Arc::new(AtomicBool::new(false));
+        let mods = vec![mod_api::ModEntry::new(
+            "kill-orb-on-xp",
+            Box::new(KillOrbOnXpChange {
+                orb_id: Arc::clone(&callback_orb_id),
+                killed: Arc::clone(&callback_killed),
+            }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_resident_game(|game| {
+                game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 70.0, 0.5)));
+                bind_local_player(game, 20, 123);
+                game.server.lan_acting_name = Some("OrbProbe".into());
+                game.server.xp_delay = 0;
+                game.experience = Default::default();
+                let orb_id = game.take_entity_id();
+                callback_orb_id.store(orb_id, Ordering::Relaxed);
+                let mut orb = ExperienceOrb::new(orb_id, Vec3::new(0.5, 70.0, 0.5), Vec3::ZERO, 5);
+                orb.count = 2;
+                game.entities.orbs.push(orb);
+                let index = game.entities.orbs.len() - 1;
+                assert!(
+                    !game.host_take_orb(index),
+                    "host_take_orb must return false when a callback kills the orb"
+                );
+                assert!(callback_killed.load(Ordering::Relaxed));
+                assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
+            });
+        });
+
+        // 2. Audited #7509 row-resolving callers & transactional abort.
+        with_resident_game(|game| {
+            let overworld = mod_api::DimensionKey::OVERWORLD;
+            let level = game.native_current_level().unwrap();
+
+            // Experience orb: native_orb_ref, native_orb_mut, level_target_by_uuid,
+            // level_entity_by_uuid all read a killed orb as gone.
+            let orb_id = game.take_entity_id();
+            game.entities.orbs.push(ExperienceOrb::new(
+                orb_id,
+                Vec3::new(1.0, 70.0, 1.0),
+                Vec3::ZERO,
+                5,
+            ));
+            let orb = Target::Orb(orb_id);
+            let orb_ref = game.entity(orb_id).unwrap();
+            let orb_uuid_ints = game.uuid_for(orb_id);
+            let orb_uuid = mod_api::EntityUuid(game.entity_uuid(orb_ref).unwrap());
+            assert!(game.native_orb_ref(orb_ref).is_ok());
+            assert!(game.native_orb_mut(orb_ref).is_ok());
+            assert_eq!(
+                game.level_target_by_uuid(super::super::Dim::Overworld, orb_uuid_ints),
+                Some(orb)
+            );
+            assert_eq!(game.level_entity_by_uuid(level, orb_uuid), Some(orb_ref));
+
+            assert_eq!(orb_ref.kill(game), Ok(true));
+            assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
+            assert!(game.native_orb_ref(orb_ref).is_err());
+            assert!(game.native_orb_mut(orb_ref).is_err());
+            assert_eq!(
+                game.level_target_by_uuid(super::super::Dim::Overworld, orb_uuid_ints),
+                None
+            );
+            assert_eq!(game.level_entity_by_uuid(level, orb_uuid), None);
+            assert!(game.entity(orb_id).is_none());
+
+            // Boat: boat_by_uuid (`boat_leads.rs`) and vehicle_by_uuid (`persist.rs`) read a
+            // killed boat as gone.
+            let boat_id = game.take_entity_id();
+            game.entities.boats.push(Boat::new(
+                boat_id,
+                "oak".into(),
+                Vec3::new(2.0, 70.0, 2.0),
+                0.0,
+            ));
+            let boat_ref = game.entity(boat_id).unwrap();
+            let boat_uuid = game.uuid_for(boat_id);
+            assert_eq!(game.boat_by_uuid(boat_uuid), Some(boat_id));
+            assert_eq!(game.vehicle_by_uuid(boat_uuid), Some(boat_id));
+            assert_eq!(boat_ref.kill(game), Ok(true));
+            assert_eq!(game.boat_by_uuid(boat_uuid), None);
+            assert_eq!(game.vehicle_by_uuid(boat_uuid), None);
+            assert_eq!(
+                game.level_target_by_uuid(super::super::Dim::Overworld, boat_uuid),
+                None
+            );
+            assert!(game.entity(boat_id).is_none());
+
+            // Dropped item: committed kill removes the row immediately.
+            game.spawn_item(
+                ItemStack::new("minecraft:diamond", 1),
+                [1.5, 70.0, 1.5],
+                [0.0; 3],
+                0,
+            );
+            let item_id = game.entities.dropped[0].core.id;
+            let item_uuid = game.uuid_for(item_id);
+            assert_eq!(game.entity(item_id).unwrap().kill(game), Ok(true));
+            assert_eq!(
+                game.level_target_by_uuid(super::super::Dim::Overworld, item_uuid),
+                None
+            );
+            assert!(game.entity(item_id).is_none());
+
+            // A kill inside a transaction is hidden until it commits; an abort puts the row
+            // and its visibility back.
+            let kept_id = game.take_entity_id();
+            game.entities.orbs.push(ExperienceOrb::new(
+                kept_id,
+                Vec3::new(2.0, 70.0, 2.0),
+                Vec3::ZERO,
+                5,
+            ));
+            let kept = Target::Orb(kept_id);
+            let kept_ref = game.entity(kept_id).unwrap();
+            let kept_uuid = game.uuid_for(kept_id);
+            game.storage_scope(|game, _| {
+                assert_eq!(kept_ref.kill(game), Ok(true));
+                assert!(!game.resident_source_target_visible(overworld, kept));
+                assert!(game.native_orb_ref(kept_ref).is_err());
+                assert_eq!(
+                    game.level_target_by_uuid(super::super::Dim::Overworld, kept_uuid),
+                    None
+                );
+                ((), false)
+            });
+            assert!(
+                game.resident_source_target_visible(overworld, kept),
+                "an abort leaves the orb visible as it was"
+            );
+            assert!(game.native_orb_ref(kept_ref).is_ok());
+            assert_eq!(
+                game.level_target_by_uuid(super::super::Dim::Overworld, kept_uuid),
+                Some(kept)
+            );
+            assert!(game.entity(kept_id).is_some());
+        });
+    }
 }
 
 #[cfg(test)]
