@@ -8729,7 +8729,7 @@ sunrise_client::game::server_side::scoreboard::<GameEnv as Env>::select	sunrise_
 sunrise_client::game::server_side::scoreboard::<GameEnv as Env>::source	sunrise_gameplay::game::server_side::scoreboard::<GameEnv as Env>::source	moved	body changed
 sunrise_client::game::server_side::scoreboard::Game::advancements_match	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::advancements_match	moved	body changed
 sunrise_client::game::server_side::scoreboard::Game::border_path	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::border_path	moved	body changed
-sunrise_client::game::server_side::scoreboard::Game::cart_push_allowed	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::cart_push_allowed	moved	
+sunrise_client::game::server_side::scoreboard::Game::cart_push_allowed	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::cart_push_allowed	moved	signature changed in later builds that filter an experimental cart's pushes by team at any speed (it takes `new`)
 sunrise_client::game::server_side::scoreboard::Game::cmd_scoreboard	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::cmd_scoreboard	moved	
 sunrise_client::game::server_side::scoreboard::Game::existing_holder_name	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::existing_holder_name	moved	body changed
 sunrise_client::game::server_side::scoreboard::Game::holder_for	sunrise_gameplay::game::server_side::scoreboard::crate::game::ServerGame::holder_for	moved	

@@ -1726,7 +1726,7 @@ impl crate::game::ServerGame<'_> {
             near.clear();
             near.extend(0..self.common.entities.carts.len() as u32);
         }
-        let allowed = self.cart_push_allowed(&self.common.entities.carts, i, &near);
+        let allowed = self.cart_push_allowed(&self.common.entities.carts, i, &near, new);
         let mut pushed = false;
         for (k, &j) in near.iter().enumerate() {
             let j = j as usize;

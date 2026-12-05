@@ -443,6 +443,7 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
             "hurt_cart_after_a_vehicle_damage_hook_removes_an_earlier_cart",
             "broken_burning_minecart_in_rain_is_put_out",
             "broken_cart_lava_check_still_ignites",
+            "slow_new_minecart_pushes_past_no_never_team",
         ],
     ) {
         return;
@@ -681,6 +682,32 @@ fn a_minecart_takes_its_block_hurts_in_its_tick() {
                 );
             });
         }
+        // `NewMinecartBehavior.pushEntities` asks `pushableBy` of a rideable cart at any speed: a `collisionRule never` team keeps two slow carts apart.
+        "slow_new_minecart_pushes_past_no_never_team" => with_cauldron(|game| {
+            with_new_minecarts(game);
+            for command in [
+                "fill 1 63 1 6 63 6 minecraft:stone",
+                "summon minecraft:minecart 3.5 64 3.5 {Tags:[\"calm\"]}",
+                "summon minecraft:minecart 3.8 64 3.5",
+                "team add calm",
+                "team modify calm collisionRule never",
+                "team join calm @e[type=minecraft:minecart,tag=calm]",
+            ] {
+                assert!(game.as_console(|g| g.run_command(command)), "{command}");
+            }
+            game.tick_carts();
+            let pushes: Vec<_> = game
+                .entities
+                .carts
+                .iter()
+                .map(|c| (c.core.velocity.x, c.core.velocity.z))
+                .collect();
+            assert_eq!(
+                pushes,
+                [(0.0, 0.0), (0.0, 0.0)],
+                "neither cart pushes the other"
+            );
+        }),
         // `AbstractMinecart.tick`'s lava check on a broken cart: `lavaIgnite`, then half the fall.
         "broken_cart_lava_check_still_ignites" => {
             with_cart_on_spikes(CartKind::Rideable, -1, false, |game| {
