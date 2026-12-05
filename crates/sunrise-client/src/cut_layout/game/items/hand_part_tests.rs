@@ -3,8 +3,8 @@
 //! `should_cause_block_break_reset` (`IItemExtension.shouldCauseReequipAnimation`,
 //! `shouldCauseBlockBreakReset`) on the local player's client.
 use mod_api::{
-    ClientHost, Hooks, ItemPart, Registrar, RegistrationContext, ShouldCauseBlockBreakResetEvent,
-    ShouldCauseReequipAnimationEvent,
+    ClientHost, EquipmentSlot, Hooks, ItemPart, Registrar, RegistrationContext,
+    ShouldCauseBlockBreakResetEvent, ShouldCauseReequipAnimationEvent,
 };
 use std::sync::Mutex;
 use sunrise_items::items::ItemStack;
@@ -12,9 +12,9 @@ use sunrise_items::items::ItemStack;
 /// What the part answers: `None` leaves vanilla's answer.
 pub(crate) static REEQUIP: Mutex<Option<bool>> = Mutex::new(None);
 pub(crate) static RESET: Mutex<Option<bool>> = Mutex::new(None);
-/// What the part was asked: `(old count, stack count, hand, slot changed)`
+/// What the part was asked: `(old count, stack count, hand, slot, slot_changed, vanilla_reequip)`
 /// and, for a break, whether the break's stack had components.
-pub(crate) static REEQUIP_ASKED: Mutex<Vec<(Option<u32>, u32, mod_api::Hand, bool)>> =
+pub(crate) static REEQUIP_ASKED: Mutex<Vec<(u32, u32, mod_api::Hand, EquipmentSlot, bool, bool)>> =
     Mutex::new(Vec::new());
 pub(crate) static RESET_ASKED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
@@ -28,10 +28,12 @@ impl ItemPart for Stick {
         event: &mut ShouldCauseReequipAnimationEvent<'_>,
     ) {
         REEQUIP_ASKED.lock().unwrap().push((
-            event.old.map(|s| s.count()),
+            event.old.count(),
             event.stack.count(),
             event.hand,
+            event.slot,
             event.slot_changed,
+            event.reequip,
         ));
         if let Some(answer) = *REEQUIP.lock().unwrap() {
             event.reequip = answer;
@@ -116,51 +118,207 @@ fn a_part_decides_whether_the_hand_lowers_for_a_new_stack() {
         || {
             with_stick_part(|game| {
                 let stick = |count| ItemStack::new("minecraft:stick", count);
-                // From one stick in slot 0 to one in slot 1, as vanilla: shown at once.
+                let apple = |count| ItemStack::new("minecraft:apple", count);
+
+                // From one stick in slot 0 to one in slot 1, as vanilla: shown at once,
+                // slot_changed is true on the first tick and false on the second.
+                *REEQUIP.lock().unwrap() = None;
                 settle(game, stick(1));
                 game.inventory[1] = Some(stick(1));
                 game.selected = 1;
-                close(&dip(game)[..1], &[(1.0, 1)]);
+                close(&dip(game)[..2], &[(1.0, 1), (1.0, 1)]);
+                assert_eq!(
+                    REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>()[..2],
+                    [
+                        (
+                            1,
+                            1,
+                            mod_api::Hand::Main,
+                            EquipmentSlot::MainHand,
+                            true,
+                            false
+                        ),
+                        (
+                            1,
+                            1,
+                            mod_api::Hand::Main,
+                            EquipmentSlot::MainHand,
+                            false,
+                            false
+                        ),
+                    ]
+                );
+
+                // Equal stacks in the same slot are still asked on non-busy ticks.
+                REEQUIP_ASKED.lock().unwrap().clear();
+                game.tick_hand();
                 assert_eq!(
                     REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>(),
-                    [(Some(1), 1, mod_api::Hand::Main, true)]
+                    [(
+                        1,
+                        1,
+                        mod_api::Hand::Main,
+                        EquipmentSlot::MainHand,
+                        false,
+                        false
+                    )]
                 );
 
-                // The same move with the part answering `true`: the hand drops,
-                // takes the new stick at the bottom and rises again.
-                *REEQUIP.lock().unwrap() = Some(true);
+                // The same move with the part answering `true`: the hand lowers.
                 settle(game, stick(1));
                 game.selected = 1;
-                close(
-                    &dip(game),
-                    &[(0.6, 1), (0.2, 1), (0.0, 1), (0.4, 1), (0.8, 1), (1.0, 1)],
-                );
+                *REEQUIP.lock().unwrap() = Some(true);
+                game.tick_hand();
+                assert!((game.client.heights.main - 0.6).abs() < 1e-6);
+                *REEQUIP.lock().unwrap() = None;
 
                 // From one stick to two in the same slot: vanilla dips, the part's
-                // `false` shows them at once.
-                *REEQUIP.lock().unwrap() = None;
+                // `false` shows them at once without a dip.
                 settle(game, stick(1));
                 game.inventory[0] = Some(stick(2));
                 game.hand_stack_replaced(0);
                 close(&dip(game)[..2], &[(0.6, 1), (0.2, 1)]);
                 assert_eq!(
                     REEQUIP_ASKED.lock().unwrap()[0],
-                    (Some(1), 2, mod_api::Hand::Main, false)
+                    (
+                        1,
+                        2,
+                        mod_api::Hand::Main,
+                        EquipmentSlot::MainHand,
+                        false,
+                        true
+                    )
                 );
                 *REEQUIP.lock().unwrap() = Some(false);
                 settle(game, stick(1));
                 game.inventory[0] = Some(stick(2));
                 game.hand_stack_replaced(0);
                 close(&dip(game)[..1], &[(1.0, 2)]);
+                *REEQUIP.lock().unwrap() = None;
 
-                // A hand that shows what it holds, and an empty hand, ask nothing.
-                REEQUIP_ASKED.lock().unwrap().clear();
-                for _ in 0..20 {
-                    game.tick_hand();
-                }
-                game.inventory[0] = None;
+                // Main hand is asked before off hand, with MainHand / OffHand slots,
+                // and off hand always sees slot_changed == false.
+                game.offhand = Some(stick(3));
+                settle(game, stick(1));
+                game.inventory[1] = Some(stick(1));
+                game.selected = 1;
+                game.tick_hand();
+                assert_eq!(
+                    REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>(),
+                    [
+                        (
+                            1,
+                            1,
+                            mod_api::Hand::Main,
+                            EquipmentSlot::MainHand,
+                            true,
+                            false
+                        ),
+                        (
+                            3,
+                            3,
+                            mod_api::Hand::Off,
+                            EquipmentSlot::OffHand,
+                            false,
+                            false
+                        ),
+                    ]
+                );
+                game.offhand = None;
+
+                // Shown item's parts are asked, not the incoming item's parts:
+                // stick -> apple asks Stick; apple -> stick asks nothing.
+                settle(game, stick(1));
+                game.inventory[0] = Some(apple(4));
+                game.hand_stack_replaced(0);
+                game.tick_hand();
+                assert_eq!(
+                    REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>(),
+                    [(
+                        1,
+                        4,
+                        mod_api::Hand::Main,
+                        EquipmentSlot::MainHand,
+                        false,
+                        true
+                    )]
+                );
+                settle(game, apple(4));
+                game.inventory[0] = Some(stick(2));
+                game.hand_stack_replaced(0);
                 game.tick_hand();
                 assert!(REEQUIP_ASKED.lock().unwrap().is_empty());
+
+                // Neither an empty held stack nor an empty shown stack asks a part,
+                // and an empty tick does not update the previous nonempty main-hand slot.
+                settle(game, stick(1));
+                game.inventory[2] = None;
+                game.inventory[1] = Some(stick(1));
+                game.selected = 2;
+                game.tick_hand();
+                assert!(REEQUIP_ASKED.lock().unwrap().is_empty());
+                game.selected = 0;
+                game.tick_hand();
+                assert_eq!(
+                    REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>(),
+                    [(
+                        1,
+                        1,
+                        mod_api::Hand::Main,
+                        EquipmentSlot::MainHand,
+                        false,
+                        false
+                    )]
+                );
+                game.selected = 2;
+                game.tick_hand();
+                assert!(REEQUIP_ASKED.lock().unwrap().is_empty());
+                game.selected = 1;
+                game.tick_hand();
+                assert_eq!(
+                    REEQUIP_ASKED.lock().unwrap().drain(..).collect::<Vec<_>>(),
+                    [(
+                        1,
+                        1,
+                        mod_api::Hand::Main,
+                        EquipmentSlot::MainHand,
+                        true,
+                        false
+                    )]
+                );
+                game.inventory[0] = None;
+                game.selected = 0;
+                for _ in 0..10 {
+                    game.tick_hand();
+                }
+                assert!(game.client.visible_hands[0].1.is_none());
+                game.inventory[0] = Some(stick(1));
+                game.tick_hand();
+                assert!(REEQUIP_ASKED.lock().unwrap().is_empty());
+
+                // Busy hands (paddling a controlled boat) do not ask item parts,
+                // while vanilla's immediate replacements still run.
+                settle(game, stick(1));
+                game.inventory[1] = Some(stick(1));
+                game.entities
+                    .boats
+                    .push(sunrise_gameplay_common::game::boats_common::Boat::new(
+                        6,
+                        "oak".into(),
+                        sunrise_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+                        0.0,
+                    ));
+                game.riding = Some(6);
+                game.client
+                    .keys
+                    .override_down(winit::keyboard::KeyCode::KeyW, true);
+                game.selected = 1;
+                game.tick_hand();
+                assert!(REEQUIP_ASKED.lock().unwrap().is_empty());
+                assert_eq!(game.client.visible_hands[0].0, 1);
+                assert!((game.client.heights.main - 0.6).abs() < 1e-6);
+                game.client.keys.clear_overrides();
+                game.riding = None;
             });
         },
     );
