@@ -2359,6 +2359,18 @@ pub mod item_model_snapshot_tests {
             Err(StackReadError::UnknownItem)
         );
     }
+
+    /// An owned engine stack with an unresolved item never becomes an `ApiStack`: the boundary
+    /// that feeds `ItemResource` refuses it, so a stack query such as `modify_knockback` only
+    /// ever sees a resolved item.
+    #[test]
+    fn owned_stack_conversion_refuses_an_unresolved_item() {
+        prepare_stack_boundary_tests();
+        assert_eq!(
+            EngineStack::new("example:unknown", 1).try_into_api(),
+            Err(StackReadError::UnknownItem)
+        );
+    }
 }
 
 impl TryIntoApi for sunrise_game_data::suggestion::Suggestion {

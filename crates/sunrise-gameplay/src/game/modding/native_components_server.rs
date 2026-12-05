@@ -93,7 +93,10 @@ impl ServerGame<'_> {
     /// each on a copy, so neither stream moves. The context carries the three entities' kinds
     /// and their fall distance and flying state, from the same place an attack reads them. A
     /// stale handle is an absent entity (`causing` falls back to `direct`, as in
-    /// `EntityRef::hurt`); an entity in another level than the one in place refuses the read.
+    /// `EntityRef::hurt`); an entity another level holds (a parked body, a player included)
+    /// refuses the read rather than counting as absent. The victim must be in the level in place
+    /// and be an entity Sunrise keeps an `Entity.random` for: one it does not store a random for
+    /// (an experience orb, a general row) refuses the read rather than borrowing the level's.
     pub(in crate::game) fn item_resource_modify_knockback(
         &self,
         stack: &ItemStack,
@@ -108,20 +111,41 @@ impl ServerGame<'_> {
         }
         let items = server_world_items!(self);
         items.get(&stack.item)?;
-        let in_place = |entity: mod_api::EntityRef| -> Option<bool> {
-            Some(self.entity_level(entity)?.dimension() == self.common.dim.key())
+        // Where a handle sits: in the level in place, stale (an absent entity), or held by
+        // another level (a parked body). Stale and parked stay distinct, so a parked source
+        // refuses the read instead of dropping out of the source as an absent one.
+        enum Reach {
+            Here,
+            Absent,
+            Parked,
+        }
+        let reach = |entity: mod_api::EntityRef| -> Option<Reach> {
+            match self.resolve_server_entity_in(entity, self.common.dim.key()) {
+                Err(mod_api::EntityReadError::Stale) => Some(Reach::Absent),
+                // A parked body (`Unavailable`), or any other refusal: refuse the read rather
+                // than dropping the handle as an absent one.
+                Err(_) => Some(Reach::Parked),
+                // A player is a server-wide record, so the level is still checked: one sitting
+                // in another level is parked here too.
+                Ok(_) => {
+                    let here = self.entity_level(entity)?.dimension() == self.common.dim.key();
+                    Some(if here { Reach::Here } else { Reach::Parked })
+                }
+            }
         };
-        if !in_place(victim)? {
+        if !matches!(reach(victim), Some(Reach::Here)) {
             return None;
         }
         self.common.health_resources.damage.id(damage_type)?;
-        let resolve = |entity: Option<mod_api::EntityRef>| match entity {
-            None => Some(None),
-            Some(entity) => match in_place(entity) {
+        let resolve = |entity: Option<mod_api::EntityRef>| -> Option<Option<mod_api::EntityRef>> {
+            match entity {
                 None => Some(None),
-                Some(true) => Some(Some(entity)),
-                Some(false) => None,
-            },
+                Some(entity) => match reach(entity)? {
+                    Reach::Here => Some(Some(entity)),
+                    Reach::Absent => Some(None),
+                    Reach::Parked => None,
+                },
+            }
         };
         let direct = resolve(direct)?;
         let causing = resolve(causing)?.or(direct);
@@ -151,9 +175,9 @@ impl ServerGame<'_> {
         let effective = self.common.item_combat_stack(stack);
         let levels = effective.all_enchantments();
         let mut level_random = (*self.common.world.random).clone();
-        let mut victim_random = self
-            .damage_victim_random_copy(victim.id())
-            .unwrap_or_else(|| level_random.clone());
+        // `victim.getRandom()` or refuse: never borrow the level's random for an entity
+        // Sunrise keeps no `Entity.random` for.
+        let mut victim_random = self.damage_victim_random_copy(victim.id())?;
         Some(self.item_enchantments().modify_entity_value(
             &levels,
             "minecraft:knockback",

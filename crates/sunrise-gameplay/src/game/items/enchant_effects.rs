@@ -471,8 +471,10 @@ impl ServerGame<'_> {
                 .update(index, |cart| effect(&mut cart.random)),
         )
     }
-    /// A copy of `Entity.getRandom` for the body that the damage effect is about, its own
-    /// stream left where it is: what [`Self::with_damage_victim_random`] would draw from.
+    /// A copy of `Entity.getRandom` for a read-only mod API query (`modify_knockback`), leaving
+    /// the entity's own stream untouched. Covers every entity family Sunrise keeps a per-entity
+    /// `Entity.random` for without broadening the live combat lookup in
+    /// [`Self::with_damage_victim_random`].
     pub(in crate::game) fn damage_victim_random_copy(&self, id: u32) -> Option<LegacyRandom> {
         fn copy(random: &LegacyRandom) -> LegacyRandom {
             random.clone()
@@ -511,6 +513,51 @@ impl ServerGame<'_> {
             .find(|stand| stand.core.id == id)
         {
             return Some(copy(&stand.random));
+        }
+        if let Some(item) = self
+            .common
+            .entities
+            .dropped
+            .iter()
+            .find(|item| item.core.id == id)
+        {
+            return Some(copy(&item.random));
+        }
+        if let Some(shot) = self
+            .common
+            .entities
+            .projectiles
+            .iter()
+            .find(|shot| shot.core.id == id)
+        {
+            return Some(copy(&shot.random.0));
+        }
+        if let Some(trident) = self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .find(|trident| trident.core.id == id)
+        {
+            return Some(copy(&trident.random));
+        }
+        if let Some(rocket) = self
+            .common
+            .entities
+            .rockets
+            .iter()
+            .find(|rocket| rocket.core.id == id)
+        {
+            return Some(copy(&rocket.random));
+        }
+        if let Some(frame) = self
+            .common
+            .entities
+            .item_frames
+            .iter()
+            .find(|frame| frame.id == id)
+        {
+            return Some(copy(&frame.random));
         }
         if let Some(boat) = self
             .common

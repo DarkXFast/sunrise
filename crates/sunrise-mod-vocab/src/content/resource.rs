@@ -352,15 +352,17 @@ impl ItemResource {
     /// `base` after this stack's `minecraft:knockback` enchantment effects, as the stack's
     /// Knockback enchantment adds to an attack on `victim`. The damage source is built the way
     /// [`EntityRef::hurt`] builds one from a type id and its two entities: `damage_type` is a
-    /// registered id, `direct` dealt the hit and `causing` is responsible for it (a stale handle
-    /// counts as absent, and `causing` falls back to `direct`). As in vanilla, an effect's
-    /// requirements are checked on the level's random and its value is applied on the victim's
-    /// own (`victim.getRandom()`); the read runs on a copy of each, so neither stream moves
-    /// and a later attack draws what the read drew. The victim's, the attacker's and the
-    /// direct entity's fall distance and flying state are read as the attack path reads them.
-    /// The stack is never equipped. Server only: None on a client, for an unknown item, a
-    /// stale victim, an unregistered damage type, and for a victim, `direct` or `causing`
-    /// that is in another level than the one in place.
+    /// registered id, `direct` dealt the hit and `causing` is responsible for it (a stale `direct`
+    /// or `causing` counts as absent, and `causing` falls back to `direct`, while one another level
+    /// holds refuses the read). As in vanilla, an effect's requirements are checked on the level's
+    /// random and its value is applied on the victim's own (`victim.getRandom()`); the read runs
+    /// on a copy of each, so neither stream moves and a later attack draws what the read drew.
+    /// The victim's, the attacker's and the direct entity's fall distance and flying state are
+    /// read as the attack path reads them. The stack is never equipped. Server only: None on a
+    /// client, for an unknown item, an unregistered damage type, a stale victim, and for a victim,
+    /// `direct` or `causing` that another level holds. A victim the server keeps no `Entity.random`
+    /// for (an experience orb, a general row) also returns `None`: the level's random is never
+    /// borrowed in its place.
     pub fn modify_knockback(
         &self,
         host: &dyn Host,
