@@ -7,21 +7,14 @@ use sunrise_sim::save;
 /// Where a brush stroke reads its `TOOL` stack.
 #[derive(Clone, Copy)]
 pub(in crate::game::server_side) enum BrushTool<'a> {
-    /// Live inventory slot on ordinary item use (`BrushItem.onUseTick`), read right when
-    /// unpacking loot and emitting completion drops so mutations made during
-    /// `living_entity_use_item_tick` or earlier hooks are visible.
+    /// Live inventory slot on ordinary item use (`BrushItem.onUseTick`), read when unpacking loot and emitting drops.
     Slot(usize),
     /// Explicit caller-provided stack for `LevelRef::brush_block` (`None` is an empty hand).
     Explicit(Option<&'a sunrise_items::items::ItemStack>),
 }
 
 impl crate::game::ServerGame<'_> {
-    /// `BrushableBlockEntity.brush`: whether the block changed (the brush wears). `tool` supplies
-    /// the stack in use (the loot roll's TOOL parameter and `loot_drops`'s tool): live from the
-    /// used slot on ordinary item use, or explicit (`None` for an empty hand) from
-    /// `LevelRef::brush_block`. `with_player` tells whether the acting player is the brusher
-    /// (uses their luck, awards the loot-table advancement and credits them on `loot_drops`);
-    /// false for a playerless mod brush.
+    /// `BrushableBlockEntity.brush`: advances one stroke and returns `true` only on completion (refusing re-entrant strokes on the same cell).
     pub(in crate::game::server_side) fn brush_block(
         &mut self,
         pos: [i32; 3],
@@ -29,6 +22,14 @@ impl crate::game::ServerGame<'_> {
         tool: BrushTool<'_>,
         with_player: bool,
     ) -> bool {
+        if self
+            .server
+            .brushing
+            .get(&pos)
+            .is_some_and(|brush| brush.in_progress)
+        {
+            return false;
+        }
         let time = self.common.world.game_time;
         let mut brush = self.server.brushing.remove(&pos).unwrap_or_default();
         brush.hit_face.get_or_insert(face);
@@ -55,13 +56,21 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         brush.cooldown_ends_at = time + 10;
+        brush.in_progress = true;
+        self.server.brushing.insert(pos, brush);
         self.unpack_brush_loot(pos, tool, with_player);
+        let mut brush = self.server.brushing.remove(&pos).unwrap_or_default();
         let before = completion_state(brush.count);
         brush.count += 1;
         if brush.count >= 10 {
-            self.brushing_completed(pos, brush.hit_face, tool, with_player);
+            let hit_face = brush.hit_face;
+            brush.in_progress = true;
+            self.server.brushing.insert(pos, brush);
+            self.brushing_completed(pos, hit_face, tool, with_player);
+            self.server.brushing.remove(&pos);
             return true;
         }
+        brush.in_progress = false;
         self.schedule_brushable_tick(pos);
         let after = completion_state(brush.count);
         self.server.brushing.insert(pos, brush);
@@ -94,6 +103,10 @@ impl crate::game::ServerGame<'_> {
         let Some(mut brush) = self.server.brushing.remove(&pos) else {
             return;
         };
+        if brush.in_progress {
+            self.server.brushing.insert(pos, brush);
+            return;
+        }
         let before = completion_state(brush.count);
         if brush.count != 0 && time >= brush.resets_at {
             brush.count = (brush.count - 2).max(0);
@@ -226,10 +239,7 @@ impl crate::game::ServerGame<'_> {
         // replacement remaining counter from the Tick event.
         self.common.using = Some((slot, ticks + 1));
     }
-    /// `BrushableBlockEntity.unpackLootTable`: the table's roll becomes the
-    /// block entity's item. `LootContextParamSets.ARCHAEOLOGY`: the brusher is
-    /// THIS_ENTITY, `tool` the TOOL and the block's centre the
-    /// ORIGIN, with the brusher's luck.
+    /// `BrushableBlockEntity.unpackLootTable` (`LootContextParamSets.ARCHAEOLOGY`: brusher `THIS_ENTITY` + luck, `tool` `TOOL`, block centre `ORIGIN`).
     pub(in crate::game::server_side) fn unpack_brush_loot(
         &mut self,
         pos: [i32; 3],

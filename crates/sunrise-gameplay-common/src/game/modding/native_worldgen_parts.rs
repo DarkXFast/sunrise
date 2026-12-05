@@ -183,6 +183,13 @@ pub fn feature(place: &mut dyn FnMut()) {
     in_feature(place);
 }
 
+/// Test helper reading `WorldgenHost::block_in_tag` from the currently published server worldgen generation.
+#[cfg(any(test, feature = "test-support"))]
+pub fn block_in_tag_for_test(block: mod_api::BlockKey, tag: &str) -> Option<bool> {
+    use mod_api::WorldgenHost;
+    with_host(|host| host.block_in_tag(block, tag))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +232,18 @@ mod tests {
     #[test]
     fn worldgen_host_block_in_tag_reads_merged_tags_on_workers_and_follows_reload() {
         let _publishing = PUBLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+        struct RestorePublished(Option<Arc<Published>>);
+        impl Drop for RestorePublished {
+            fn drop(&mut self) {
+                *PUBLISHED.write().unwrap_or_else(PoisonError::into_inner) = self.0.take();
+            }
+        }
+        let _restore = RestorePublished(
+            PUBLISHED
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        );
         let registry = test_registry();
 
         // Capture a stale BlockKey whose slot does not exist after the table is replaced.
@@ -349,7 +368,23 @@ mod tests {
         })
         .expect("context published");
 
-        // Refused reload (prepare_parts fails before publish) leaves the published tags intact.
+        // Refused reload (`prepare_parts` fails before publish) leaves the published tags intact.
+        struct RefusedPart;
+        #[mod_api::sunrise_part]
+        impl mod_api::BlockPart for RefusedPart {}
+        struct RefusedMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for RefusedMod {
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+                let dirt = r.block_key("minecraft:dirt");
+                r.block_part(dirt, RefusedPart);
+            }
+        }
+        crate::game::api_values::install_parts(&[mod_api::ModEntry::new(
+            "refused",
+            Box::new(RefusedMod),
+        )])
+        .unwrap();
         let refused = mod_api::__private::prepare_parts(
             &HashMap::from([(
                 "minecraft:dirt".to_owned(),
@@ -361,9 +396,7 @@ mod tests {
                 item: &|_| false,
             },
         );
-        if let Ok(parts) = refused {
-            let _ = parts;
-        }
+        assert!(refused.is_err());
         with_host(|host| {
             assert_eq!(host.block_in_tag(dirt, "dirt"), Some(false));
             assert_eq!(host.block_in_tag(stone, "dirt"), Some(true));

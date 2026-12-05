@@ -72,12 +72,7 @@ pub(super) fn box_mip_chain(pixels: &[u8], size: u32, layers: u32) -> Vec<u8> {
     out
 }
 
-/// Every level of one square RGBA LabPBR map resampled from `from` to `size`, each level below
-/// `from` the box mean of four texels of the one above.
-///
-/// When `from < size` and both edges are powers of two, every texel of `pixels` becomes a
-/// uniform `(size / from)^2` block at level 0, so each mip level above `from` is a whole-texel
-/// upscale of `pixels` and level `from` is `pixels` itself; box averaging starts at `from`.
+/// Box mip chain for one square LabPBR map resampled from edge `from` to `size`, using whole-texel expansion above `from` on the power-of-two upscale path.
 pub(super) fn box_mip_chain_from(pixels: &[u8], from: u32, size: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(mip_chain_bytes(size));
     if from == size {

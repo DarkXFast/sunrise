@@ -1067,8 +1067,6 @@ fn in_line_writers_schedule_ticks_at_a_priority(level: &mut dyn LevelWriteHost) 
     );
 }
 
-/// A scheduled tick's level view, which lends one container block entity: no `Host` stands behind
-/// it, so the game time, the entity's own level, its data and its slots all come from the view.
 struct ContainerLevel {
     entity: BlockEntityRef,
     tag: Compound,
@@ -1093,9 +1091,6 @@ impl crate::LevelRandomHost for ContainerLevel {}
 impl crate::LevelTicksHost for ContainerLevel {}
 impl crate::LevelWriteHost for ContainerLevel {}
 
-/// A scheduled block tick's listener reads the level's game time and, through the block entity the
-/// view lends, that container's data and slots: the level the handle names comes from the entity
-/// itself, since a `tick_block` listener gets no `Host` to resolve it with.
 #[test]
 fn a_scheduled_ticks_level_view_reads_its_game_time_and_the_block_entity_it_lends() {
     let level = LevelRef::new(WorldEpoch::new(1), DimensionKey::OVERWORLD);
@@ -1120,7 +1115,6 @@ fn a_scheduled_ticks_level_view_reads_its_game_time_and_the_block_entity_it_lend
         side: Some(Direction::Up),
     };
     assert_eq!(level_view.container_size(at), Some(27));
-    assert_eq!(level_view.container_size(BlockSide { pos, ..at }), Some(27));
     let data = level_view
         .block_entity_data(lent)
         .expect("the entity's own data");

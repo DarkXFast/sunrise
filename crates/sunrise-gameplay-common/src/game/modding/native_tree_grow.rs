@@ -183,6 +183,13 @@ mod tests {
             },
         )
         .unwrap();
+        let root = std::env::temp_dir().join("sunrise-tree-grow-no-settings");
+        let load = LoadContext::new(
+            DataLoadOrigin::ServerDataLoad,
+            Arc::new(LoadInputs::new(BTreeMap::new(), root)),
+            [],
+        );
+        sunrise_world::native_worldgen_hooks::publish_context(Arc::new(load.worldgen_context([])));
         native_worldgen_parts::publish(
             parts.as_ref(),
             &block_state::current().unwrap(),
@@ -191,13 +198,6 @@ mod tests {
                 &tags,
             ))),
         );
-        let root = std::env::temp_dir().join("sunrise-tree-grow-no-settings");
-        let load = LoadContext::new(
-            DataLoadOrigin::ServerDataLoad,
-            Arc::new(LoadInputs::new(BTreeMap::new(), root)),
-            [],
-        );
-        sunrise_world::native_worldgen_hooks::publish_context(Arc::new(load.worldgen_context([])));
     }
 
     #[test]
@@ -301,6 +301,10 @@ mod tests {
             });
             grow();
             assert_eq!(heard(), ["key:not_dirt"]);
+            native_worldgen_parts::in_feature(|| {
+                grow();
+                assert_eq!(heard(), ["key:not_dirt"]);
+            });
         });
     }
 

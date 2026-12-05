@@ -867,16 +867,7 @@ impl crate::game::ServerGame<'_> {
         let _ = self.server_process_level_events();
         grown
     }
-    /// One brush stroke on the block at `pos` (`BrushableBlockEntity.brush`), the way a player's
-    /// brush makes it: the block's dusted state advances and, on the tenth counted stroke, it
-    /// completes. `tool` is the brush in use (the loot roll's TOOL, None for an empty hand);
-    /// `player` runs the stroke in that player's turn (must be living and in this level), so the
-    /// roll uses their luck and the loot-table advancement is theirs, while `None` runs a
-    /// playerless brush (luck 0, no advancement, no player credited on `loot_drops`). False, with
-    /// nothing changed, for a block without a brushable block entity, a stale, dead or
-    /// foreign-level player, a stale handle, a client, an unloaded or out-of-height position, a
-    /// parked level, and an open transaction in this level: the stroke counters are not
-    /// journalled, so a stroke is refused rather than half-applied.
+    /// One brush stroke on `pos` (`BrushableBlockEntity.brush`), refusing non-brushable, stale, parked, foreign-player, or in-transaction calls.
     pub fn level_brush_block(
         &mut self,
         level: LevelRef,
@@ -890,8 +881,7 @@ impl crate::game::ServerGame<'_> {
         {
             return false;
         }
-        // The stroke counters, the block entity's dust and the completion write are not
-        // journalled: refuse while a transaction in this level could roll them back.
+        // Stroke counters, dust, and completion writes are not journalled; refuse while a level transaction is open.
         if self.has_level_transaction() {
             return false;
         }

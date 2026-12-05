@@ -133,6 +133,7 @@ impl SpriteAnimation {
         }
         Ok(out)
     }
+    /// Square RGBA bytes of `frame`; its edge may differ from the finished atlas edge `Sprites::size`.
     pub fn pixels(&self, frame: usize) -> &[u8] {
         &self.frames[frame]
     }
@@ -272,12 +273,6 @@ fn side_within(start: u32, layers: u64, bytes: u64) -> u32 {
     size
 }
 /// Reduce data maps by selecting whole texels: material IDs and sentinel bytes cannot be averaged.
-fn shrink_map(frame: Vec<u8>, side: u32, max: u32) -> (u32, Vec<u8>) {
-    if side <= max || !side.is_power_of_two() || !max.is_power_of_two() {
-        return (side, frame);
-    }
-    (max, resample(&frame, side, max))
-}
 /// Nearest-resample a square RGBA frame directly into `out`.
 pub(crate) fn resample_into(frame: &[u8], from: u32, to: u32, out: &mut Vec<u8>) {
     if from == 0 || to == 0 {
@@ -428,10 +423,19 @@ impl Sprites {
         for (from, frames, initial) in &self.native {
             resample_into(&frames[*initial], *from, size, &mut self.pixels);
         }
-        // Keep decoded animation frames shared at their native resolution; uploaders and
-        // readers resize on demand instead of retaining every frame expanded to `size`.
+        // Share native frames at or below `size`; downsample budget-clamped oversized frames once here.
         for animation in &mut self.animations {
-            animation.frames = Arc::clone(&self.native[animation.layer as usize].1);
+            let (from, frames, _) = &self.native[animation.layer as usize];
+            animation.frames = if *from > size {
+                Arc::new(
+                    frames
+                        .iter()
+                        .map(|frame| resample(frame, *from, size))
+                        .collect(),
+                )
+            } else {
+                Arc::clone(frames)
+            };
         }
         self.size = size;
         self.normals.clear();
@@ -446,18 +450,16 @@ impl Sprites {
             for animation in &mut self.animations {
                 animation.materials = self.pbr[animation.layer as usize].each_ref().map(|map| {
                     map.as_ref().map(|(from, frames)| {
-                        if *from > pbr_size {
-                            // Oversized companion maps clamped to `pbr_size` are reduced once
-                            // here so frames neither retain oversized buffers nor downscale on
-                            // every animation tick.
+                        if *from != pbr_size
+                            && (*from > pbr_size
+                                || !from.is_power_of_two()
+                                || !pbr_size.is_power_of_two())
+                        {
+                            // Pre-scale oversized or non-power-of-two companions once at load to avoid retaining oversized frames or per-tick resampling.
                             Arc::new(
                                 frames
                                     .iter()
-                                    .map(|frame| {
-                                        let (side, shrunk) =
-                                            shrink_map(frame.clone(), *from, pbr_size);
-                                        resample(&shrunk, side, pbr_size)
-                                    })
+                                    .map(|frame| resample(frame, *from, pbr_size))
                                     .collect(),
                             )
                         } else {
@@ -474,9 +476,7 @@ impl Sprites {
                     match map {
                         Some((from, frames)) => {
                             let initial = self.native[layer].2 % frames.len();
-                            let (from, pixels) =
-                                shrink_map(frames[initial].clone(), from, pbr_size);
-                            resample_into(&pixels, from, pbr_size, out);
+                            resample_into(&frames[initial], from, pbr_size, out);
                         }
                         None => out.extend(none.repeat((pbr_size * pbr_size) as usize)),
                     }
@@ -1470,6 +1470,58 @@ mod tests {
         );
     }
     #[test]
+    fn budget_clamped_color_and_non_pot_companion_animations_prescale_at_load() {
+        let oversized_color = Arc::new(vec![
+            [1, 2, 3, 255].repeat(512 * 512),
+            [4, 5, 6, 255].repeat(512 * 512),
+        ]);
+        let non_pot_norm = Arc::new(vec![
+            [10, 20, 30, 255].repeat(48 * 48),
+            [40, 50, 60, 255].repeat(48 * 48),
+        ]);
+        let filler = Arc::new(vec![vec![0; 16 * 16 * 4]]);
+        let mut native = Vec::with_capacity(1300);
+        let mut pbr = Vec::with_capacity(1300);
+        native.push((512, Arc::clone(&oversized_color), 1));
+        pbr.push([Some((48, Arc::clone(&non_pot_norm))), None]);
+        for _ in 1..1300 {
+            native.push((16, Arc::clone(&filler), 0));
+            pbr.push([None, None]);
+        }
+        let mut sprites = Sprites {
+            native,
+            pbr,
+            animations: vec![test_frames(
+                0,
+                vec![vec![0; 16 * 16 * 4], vec![0; 16 * 16 * 4]],
+                r#"{"frametime":2}"#,
+            )],
+            ..Default::default()
+        };
+        sprites.finish();
+        assert_eq!(sprites.size, 128);
+        assert_eq!(sprites.pbr_size, 64);
+        assert!(!Arc::ptr_eq(
+            &sprites.animations[0].frames,
+            &oversized_color
+        ));
+        assert_eq!(sprites.animations[0].pixels(0).len(), 128 * 128 * 4);
+        assert_eq!(
+            sprites.animations[0].pixels(1),
+            resample(&oversized_color[1], 512, 128).as_slice()
+        );
+        assert_eq!(
+            sprites
+                .oversized
+                .get(&0)
+                .map(|(side, px)| (*side, px.as_slice())),
+            Some((512, oversized_color[1].as_slice()))
+        );
+        let prescaled_norm = sprites.animations[0].materials[0].as_ref().unwrap();
+        assert_eq!(prescaled_norm[0].len(), 64 * 64 * 4);
+        assert_eq!(prescaled_norm[0], resample(&non_pot_norm[0], 48, 64));
+    }
+    #[test]
     fn the_texture_budget_picks_the_largest_side_that_fits() {
         // 1300 layers: vanilla's count, about.
         assert_eq!(side_within(512, 1300, DEFAULT_TEXTURE_BUDGET), 128);
@@ -1497,7 +1549,7 @@ mod tests {
             [0, 0, 0, 0],
         ]
         .concat();
-        assert_eq!(shrink_map(frame, 2, 1), (1, vec![200, 100, 0, 255]));
+        assert_eq!(resample(&frame, 2, 1), vec![200, 100, 0, 255]);
         let mut sprites = Sprites {
             native: vec![
                 (SPRITE_SIZE, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0),

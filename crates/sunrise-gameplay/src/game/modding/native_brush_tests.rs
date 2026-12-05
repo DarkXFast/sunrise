@@ -1,12 +1,17 @@
-//! #7158: `LevelRef::brush_block`, one brush stroke on a block from mod code
-//! (`BrushableBlockEntity.brush`).
-use crate::game::native_entity_refs::tests::with_game;
+//! #7158: `LevelRef::brush_block`, one brush stroke on a block from mod code (`BrushableBlockEntity.brush`).
+use crate::game::native_entity_refs::tests::with_game_at;
 use mod_api::{LevelRef, PlayerRef, WorldEpoch};
 use std::sync::Arc;
 use sunrise_core::geometry::Direction;
+use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 use sunrise_level::chunk::Chunk;
 use sunrise_level::chunk::block_entity::Brushable;
 use sunrise_level::containers::BlockEntity;
+
+fn with_brush_game(test: impl FnOnce(&mut crate::game::ServerGame<'_>)) {
+    let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+    with_game_at(root, test);
+}
 
 /// Put a suspicious sand at `pos` carrying `item`, with its chunk loaded.
 fn suspicious_sand(game: &mut crate::game::ServerGame<'_>, pos: [i32; 3], item: &str, count: u32) {
@@ -52,12 +57,11 @@ fn block_name(game: &crate::game::ServerGame<'_>, pos: [i32; 3]) -> String {
         .to_string()
 }
 
-/// Ten strokes a cooldown apart advance `dusted` through 1, 2 and 3, and only the tenth answers
-/// true: it drops the brushed item, plays its completion and turns the block into sand.
+/// Ten strokes a cooldown apart advance `dusted` through 1, 2 and 3, and only the tenth completes and turns the block into sand.
 #[test]
 #[ignore = "daily"]
 fn a_brush_stroke_advances_dusted_and_only_the_tenth_completes() {
-    with_game(|game| {
+    with_brush_game(|game| {
         let pos = [0, 64, 0];
         suspicious_sand(game, pos, "minecraft:gold_nugget", 3);
         let level = game.level(game.dim.id()).unwrap();
@@ -94,7 +98,7 @@ fn a_brush_stroke_advances_dusted_and_only_the_tenth_completes() {
 #[test]
 #[ignore = "daily"]
 fn a_brush_stroke_inside_the_cooldown_does_not_count() {
-    with_game(|game| {
+    with_brush_game(|game| {
         let pos = [0, 64, 0];
         suspicious_sand(game, pos, "minecraft:gold_nugget", 1);
         let level = game.level(game.dim.id()).unwrap();
@@ -119,12 +123,11 @@ fn a_brush_stroke_inside_the_cooldown_does_not_count() {
     });
 }
 
-/// A block without a brushable block entity is left alone: no stroke is counted and the block
-/// does not change.
+/// A block without a brushable block entity is left alone with no stroke counted.
 #[test]
 #[ignore = "daily"]
 fn brushing_a_non_brushable_block_refuses_without_changing_it() {
-    with_game(|game| {
+    with_brush_game(|game| {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
@@ -149,12 +152,11 @@ fn brushing_a_non_brushable_block_refuses_without_changing_it() {
     });
 }
 
-/// A stale level handle, an unloaded or out-of-height position and a player the level cannot
-/// resolve all refuse without counting a stroke.
+/// A stale level handle, unloaded or out-of-height position, and unknown player all refuse without counting a stroke.
 #[test]
 #[ignore = "daily"]
 fn brushing_refuses_a_stale_level_an_unloaded_position_and_an_unknown_player() {
-    with_game(|game| {
+    with_brush_game(|game| {
         let pos = [0, 64, 0];
         suspicious_sand(game, pos, "minecraft:gold_nugget", 1);
         let level = game.level(game.dim.id()).unwrap();
@@ -173,13 +175,12 @@ fn brushing_refuses_a_stale_level_an_unloaded_position_and_an_unknown_player() {
     });
 }
 
-/// A stroke inside an open transaction is refused, because the stroke counters and the block
-/// entity's dust are not journalled; nothing changes and nothing rolls back.
+/// A stroke inside an open transaction is refused because brush counters and dust are not journalled.
 #[test]
 #[ignore = "daily"]
 fn a_brush_stroke_inside_an_open_transaction_is_refused() {
     use mod_api::{HostTransaction, TransactionError};
-    with_game(|game| {
+    with_brush_game(|game| {
         let pos = [0, 64, 0];
         suspicious_sand(game, pos, "minecraft:gold_nugget", 1);
         let level = game.level(game.dim.id()).unwrap();
@@ -195,15 +196,13 @@ fn a_brush_stroke_inside_an_open_transaction_is_refused() {
     });
 }
 
-/// Through the `ServerHost` handle, brushing accepts a living player in the same level and a
-/// detached `tool` stack (`#[read_stack]`), and also completes with `player: None` when no
-/// player body is loaded (dedicated server).
+/// Through `ServerHost`, brushing accepts a living player and detached `tool` stack, and also completes playerless with no loaded body.
 #[test]
 #[ignore = "daily"]
 fn brushing_through_handle_accepts_a_player_and_detached_tool() {
     use sunrise_core::geometry::Vec3;
     use sunrise_sim::motion::PlayerMotion;
-    with_game(|game| {
+    with_brush_game(|game| {
         let pos = [0, 64, 0];
         suspicious_sand(game, pos, "minecraft:gold_nugget", 1);
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO));
@@ -298,11 +297,7 @@ fn api_stack_stage(stack: &mod_api::ItemStack) -> Option<String> {
     )
 }
 
-/// Ordinary brushing must read the live held slot right when rolling loot and completing drops
-/// (so components mutated during `living_entity_use_item_tick` while keeping the use active are
-/// observed instead of a stale pre-hook clone), whereas `LevelRef::brush_block` preserves the
-/// explicit caller-provided tool (including `None` for an empty hand) instead of reading the
-/// player's held slot.
+/// Ordinary brushing reads the live held slot after `living_entity_use_item_tick`, whereas `LevelRef::brush_block` uses its explicit tool and refuses re-entrant strokes during `loot_drops`.
 #[test]
 #[ignore = "daily"]
 fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_explicit_tool() {
@@ -329,10 +324,7 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
             event: &mut LivingEntityUseItemTickEvent<'_>,
         ) -> Flow {
             if let HostSide::Server(host) = host {
-                // `USE_DURATION == 200`: tick 4 (`duration == 196`, `elapsed == 5`) runs stroke 1
-                // and unpacks the loot table; tick 94 (`duration == 106`, `elapsed == 95`) runs
-                // stroke 10 and completes brushing (`loot_drops`). Mutate held components on each
-                // stroke tick while keeping the item a brush so the use stays active.
+                // Mutate held brush components on stroke 1 (`duration == 196`) and stroke 10 (`duration == 106`) while keeping use active.
                 let next_stage = match event.duration {
                     196 => Some("after_tick"),
                     106 => Some("after_complete_tick"),
@@ -353,10 +345,19 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
             Flow::Continue
         }
 
-        fn loot_drops(&self, _: &mut dyn mod_api::ServerHost, event: &mut LootDropsEvent<'_, '_>) {
+        fn loot_drops(
+            &self,
+            host: &mut dyn mod_api::ServerHost,
+            event: &mut LootDropsEvent<'_, '_>,
+        ) {
             if let Some((pos, _)) = event.context.block {
                 let stage = event.context.tool.and_then(api_stack_stage);
                 self.drop_tools.lock().unwrap().push((pos, stage));
+                let level = host.level("minecraft:overworld").unwrap();
+                assert!(
+                    !level.brush_block(host, pos, Direction::Up, None, None),
+                    "re-entrant brush stroke during completion loot_drops must be refused"
+                );
             }
         }
     }
@@ -371,7 +372,7 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
     .into();
 
     mod_platform::testing::with_mods(mods, || {
-        with_game(|game| {
+        with_brush_game(|game| {
             let files = [(
                 "loot_table/test:brush_tool_stage".into(),
                 vec![
@@ -393,9 +394,7 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
             let player = game.server_player(123).unwrap();
             let living = game.living(player.entity()).unwrap();
 
-            // 1. Ordinary brushing: held brush starts with `stage = "before"`, mutated in
-            // `living_entity_use_item_tick` to `"after_tick"` on stroke 1 and to
-            // `"after_complete_tick"` on stroke 10 while keeping the use active.
+            // 1. Ordinary brushing mutates held components during `living_entity_use_item_tick` on strokes 1 and 10.
             let pos1 = [0, 64, 0];
             suspicious_sand_loot(game, pos1, "test:brush_tool_stage");
             {
@@ -445,6 +444,10 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
             }
             assert_eq!(block_name(game, pos1), "minecraft:sand");
             assert!(
+                !game.server.brushing.contains_key(&pos1),
+                "re-entrant completion stroke must not leave a counter behind"
+            );
+            assert!(
                 game.entities.dropped.iter().any(|drop| {
                     &*drop.stack.item == "minecraft:gold_nugget"
                         && engine_stack_stage(&drop.stack).as_deref() == Some("after_tick")
@@ -461,8 +464,7 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
             game.server_set_acting_use(false);
             game.stop_active_item_use();
 
-            // 2. `LevelRef::brush_block`: preserves the explicit tool (and `None` for an empty
-            // hand) instead of reading the player's held slot.
+            // 2. `LevelRef::brush_block` preserves the explicit tool (or `None`) instead of reading the held slot.
             {
                 let host: &mut dyn mod_api::ServerHost = game;
                 assert!(
@@ -491,6 +493,10 @@ fn ordinary_brushing_reads_live_slot_after_use_item_tick_while_handle_uses_expli
                 assert_eq!(done, stroke == 10, "explicit tool stroke {stroke}");
             }
             assert_eq!(block_name(game, pos2), "minecraft:sand");
+            assert!(
+                !game.server.brushing.contains_key(&pos2),
+                "re-entrant completion stroke must not leave a counter behind"
+            );
             assert!(
                 game.entities.dropped.iter().any(|drop| {
                     &*drop.stack.item == "minecraft:gold_nugget"

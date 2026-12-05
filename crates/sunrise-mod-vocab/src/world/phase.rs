@@ -1000,7 +1000,7 @@ pub trait WorldgenHost {
     /// in a context with no block states at hand.
     fn state_property(&self, state: crate::BlockState, key: &str) -> Option<String>;
 
-    /// `BlockState.is(TagKey)` against the server's merged block tags, defaulting omitted namespaces to `minecraft`; `None` if tags are unloaded or `block` is unresolved.
+    /// `BlockState.is(TagKey)` against merged server block tags (defaulting omitted namespaces to `minecraft`); `Some(false)` for nonmembers or malformed tags, `None` if tags are unloaded or `block` is unresolved.
     fn block_in_tag(&self, _block: crate::BlockKey, _tag: &str) -> Option<bool> {
         None
     }
@@ -1041,10 +1041,7 @@ type StateProperty<'a> = dyn Fn(crate::BlockState, &str) -> Option<String> + 'a;
 type BlockInTag<'a> = dyn Fn(crate::BlockKey, &str) -> Option<bool> + 'a;
 
 impl<'a> OwningWorldgen<'a> {
-    /// Borrow the owning engine's frozen metadata reader, its block-state build and read
-    /// (`BlockState.setValue`, `getValue`), and its merged block-tag membership query
-    /// (`BlockState.is(TagKey)`). A context with no block index or loaded tags to answer from
-    /// passes closures that answer None.
+    /// Borrows the engine's frozen metadata reader and block-state / merged block-tag closures (passing `None`-returning closures when unavailable).
     pub fn new(
         source: &'a dyn WorldgenReader,
         state_with_property: &'a StateWithProperty<'a>,

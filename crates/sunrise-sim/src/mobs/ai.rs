@@ -5477,8 +5477,7 @@ fn check_despawn_at(m: &mut Mob, peaceful: bool, nearest_player: Option<Vec3>) -
     if peaceful && !m.kind.allowed_in_peaceful() {
         return false;
     }
-    // WitherBoss.checkDespawn: outside the Peaceful discard it only clears
-    // noActionTime: no player distance, no removeWhenFarAway, no nextInt(800).
+    // WitherBoss.checkDespawn: outside Peaceful discard it only clears noActionTime (no distance or nextInt(800)).
     if m.species() == Species::Wither {
         m.ai.no_action_time = 0;
         return true;

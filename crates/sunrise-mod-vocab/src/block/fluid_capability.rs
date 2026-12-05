@@ -372,9 +372,12 @@ static BUCKET_IDS: std::sync::LazyLock<[crate::Identifier; 3]> = std::sync::Lazy
     .map(|id| crate::Identifier::parse_namespaced(id).expect("vanilla identifier"))
 });
 
-/// Type-only coverage uses the very identifiers resolved by the default bucket provider.
+/// Type-only coverage checks canonical vanilla bucket names directly without warming `BUCKET_IDS`.
 pub(crate) fn builtin_bucket(item: &str) -> bool {
-    BUCKET_IDS.iter().any(|bucket| bucket.as_str() == item)
+    matches!(
+        item,
+        "minecraft:bucket" | "minecraft:water_bucket" | "minecraft:lava_bucket"
+    )
 }
 
 /// A bucket holds this much, all or nothing.

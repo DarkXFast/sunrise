@@ -1702,8 +1702,6 @@ mod level_view_dimension_tests {
         );
     }
 
-    /// The same view answers the level's game time, so a placement or survival hook reads the
-    /// tick's time instead of the trait's `None`.
     #[test]
     fn a_level_view_answers_its_levels_game_time() {
         struct TimedLevel;

@@ -353,9 +353,20 @@ pub(crate) fn core_sky_dark_disc(window: Arc<Window>, out: &Path) -> client::Res
             vertex: "#version 330\nlayout(location = 0) in vec3 Position;\n\
                      layout(std140) uniform Projection { mat4 ProjMat; };\n\
                      layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
-                     void main() { gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }",
-            fragment: "#version 330\nlayout(location = 0) out vec4 fragColor;\n\
-                       void main() { fragColor = vec4(1.0, 0.0, 1.0, 1.0); }",
+                     out float centerWeight;\n\
+                     out float outOfRange;\n\
+                     void main() {\n\
+                         gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);\n\
+                         centerWeight = (gl_VertexID == 0) ? 1.0 : 0.0;\n\
+                         outOfRange = (gl_VertexID < 0 || gl_VertexID > 9) ? 1.0 : 0.0;\n\
+                     }",
+            fragment: "#version 330\nin float centerWeight;\nin float outOfRange;\n\
+                       layout(location = 0) out vec4 fragColor;\n\
+                       void main() {\n\
+                           if (outOfRange > 0.0) { fragColor = vec4(0.0, 1.0, 0.0, 1.0); }\n\
+                           else if (centerWeight > 0.0) { fragColor = vec4(1.0, 0.0, 1.0, 1.0); }\n\
+                           else { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n\
+                       }",
         },
         &[],
         &|_| Ok(None),

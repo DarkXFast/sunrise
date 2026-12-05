@@ -1,96 +1,111 @@
-//! The level view a scheduled block tick and a save read: `LevelHost::game_time` answers the
-//! level's live `World.game_time`, and the block entity the view lends names its own level, so a
-//! listener builds the `BlockSide` its container reads take without a `Host` to resolve one.
-//! The fixtures need prepared resources.
-use crate::game::game_tests::tests::{TestServerGame, server_game};
+//! Level view `LevelHost::game_time` and host-free `BlockEntityRef::level` tests (#7556, prepared resources).
 use crate::game::journal_level_write::JournalLevelWrite;
-use mod_api::{BlockSide, LevelHost};
+use crate::game::native_entity_refs::tests::with_game_at;
+use mod_api::{BlockSide, DimensionKey, LevelHost};
 use std::sync::Arc;
 use sunrise_core::position::BlockPos;
+use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 use sunrise_gameplay_common::game::{
-    GameGameExt1 as _, Resources, chat_common::ChatCommonGameExt1 as _,
+    Dim, GameGameExt1 as _, chat_common::ChatCommonGameExt1 as _,
     native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
-    transactions::TransactionsGameExt as _,
+    native_level_signals::ReadLevel, transactions::TransactionsGameExt as _,
 };
 use sunrise_level::chunk::Chunk;
 
-/// A chest with one stack in it, in a loaded level whose game time is `TIME`.
 const CHEST: [i32; 3] = [0, 64, 0];
 const TIME: i64 = 4_321;
-
-fn chest_game<'a>(resources: &'a mut Option<Arc<Resources>>) -> TestServerGame<'a> {
-    let mut fixture = server_game(resources);
-    let game = fixture.game_mut();
-    game.build_registries();
-    game.set_allow_commands(true);
-    for x in -1..=1 {
-        for z in -1..=1 {
-            let mut chunk = Chunk::empty(x, z);
-            chunk.lit = true;
-            game.world.chunks.insert((x, z), Arc::new(chunk));
-            game.block_ticks
-                .add_empty_chunk(BlockPos::new(x * 16, 0, z * 16).chunk())
-                .unwrap();
-        }
-    }
-    for command in [
-        "forceload add 0 0",
-        "fill -2 63 -2 2 63 2 stone",
-        "setblock 0 64 0 minecraft:chest",
-        "item replace block 0 64 0 container.0 with minecraft:diamond 5",
-    ] {
-        assert!(game.run_command(command), "{command}");
-    }
-    game.update_chunk_tickets();
-    game.world.game_time = TIME;
-    fixture
-}
 
 #[test]
 #[ignore = "daily"]
 fn a_scheduled_ticks_level_view_reads_its_game_time_and_the_block_entity_it_lends() {
-    let mut resources = None;
-    let mut fixture = chest_game(&mut resources);
-    let game = fixture.game_mut();
-    let level = game.level("minecraft:overworld").unwrap();
+    let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+    with_game_at(root, |game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let mut chunk = Chunk::empty(x, z);
+                chunk.lit = true;
+                game.world.chunks.insert((x, z), Arc::new(chunk));
+                game.block_ticks
+                    .add_empty_chunk(BlockPos::new(x * 16, 0, z * 16).chunk())
+                    .unwrap();
+            }
+        }
+        for command in [
+            "forceload add 0 0",
+            "fill -2 63 -2 2 63 2 stone",
+            "setblock 0 64 0 minecraft:chest",
+            "item replace block 0 64 0 container.0 with minecraft:diamond 5",
+        ] {
+            assert!(game.run_command(command), "{command}");
+        }
+        game.update_chunk_tickets();
+        game.world.game_time = TIME;
 
-    let (time, view_time, entity_level, slots, stack) = game.with_level(|_, level, ticks| {
-        let view = level.view(&*ticks);
-        let entity = LevelHost::block_entity(level, CHEST).expect("the chest's block entity");
-        let at = BlockSide {
-            level: entity.level(),
-            pos: CHEST,
-            side: None,
-        };
-        let read: &dyn LevelHost = level;
-        (
-            LevelHost::game_time(level),
-            LevelHost::game_time(&view),
-            entity.level(),
-            LevelHost::container_size(level, at),
-            read.with_container_stack(at, 0, |stack| {
-                (
-                    mod_api::__private::item_key_id(stack.item()).map(str::to_owned),
-                    stack.count(),
-                )
-            }),
-        )
+        let level = game.level("minecraft:overworld").unwrap();
+
+        let (time, view_time, entity_level, slots, stack) = game.with_level(|_, level, ticks| {
+            let view = level.view(&*ticks);
+            let entity = LevelHost::block_entity(level, CHEST).expect("the chest's block entity");
+            let at = BlockSide {
+                level: entity.level(),
+                pos: CHEST,
+                side: None,
+            };
+            let read: &dyn LevelHost = level;
+            (
+                LevelHost::game_time(level),
+                LevelHost::game_time(&view),
+                entity.level(),
+                LevelHost::container_size(level, at),
+                read.with_container_stack(at, 0, |stack| {
+                    (
+                        mod_api::__private::item_key_id(stack.item()).map(str::to_owned),
+                        stack.count(),
+                    )
+                }),
+            )
+        });
+
+        assert_eq!(time, Some(TIME), "the level view reads the live game time");
+        assert_eq!(view_time, Some(TIME), "a tick's own view reads it too");
+        assert_eq!(entity_level, level, "the handle names the level it is in");
+        assert_eq!(slots, Some(27), "the chest's own container is reachable");
+        assert_eq!(
+            stack,
+            Some((Some("minecraft:diamond".into()), 5)),
+            "its first slot is readable"
+        );
+
+        let journal_time = game.storage_scope(|game, _| {
+            let writer =
+                JournalLevelWrite::new(game, level).expect("the level transaction is open");
+            (LevelHost::game_time(&writer), true)
+        });
+        assert_eq!(journal_time, Some(TIME));
+
+        // Parked levels read the shared active server clock, not their parked cached tick.
+        game.enter_level(Dim::Nether).unwrap();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.enter_level(Dim::Overworld).unwrap();
+        let advanced = TIME + 200;
+        game.world.game_time = advanced;
+        let nether = game.level("minecraft:the_nether").unwrap();
+        let parked_world = game
+            .server
+            .levels
+            .0
+            .parked_world_of("minecraft:the_nether")
+            .expect("nether is parked");
+        assert_eq!(parked_world.game_time, TIME);
+        let parked_read = ReadLevel::new(game, nether, parked_world);
+        assert_eq!(
+            LevelHost::dimension(&parked_read),
+            Some(DimensionKey::NETHER)
+        );
+        assert_eq!(LevelHost::game_time(&parked_read), Some(advanced));
     });
-
-    assert_eq!(time, Some(TIME), "the level view reads the live game time");
-    assert_eq!(view_time, Some(TIME), "a tick's own view reads it too");
-    assert_eq!(entity_level, level, "the handle names the level it is in");
-    assert_eq!(slots, Some(27), "the chest's own container is reachable");
-    assert_eq!(
-        stack,
-        Some((Some("minecraft:diamond".into()), 5)),
-        "its first slot is readable"
-    );
-
-    // The journal a `tick_block` listener writes through reads the same time.
-    let journal_time = game.storage_scope(|game, _| {
-        let writer = JournalLevelWrite::new(game, level).expect("the level transaction is open");
-        (LevelHost::game_time(&writer), true)
-    });
-    assert_eq!(journal_time, Some(TIME));
 }

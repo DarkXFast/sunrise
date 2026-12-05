@@ -416,15 +416,7 @@ impl<T: ?Sized + 'static> ItemCapabilityKey<T> {
         }
     }
 
-    /// Whether an enabled mod on the calling side has registered a provider for this capability
-    /// and `item`, or a type-only game default covers `item` without inspecting a stack.
-    ///
-    /// This is a read-only type check on either side (like NeoForge's registration-time
-    /// `RegisterCapabilitiesEvent.isItemRegistered`): it does not call providers, construct a
-    /// handler, or require a stack, item place, or transaction. A registered provider may still
-    /// decline a specific stack. Stack-dependent defaults (such as `ITEM_ITEMS` container and
-    /// bundle defaults) do not count on their own. Returns `false` for an unresolvable `item` or
-    /// when no provider qualifies.
+    /// Whether an enabled provider in this installation or a type-only game default covers `item` without calling providers or inspecting a stack.
     pub fn covers(&self, host: &dyn Host, item: ItemKey) -> bool {
         let Some(id) = crate::content::registry_keys::item_id(item) else {
             return false;

@@ -1606,19 +1606,23 @@ pub fn runtime_files(
 /// The DLLs the SDK's GNU libraries import and the game loads beside its executable.
 const MINGW_RUNTIME_LIBRARIES: [&str; 2] = ["libgcc_s_seh-1.dll", "libwinpthread-1.dll"];
 
-/// Both DLLs: the toolchain's own pair, else both from one x64 MinGW compiler.
+/// Both DLLs: the toolchain's own pair, else both from the first x64 MinGW compiler on `PATH` that has them.
 fn mingw_runtime_libraries(rust: &dyn Toolchain) -> Result<Vec<PathBuf>, String> {
-    // Lazy: a toolchain that carries the pair never starts a compiler.
-    let missing = MINGW_RUNTIME_LIBRARIES
+    let bundled: Vec<PathBuf> = MINGW_RUNTIME_LIBRARIES
         .iter()
-        .any(|name| !rust.mingw_bin().join(name).is_file());
-    mingw_runtime_libraries_from(rust, missing.then(X64MinGwCompiler::find).flatten())
+        .map(|name| rust.mingw_bin().join(name))
+        .collect();
+    if bundled.iter().all(|path| path.is_file()) {
+        return Ok(bundled);
+    }
+    let candidates = X64MinGwCompiler::candidates_on_path(std::env::var_os("PATH").as_deref());
+    mingw_runtime_libraries_from(rust, &candidates)
 }
 
-/// The toolchain's pair when complete, else both DLLs from `compiler`, else the missing-file error.
+/// The toolchain's pair when complete, else both DLLs from the first usable x64 MinGW compiler, else the first missing bundled path.
 fn mingw_runtime_libraries_from(
     rust: &dyn Toolchain,
-    compiler: Option<X64MinGwCompiler>,
+    candidates: &[X64MinGwCompiler],
 ) -> Result<Vec<PathBuf>, String> {
     let bundled: Vec<PathBuf> = MINGW_RUNTIME_LIBRARIES
         .iter()
@@ -1627,16 +1631,23 @@ fn mingw_runtime_libraries_from(
     if bundled.iter().all(|path| path.is_file()) {
         return Ok(bundled);
     }
-    MINGW_RUNTIME_LIBRARIES
+    for compiler in candidates {
+        if !is_x64_mingw(&compiler.program) {
+            continue;
+        }
+        if let Some(pair) = MINGW_RUNTIME_LIBRARIES
+            .iter()
+            .map(|name| compiler.runtime_library(name))
+            .collect::<Option<Vec<PathBuf>>>()
+        {
+            return Ok(pair);
+        }
+    }
+    let missing = bundled
         .iter()
-        .zip(&bundled)
-        .map(|(name, in_toolchain)| {
-            compiler
-                .as_ref()
-                .and_then(|compiler| compiler.runtime_library(name))
-                .ok_or_else(|| missing_runtime_library(in_toolchain))
-        })
-        .collect()
+        .find(|path| !path.is_file())
+        .expect("incomplete bundle has a missing file");
+    Err(missing_runtime_library(missing))
 }
 
 /// An x64 MinGW compiler on `PATH`, whose folder holds the runtime DLLs it links against.
@@ -1645,13 +1656,18 @@ struct X64MinGwCompiler {
 }
 
 impl X64MinGwCompiler {
-    /// The first x64 MinGW compiler on `PATH`.
-    fn find() -> Option<Self> {
-        ["gcc", "x86_64-w64-mingw32-gcc"]
-            .into_iter()
-            .filter_map(program_on_path)
-            .find(|program| is_x64_mingw(program))
-            .map(|program| Self { program })
+    /// Every candidate `gcc` or `x86_64-w64-mingw32-gcc` executable found across `path_env`.
+    fn candidates_on_path(path_env: Option<&std::ffi::OsStr>) -> Vec<Self> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for name in ["gcc", "x86_64-w64-mingw32-gcc"] {
+            for program in programs_on_path(name, path_env) {
+                if seen.insert(program.clone()) {
+                    out.push(Self { program });
+                }
+            }
+        }
+        out
     }
 
     /// The library `name` this compiler links against, from its answer or beside its program.
@@ -1673,19 +1689,23 @@ impl X64MinGwCompiler {
     }
 }
 
-/// `name` on `PATH`, as given or with Windows' `.exe` suffix.
-fn program_on_path(name: &str) -> Option<PathBuf> {
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
+/// Every occurrence of `name` on `path_env`, as given or with Windows' `.exe` suffix.
+fn programs_on_path(name: &str, path_env: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let Some(path_env) = path_env else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for dir in std::env::split_paths(path_env) {
         for program in [
             dir.join(name),
             dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
         ] {
-            if program.is_file() {
-                return Some(program);
+            if program.is_file() && !out.contains(&program) {
+                out.push(program);
             }
         }
     }
-    None
+    out
 }
 
 /// Whether `program` compiles for x64 Windows (`-dumpmachine` starts with `x86_64-w64-mingw32`).
@@ -2719,13 +2739,18 @@ mod tests {
             fs::write(path, b"").unwrap();
         }
         assert_eq!(
-            super::mingw_runtime_libraries_from(&rust, None).unwrap(),
+            super::mingw_runtime_libraries_from(&rust, &[]).unwrap(),
             pair
         );
-        for path in &pair {
-            fs::remove_file(path).unwrap();
-        }
-        let error = super::mingw_runtime_libraries_from(&rust, None).unwrap_err();
+        // Partial bundle names the actually missing second DLL, not the existing first one.
+        fs::remove_file(&pair[1]).unwrap();
+        let partial_error = super::mingw_runtime_libraries_from(&rust, &[]).unwrap_err();
+        assert!(
+            partial_error.contains(&bin.join("libwinpthread-1.dll").display().to_string()),
+            "{partial_error}"
+        );
+        fs::remove_file(&pair[0]).unwrap();
+        let error = super::mingw_runtime_libraries_from(&rust, &[]).unwrap_err();
         assert!(
             error.contains(&bin.join("libgcc_s_seh-1.dll").display().to_string()),
             "{error}"
@@ -2782,17 +2807,28 @@ esac"#,
             super::X64MinGwCompiler { program: absolute }.runtime_library("libwinpthread-1.dll"),
             Some(printed)
         );
+        let incomplete_dir = scratch.path().join("incomplete/bin");
+        fs::create_dir_all(&incomplete_dir).unwrap();
+        let incomplete_gcc = incomplete_dir.join("gcc");
+        fs::write(
+            &incomplete_gcc,
+            "#!/bin/sh\nif [ \"$1\" = \"-dumpmachine\" ]; then echo x86_64-w64-mingw32; exit 0; fi\necho missing\n",
+        )
+        .unwrap();
+        fs::set_permissions(&incomplete_gcc, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(incomplete_dir.join("libgcc_s_seh-1.dll"), b"").unwrap();
+        let complete_gcc = dir.join("gcc");
+        fs::copy(&bare, &complete_gcc).unwrap();
+        let path_env = std::env::join_paths([&incomplete_dir, &dir]).unwrap();
+        let candidates = super::X64MinGwCompiler::candidates_on_path(Some(path_env.as_os_str()));
+        assert_eq!(candidates.len(), 2);
         let rust = crate::rust::tests::unpacked(
             scratch.path().join("toolchain"),
             crate::rust::WINDOWS_X64_TARGET,
         );
         fs::create_dir_all(rust.mingw_bin()).unwrap();
         assert_eq!(
-            super::mingw_runtime_libraries_from(
-                &rust,
-                Some(super::X64MinGwCompiler { program: bare })
-            )
-            .unwrap(),
+            super::mingw_runtime_libraries_from(&rust, &candidates).unwrap(),
             vec![
                 dir.join("libgcc_s_seh-1.dll"),
                 dir.join("libwinpthread-1.dll")

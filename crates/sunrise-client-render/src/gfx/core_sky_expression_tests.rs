@@ -78,7 +78,13 @@ fn pixel(
     for extra in sky.expression_blocks() {
         extra.set_globals(poly_globals);
     }
-    sky.prepare(&mut uploads, &mut encoder, &blocks, &blocks, Some(&blocks));
+    sky.prepare(
+        &mut uploads,
+        &mut encoder,
+        Some(&blocks),
+        Some(&blocks),
+        Some(&blocks),
+    );
     {
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());

@@ -153,10 +153,7 @@ impl SpriteAnimator {
             expression: &|_| None,
         }
     }
-    /// `textures` are the sprite arrays, `split` layers each, `size` pixels
-    /// wide; `animations` hold their decoded frames (resized on demand here).
-    /// `compute`: whether the device says it runs compute shaders writing
-    /// storage textures.
+    /// Builds sprite array animators for `textures` (`split` layers each, `size` px wide), resizing decoded `animations` frames on demand (`compute` selects storage-texture compute shaders).
     pub fn new(
         device: &wgpu::Device,
         animations: &[SpriteAnimation],
@@ -694,8 +691,7 @@ mod tests {
 
     #[test]
     fn source_chains_repeat_into_the_array_chain() {
-        // Sprites scaled up by whole pixels, at the array's size, shrunk to fit the budget,
-        // and of a size that is not a power of two (scaled up to the next one).
+        // Cover whole-pixel upscales, equal-edge, budget-shrunk, and non-power-of-two sprites.
         for (native, size) in [
             (16, 16),
             (16, 64),
