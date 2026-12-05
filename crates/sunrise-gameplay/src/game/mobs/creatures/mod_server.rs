@@ -3849,15 +3849,26 @@ impl crate::game::ServerGame<'_> {
             .items()
             .get(&item)
             .is_some_and(|i| i.max_damage > 0);
-        // Wolf.mobInteract: the owner's #wolf_collar_dyes item only ever dyes the
-        // collar; one of the colour the collar already has does nothing.
-        let wolf_collar_dye = self
-            .common
-            .res
-            .items()
+        // Wolf.mobInteract / Cat.mobInteract: #wolf_collar_dyes and
+        // #cat_collar_dyes decide eligibility from the active item tags, and the
+        // colour comes from the stack's effective `minecraft:dye` component, so
+        // a stack with an override, a removed dye or a content item in the tag
+        // behaves as vanilla does.
+        let items = world_items!(self);
+        let wolf_collar_dye = items
             .item_tags
             .get("minecraft:wolf_collar_dyes")
             .is_some_and(|t| t.contains(&*item));
+        let cat_collar_dye = items
+            .item_tags
+            .get("minecraft:cat_collar_dyes")
+            .is_some_and(|t| t.contains(&*item));
+        let current_collar = self.common.entities.mobs[index].extra.color;
+        let collar_dye = held
+            .as_ref()
+            .and_then(|stack| world_recipes!(self).effective_dye(stack))
+            .map(|c| c as u8)
+            .filter(|&c| c != current_collar);
         let parrot_poisonous = self
             .common
             .res
@@ -4030,11 +4041,27 @@ impl crate::game::ServerGame<'_> {
                 );
                 consume = true;
             }
+            // Wolf.mobInteract: an item of #wolf_collar_dyes dyes the collar to
+            // the stack's effective `minecraft:dye`; a removed dye, a tag item
+            // without one, or the colour the collar already has jumps straight
+            // to `super.mobInteract`, skipping armor equip/repair and sitting.
+            Species::Wolf
+                if m.extra.tame
+                    && m.extra.owner == Some(acting)
+                    && wolf_collar_dye
+                    && collar_dye.is_some() =>
+            {
+                if let Some(c) = collar_dye {
+                    m.extra.color = c;
+                }
+                consume = true;
+            }
             // Wolf.mobInteract: the owner puts wolf armor on a tamed adult.
             Species::Wolf
                 if item == "minecraft:wolf_armor"
                     && m.extra.tame
                     && m.extra.owner == Some(acting)
+                    && !wolf_collar_dye
                     && m.extra.body_id().is_none()
                     && !m.is_baby() =>
             {
@@ -4052,6 +4079,7 @@ impl crate::game::ServerGame<'_> {
                 if item == "minecraft:armadillo_scute"
                     && m.extra.tame
                     && m.extra.owner == Some(acting)
+                    && !wolf_collar_dye
                     && m.extra.sitting
                     && m.extra.body_id().is_some()
                     && m.extra.body_damage() > 0 =>
@@ -4062,30 +4090,6 @@ impl crate::game::ServerGame<'_> {
                 );
                 consume = true;
                 eat = Some((Cow::Borrowed("item.wolf_armor.repair"), 1.0, 1.0));
-            }
-            Species::Wolf
-                if m.extra.tame
-                    && m.extra.owner == Some(acting)
-                    && item.ends_with("_dye")
-                    && sunrise_level::dyes::DYE_NAMES
-                        .iter()
-                        .position(|d| {
-                            item.trim_start_matches("minecraft:")
-                                .trim_end_matches("_dye")
-                                == *d
-                        })
-                        .is_some_and(|c| c as u8 != m.extra.color) =>
-            {
-                let name = item
-                    .trim_start_matches("minecraft:")
-                    .trim_end_matches("_dye");
-                if let Some(c) = sunrise_level::dyes::DYE_NAMES
-                    .iter()
-                    .position(|d| *d == name)
-                {
-                    m.extra.color = c as u8;
-                }
-                consume = true;
             }
             // Wolf.mobInteract: Animal.mobInteract first breeds an adult or
             // grows a baby with the food; only when it did not does the owner
@@ -4139,28 +4143,18 @@ impl crate::game::ServerGame<'_> {
                     m.core.position.z.floor() as i32 >> 4,
                 ));
             }
-            // Cat.mobInteract: dye, heal or sit when tame; fish may tame a wild one.
+            // Cat.mobInteract: an item of #cat_collar_dyes dyes the collar to
+            // the stack's effective `minecraft:dye`; a removed dye, a tag item
+            // without one, or the colour the collar already has skips the heal
+            // branch and falls through to `super.mobInteract` and the sit toggle.
             Species::Cat
                 if m.extra.tame
                     && m.extra.owner == Some(acting)
-                    && item.ends_with("_dye")
-                    && sunrise_level::dyes::DYE_NAMES
-                        .iter()
-                        .position(|d| {
-                            item.trim_start_matches("minecraft:")
-                                .trim_end_matches("_dye")
-                                == *d
-                        })
-                        .is_some_and(|c| c as u8 != m.extra.color) =>
+                    && cat_collar_dye
+                    && collar_dye.is_some() =>
             {
-                let name = item
-                    .trim_start_matches("minecraft:")
-                    .trim_end_matches("_dye");
-                if let Some(c) = sunrise_level::dyes::DYE_NAMES
-                    .iter()
-                    .position(|d| *d == name)
-                {
-                    m.extra.color = c as u8;
+                if let Some(c) = collar_dye {
+                    m.extra.color = c;
                 }
                 m.persistent = true;
                 consume = true;
@@ -4168,6 +4162,7 @@ impl crate::game::ServerGame<'_> {
             Species::Cat
                 if m.extra.tame
                     && m.extra.owner == Some(acting)
+                    && !cat_collar_dye
                     && is_food
                     && m.health < m.attrs.max_health =>
             {

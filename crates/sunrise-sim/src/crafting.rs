@@ -674,7 +674,7 @@ impl Context<'_> {
     }
     /// `itemStack.has(DataComponents.DYE)`.
     fn dye(&self, stack: &ItemStack) -> Option<usize> {
-        self.recipes.stack_dye(stack)
+        self.recipes.effective_dye(stack)
     }
     fn max_stack(&self, item: &str) -> u32 {
         self.recipes
@@ -2449,9 +2449,9 @@ impl Recipes {
 
     /// A stack's effective `dye` component (`ItemStack.get(DataComponents.DYE)`):
     /// absent when the stack removed it, else its own `minecraft:dye` colour name
-    /// when it carries one, else the item's default. Matching and the recipe-book
-    /// preview share this read.
-    pub(crate) fn stack_dye(&self, stack: &ItemStack) -> Option<usize> {
+    /// when it carries one, else the item's default. Matching, the recipe-book
+    /// preview and the wolf and cat collar tags share this read.
+    pub fn effective_dye(&self, stack: &ItemStack) -> Option<usize> {
         if stack
             .data()
             .is_some_and(|d| d.other("!minecraft:dye").is_some())
@@ -4334,6 +4334,24 @@ mod crafting_remainder_tests {
         };
         assert_eq!(ctx.max_stack("minecraft:ender_pearl"), 16);
         assert_eq!(ctx.max_stack("minecraft:unknown_item"), 64);
+
+        // The stack's effective `dye` component: a plain stack reads the item's
+        // default, an override wins, a removal clears it, and a non-dye item
+        // still answers for a component it carries.
+        let mut dye = ItemStack::new("minecraft:red_dye", 1);
+        assert_eq!(recipes.effective_dye(&dye), Some(14));
+        dye.data_mut()
+            .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+        assert_eq!(recipes.effective_dye(&dye), Some(11));
+        dye.data_mut()
+            .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
+        assert_eq!(recipes.effective_dye(&dye), None);
+        let mut sword = ItemStack::new("minecraft:iron_sword", 1);
+        assert_eq!(recipes.effective_dye(&sword), None);
+        sword
+            .data_mut()
+            .set_other("minecraft:dye", Some(Tag::String("red".into())));
+        assert_eq!(recipes.effective_dye(&sword), Some(14));
 
         let mut a = ItemStack::new("minecraft:iron_sword", 1);
         a.damage = 200;

@@ -1,32 +1,40 @@
-//! `Wolf.mobInteract` for the owner of a tame wolf (#12939): an item of
-//! `#wolf_collar_dyes` only ever dyes the collar, so one of the colour the collar
-//! already has does nothing, while another item still makes it sit or stand.
+//! `Wolf.mobInteract` and `Cat.mobInteract` for the owner of a tame pet
+//! (#6908, #12939): the collar-dye tag decides eligibility and the stack's
+//! effective `minecraft:dye` component decides the colour, so an override, a
+//! removed dye or a content item in the tag behaves as vanilla 26.3 does.
 #![cfg(feature = "client")]
 use super::*;
+use std::sync::Arc;
+use sunrise_core::nbt::Tag;
 
 pub(crate) const WOLF: u32 = 50;
+pub(crate) const CAT: u32 = 51;
 
 #[allow(unused_imports)]
 pub(crate) use crate::game::client_side::core_tests_client::pet_order_tests::game;
+
+/// Use `stack` on the pet `id`: (sitting, collar colour, item count left).
+fn use_on(
+    game: &mut sunrise_gameplay::game::ServerGame<'_>,
+    id: u32,
+    stack: ItemStack,
+) -> (bool, u8, u32) {
+    game.inventory[0] = Some(stack);
+    let target = Some(InteractTarget {
+        id: id as i32,
+        location: [0.0, 0.5, 0.0],
+    });
+    game.interact_mob(target).unwrap();
+    let mob = game.entities.mobs.iter().find(|m| m.core.id == id).unwrap();
+    let left = game.inventory[0].as_ref().map_or(0, |s| s.count);
+    (mob.extra.sitting, mob.extra.color, left)
+}
 
 pub(crate) fn use_on_wolf(
     game: &mut sunrise_gameplay::game::ServerGame<'_>,
     item: &str,
 ) -> (bool, u8, u32) {
-    game.inventory[0] = Some(ItemStack::new(item, 1));
-    let target = Some(InteractTarget {
-        id: WOLF as i32,
-        location: [0.0, 0.5, 0.0],
-    });
-    game.interact_mob(target).unwrap();
-    let wolf = game
-        .entities
-        .mobs
-        .iter()
-        .find(|m| m.core.id == WOLF)
-        .unwrap();
-    let left = game.inventory[0].as_ref().map_or(0, |s| s.count);
-    (wolf.extra.sitting, wolf.extra.color, left)
+    use_on(game, WOLF, ItemStack::new(item, 1))
 }
 
 #[test]
@@ -51,4 +59,124 @@ fn the_collars_own_dye_leaves_a_wolf_as_it_was() {
     assert!(use_on_wolf(&mut game, "minecraft:stick").0);
     // And the collar's own dye leaves a sitting wolf sitting.
     assert!(use_on_wolf(&mut game, "minecraft:blue_dye").0);
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_collars_read_the_stacks_dye_component_through_the_tag() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+
+    // A `minecraft:dye` override that differs from the item's own name colours
+    // the collar with the override, uses one up, and never sits the pet.
+    let mut override_blue = ItemStack::new("minecraft:red_dye", 2);
+    override_blue
+        .data_mut()
+        .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+    let (sitting, color, left) = use_on(&mut game, WOLF, override_blue.clone());
+    assert!(!sitting, "a colour change never sits a wolf");
+    assert_eq!(sunrise_level::dyes::DYE_NAMES[usize::from(color)], "blue");
+    assert_eq!(left, 1);
+    let (sitting, color, left) = use_on(&mut game, CAT, override_blue);
+    assert!(!sitting, "a colour change never sits a cat");
+    assert_eq!(sunrise_level::dyes::DYE_NAMES[usize::from(color)], "blue");
+    assert_eq!(left, 1);
+
+    // A removed `minecraft:dye` leaves the collar alone: the wolf stays as it
+    // was, while the cat falls through to the sit toggle (26.3's `goto`).
+    let mut removed = ItemStack::new("minecraft:red_dye", 2);
+    removed
+        .data_mut()
+        .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
+    assert_eq!(use_on(&mut game, WOLF, removed.clone()), (false, 11, 2));
+    assert_eq!(use_on(&mut game, CAT, removed), (true, 11, 2));
+
+    // A content item added to the tag with a `minecraft:dye` component dyes the
+    // collar; outside the tag it would only toggle the sit.
+    let mut items = game.items().clone();
+    for tag in ["minecraft:wolf_collar_dyes", "minecraft:cat_collar_dyes"] {
+        items
+            .item_tags
+            .entry(tag.into())
+            .or_default()
+            .insert("minecraft:stick".into());
+    }
+    game.server_items = Some(Arc::new(items));
+    let mut tagged = ItemStack::new("minecraft:stick", 2);
+    tagged
+        .data_mut()
+        .set_other("minecraft:dye", Some(Tag::String("green".into())));
+    assert_eq!(use_on(&mut game, WOLF, tagged.clone()), (false, 13, 1));
+    assert_eq!(use_on(&mut game, CAT, tagged.clone()), (true, 13, 1));
+
+    // Re-applying the colour the collar already has consumes nothing; the wolf
+    // stays as it was and the cat still toggles its sit, exactly as 26.3 does.
+    assert_eq!(use_on(&mut game, WOLF, tagged.clone()), (false, 13, 2));
+    assert_eq!(use_on(&mut game, CAT, tagged), (false, 13, 2));
+
+    // An item outside the tag, even carrying a `minecraft:dye` component, does
+    // not dye the collar and only toggles the sit.
+    let mut outside = ItemStack::new("minecraft:bone", 2);
+    outside
+        .data_mut()
+        .set_other("minecraft:dye", Some(Tag::String("red".into())));
+    assert_eq!(use_on(&mut game, WOLF, outside.clone()), (true, 13, 2));
+    assert_eq!(use_on(&mut game, CAT, outside), (true, 13, 2));
+
+    // In 26.3, a tag hit without a differing dye skips wolf armor equip
+    // (`Wolf.mobInteract` jumps to `super.mobInteract`) and skips cat healing
+    // (`Cat.mobInteract` jumps to `super.mobInteract` -> sit toggle).
+    let mut items = game.items().clone();
+    items
+        .item_tags
+        .entry("minecraft:wolf_collar_dyes".into())
+        .or_default()
+        .insert("minecraft:wolf_armor".into());
+    items
+        .item_tags
+        .entry("minecraft:cat_collar_dyes".into())
+        .or_default()
+        .insert("minecraft:cod".into());
+    game.server_items = Some(Arc::new(items));
+    assert_eq!(
+        use_on(&mut game, WOLF, ItemStack::new("minecraft:wolf_armor", 1)),
+        (true, 13, 1),
+        "a wolf collar-dye tag item without dye skips armor equip and sit toggle"
+    );
+    assert!(
+        game.entities
+            .mobs
+            .iter()
+            .find(|m| m.core.id == WOLF)
+            .unwrap()
+            .extra
+            .body_id()
+            .is_none()
+    );
+    let cat_idx = game
+        .entities
+        .mobs
+        .iter()
+        .position(|m| m.core.id == CAT)
+        .unwrap();
+    game.entities.mobs.update(cat_idx, |c| {
+        c.health = 2.0;
+        // On breeding cooldown so `Animal.mobInteract` passes and `Cat.mobInteract`
+        // reaches the sit toggle instead of consuming the fish to breed.
+        c.extra.age = 600;
+    });
+    assert_eq!(
+        use_on(&mut game, CAT, ItemStack::new("minecraft:cod", 1)),
+        (false, 13, 1),
+        "a cat collar-dye tag item without dye skips healing and toggles sit"
+    );
+    assert_eq!(
+        game.entities
+            .mobs
+            .iter()
+            .find(|m| m.core.id == CAT)
+            .unwrap()
+            .health,
+        2.0
+    );
 }
