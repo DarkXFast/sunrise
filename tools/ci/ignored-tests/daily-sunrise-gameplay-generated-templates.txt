@@ -1,0 +1,1 @@
+sunrise-gameplay game::server_side::structure_blocks::tests::a_saved_template_is_placed_from_the_worlds_structure_folder lib daily resources
