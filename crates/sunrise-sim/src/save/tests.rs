@@ -5231,3 +5231,70 @@ fn a_chunk_from_before_1_17_loads_the_entities_it_keeps() {
 fn unstable(world: &Path) -> bool {
     world_gen_unstable(world, &world_data_packs(world))
 }
+
+#[test]
+fn sunrise_generated_structures_migrate_without_overwriting_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    let level = |brand: &str| {
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("ServerBrands", Tag::List(vec![string(brand)])),
+            ]),
+        )])
+    };
+    let legacy_nested = world.join("generated/test/structures/sub/house.nbt");
+    let legacy_collision = world.join("generated/test/structures/shared.nbt");
+    let canonical_collision = world.join("generated/test/structure/shared.nbt");
+    let legacy_note = world.join("generated/test/structures/readme.txt");
+    let legacy_empty_ns = world.join("generated/clean/structures/only.nbt");
+    for file in [
+        &legacy_nested,
+        &legacy_collision,
+        &canonical_collision,
+        &legacy_note,
+        &legacy_empty_ns,
+    ] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    fs::write(&legacy_nested, b"nested").unwrap();
+    fs::write(&legacy_collision, b"old-shared").unwrap();
+    fs::write(&canonical_collision, b"canonical-shared").unwrap();
+    fs::write(&legacy_note, b"keep-me").unwrap();
+    fs::write(&legacy_empty_ns, b"only").unwrap();
+
+    // A non-Sunrise world is left untouched.
+    write_dat(&world.join("level.dat"), level("vanilla")).unwrap();
+    super::migrate_sunrise_generated_structures(world).unwrap();
+    assert!(legacy_nested.is_file());
+    assert!(legacy_empty_ns.is_file());
+
+    // A Sunrise world moves `.nbt` files into `structure/`, keeps collisions, and leaves non-`.nbt` files alone.
+    write_dat(&world.join("level.dat"), level("sunrise")).unwrap();
+    super::migrate_sunrise_generated_structures(world).unwrap();
+    assert!(!legacy_nested.exists());
+    assert_eq!(
+        fs::read(world.join("generated/test/structure/sub/house.nbt")).unwrap(),
+        b"nested"
+    );
+    assert!(!legacy_empty_ns.exists());
+    assert!(!world.join("generated/clean/structures").exists());
+    assert_eq!(
+        fs::read(world.join("generated/clean/structure/only.nbt")).unwrap(),
+        b"only"
+    );
+    assert_eq!(fs::read(&canonical_collision).unwrap(), b"canonical-shared");
+    assert_eq!(fs::read(&legacy_collision).unwrap(), b"old-shared");
+    assert_eq!(fs::read(&legacy_note).unwrap(), b"keep-me");
+
+    // Re-running is idempotent.
+    super::migrate_sunrise_generated_structures(world).unwrap();
+    assert_eq!(
+        fs::read(world.join("generated/test/structure/sub/house.nbt")).unwrap(),
+        b"nested"
+    );
+    assert_eq!(fs::read(&canonical_collision).unwrap(), b"canonical-shared");
+    assert_eq!(fs::read(&legacy_collision).unwrap(), b"old-shared");
+}

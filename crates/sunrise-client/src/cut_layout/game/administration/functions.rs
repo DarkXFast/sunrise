@@ -614,7 +614,7 @@ pub(crate) mod tests {
                 assert_eq!(marker(game), None);
                 let saved = scratch
                     .0
-                    .join("generated/generation_test/structures/probe.nbt");
+                    .join("generated/generation_test/structure/probe.nbt");
                 std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
                 std::fs::write(&saved, template("saved")).unwrap();
                 assert_eq!(marker(game), Some(Tag::String("saved".into())));
