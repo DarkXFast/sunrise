@@ -282,6 +282,8 @@ pub(in crate::game) fn remote_tick(
         t.core.velocity = Vec3::ZERO;
         t.in_ground = true;
         t.shake = 7;
+        // AbstractArrow.onHitBlock: setCritArrow(false).
+        t.critical = false;
         return;
     }
     t.core.position = to;

@@ -271,11 +271,14 @@ impl crate::game::ClientGame<'_> {
                 .iter_mut()
                 .find(|t| t.core.id == id)
             {
-                // AbstractArrow.ID_FLAGS (no physics) and IN_GROUND, and
-                // ThrownTrident.ID_LOYALTY.
+                // AbstractArrow.ID_FLAGS (critical, no physics) and IN_GROUND,
+                // and ThrownTrident.ID_LOYALTY.
                 match (index, value) {
                     (5, Value::Bool(no_gravity)) => t.no_gravity = *no_gravity,
-                    (8, Value::Byte(flags)) => t.no_physics = flags & 2 != 0,
+                    (8, Value::Byte(flags)) => {
+                        t.critical = flags & 1 != 0;
+                        t.no_physics = flags & 2 != 0;
+                    }
                     (10, Value::Bool(in_ground)) => t.in_ground = *in_ground,
                     (11, Value::Byte(loyalty)) => t.loyalty = u32::from(*loyalty as u8),
                     _ => {}
