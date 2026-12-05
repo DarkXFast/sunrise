@@ -193,8 +193,8 @@ def main():
     missing = [jar for jar in profile['mods'].values() if not layout.jar_path(jar).exists()]
     missing += [n for n in profile.get('packs', {}).values() if not (layout.ORACLE / 'profiles' / f'{n}.json').exists()]
     if not results or missing:
-        print(f'SKIP: oracle results or mod jars missing under {layout.ORACLE} (see test_structure_layout_parity.py)')
-        return 0
+        print(f'FAIL: oracle results or mod jars missing under {layout.ORACLE} (see test_structure_layout_parity.py)')
+        return 1
     data = layout.carry(args.profile, profile['mods'], profile['carry'], profile.get('packs'))
     resources = layout.overlay(args.profile, data)
     binary = layout.probe_binary()
