@@ -708,7 +708,12 @@ impl crate::game::ServerGame<'_> {
         } else {
             false
         };
-        let rabbit_variant = self.common.bred_rabbit_variant(parent, &p, q.as_ref());
+        let rabbit_variant = self.common.bred_rabbit_variant(
+            self.server.streaming.biome_zoom,
+            parent,
+            &p,
+            q.as_ref(),
+        );
         let axolotl = if p.species() == Species::Axolotl {
             let other = q.as_ref().map_or(p.extra.variant, |q| q.extra.variant);
             self.common

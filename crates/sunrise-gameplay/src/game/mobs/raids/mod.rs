@@ -450,21 +450,18 @@ impl crate::game::ServerGame<'_> {
         let biome = self
             .common
             .world
-            .chunks
-            .get(&(at[0] >> 4, at[2] >> 4))
-            .map(|c| {
-                self.common
-                    .res
-                    .biomes()
-                    .get(c.biome(at[0], at[1], at[2]))
-                    .name
-                    .clone()
-            })
+            .biome_name_at(
+                self.server.streaming.biome_zoom,
+                self.common.res.biomes(),
+                at[0],
+                at[1],
+                at[2],
+            )
             .unwrap_or_default();
         attributes.value(
             key,
             &self.dimension_type().id,
-            &biome,
+            biome,
             self.common.world.day_time,
         )
     }
@@ -1576,20 +1573,18 @@ impl crate::game::ServerGame<'_> {
         let biome_ok = |game: &crate::game::ServerGame<'_>, at: [i32; 3]| {
             let biome = game
                 .world
-                .chunks
-                .get(&(at[0] >> 4, at[2] >> 4))
-                .map(|c| {
-                    game.res
-                        .biomes()
-                        .get(c.biome(at[0], at[1], at[2]))
-                        .name
-                        .clone()
-                })
+                .biome_name_at(
+                    game.server.streaming.biome_zoom,
+                    game.res.biomes(),
+                    at[0],
+                    at[1],
+                    at[2],
+                )
                 .unwrap_or_default();
             attributes.value(
                 sunrise_sim::patrol::CAN_PILLAGER_PATROL_SPAWN,
                 game.dim.id(),
-                &biome,
+                biome,
                 game.world.day_time,
             )
         };

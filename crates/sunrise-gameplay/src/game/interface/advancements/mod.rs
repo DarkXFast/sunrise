@@ -80,16 +80,14 @@ impl adv::World for View<'_, '_> {
     fn biome(&self, p: [i32; 3]) -> String {
         self.0
             .world
-            .chunks
-            .get(&(p[0] >> 4, p[2] >> 4))
-            .map(|c| {
-                self.0
-                    .res
-                    .biomes()
-                    .get(c.biome(p[0], p[1], p[2]))
-                    .name
-                    .clone()
-            })
+            .biome_name_at(
+                self.0.server.streaming.biome_zoom,
+                self.0.res.biomes(),
+                p[0],
+                p[1],
+                p[2],
+            )
+            .map(str::to_owned)
             .unwrap_or_default()
     }
     fn structures(&self, p: [i32; 3]) -> Vec<String> {

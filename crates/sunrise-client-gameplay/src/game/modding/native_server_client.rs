@@ -351,6 +351,7 @@ impl crate::game::ClientGame<'_> {
                 .world_biomes
                 .as_deref()
                 .unwrap_or_else(|| self.common.res.biomes()),
+            self.client.streaming.biome_zoom,
             self.common.res.behaviours(),
             Dim::from_id(level.dimension_id()),
             BlockPos::new(pos[0], pos[1], pos[2]),
