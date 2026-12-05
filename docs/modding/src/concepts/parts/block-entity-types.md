@@ -196,6 +196,44 @@ identity and position. Like `merge_data`, it loads transactionally and synchroni
 `Err(BlockEntityError::Stale)` for an invalidated handle, or `Ok(false)` for data the entity cannot
 load or an unchanged result.
 
+### Fields the engine keeps
+
+Beside the mod's own fields, a mod block entity's saved data has top-level fields the engine keeps.
+This is what the engine does with each today:
+
+- `id`, `x`, `y`, `z`: removed from the payload when the entity loads, and from
+  `block_entity_save_additional`'s output; the engine writes them on every save and read.
+  `replace_data` keeps them, and `BlockEntityRef::data` has none of them.
+- `sunrise:published_shapes`: the shapes `set_shapes` published. Removed from the payload when the
+  entity loads (dropped if they don't check) and from `block_entity_save_additional`'s output, kept
+  by `replace_data`, and written by the engine on every save and read.
+- `components`: the block entity's component patch (vanilla's `BlockEntity.components`), kept in the
+  payload. Placing an item puts the item's components there, and Ctrl + Pick Block copies them to the
+  picked item's own components, not into its `minecraft:block_entity_data`. Known gap: a chunk save
+  keeps `components` only when it isn't empty, while `/data get`, `BlockEntityRef::data` and
+  `event.tag` keep an empty `components: {}`, so a command can read a field the chunk doesn't store.
+- `sunrise:attachments`: the block entity's [attachments](../attachments.md), which the engine holds
+  apart from the payload. A chunk load reads them from this field, and a chunk save writes the live
+  ones there, or leaves the field out when there are none. `block_entity_save_additional`'s
+  `event.tag` doesn't have the field, and what a listener writes under it is not kept. Known gap: the
+  field read at load also stays in the payload, so `block_entity_load_additional`'s `event.tag`,
+  `BlockEntityRef::data` and `/data get` show the attachments as they were last loaded, not the live
+  ones. Read attachments through their keys, not through the saved data.
+- `lock`: the container's lock (vanilla's `LockCode`). The engine keeps the `lock` the entity was
+  loaded with or a command or `replace_data` gave it, and when there is one, writes it over the
+  payload's `lock` on every save and read.
+- `CustomName`: the block's name, which a chunk load reads as plain text and `block_entity_set_name`
+  sets. The engine writes it only when the payload has no `CustomName` of its own. Known gap: the
+  payload keeps the `CustomName` it was loaded with, so a name set later with `block_entity_set_name`
+  doesn't show in saves or reads while that field is there.
+- `Items`, for a type whose block declares container slots: the engine writes it from the container's
+  slots, with any saved rows it couldn't take as slots, after `block_entity_save_additional` runs,
+  replacing what the listener wrote.
+- `LootTable` and `LootTableSeed`, for the same containers: a valid `LootTable` leaves the payload
+  when the entity loads, and its saved `Items` isn't read. The table and its seed wait beside the
+  entity until its first access rolls the loot, and the engine writes them on every save and read
+  until then.
+
 
 ### Reading data loaded by the server
 
