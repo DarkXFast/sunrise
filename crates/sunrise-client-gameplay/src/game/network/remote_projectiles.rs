@@ -228,16 +228,21 @@ impl crate::game::ClientGame<'_> {
             }
             return;
         }
-        // Fireball.DATA_ITEM_STACK: the item a fireball is drawn as.
-        if let Some(stack) = values
+        // Fireball / ThrowableItemProjectile DATA_ITEM_STACK (entry 8); wire None is explicit empty.
+        if let Some(wire) = values
             .iter()
             .find_map(|(index, _, value)| match (index, value) {
                 (8, Value::Item(stack)) => Some(stack),
                 _ => None,
             })
-            && let Some(stack) = self.to_stack(stack)
         {
-            remote_projectile_item(&mut self.common.entities.projectiles, id, stack);
+            let stack = match wire {
+                None => Some(ItemStack::new("minecraft:air", 0)),
+                Some(_) => self.to_stack(wire),
+            };
+            if let Some(stack) = stack {
+                remote_projectile_item(&mut self.common.entities.projectiles, id, stack);
+            }
         }
         for (index, _, value) in values {
             if let Some(t) = self
@@ -1418,8 +1423,12 @@ pub(in crate::game) mod tests {
             list[2].drawn_item(),
             Some(ItemStack::new("minecraft:diamond", 1))
         );
-        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:air", 1));
+        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:air", 0));
         assert_eq!(list[2].drawn_item(), None);
+        assert_eq!(list[2].item_sprite(), None);
+        remote_projectile_item(&mut list, 14, ItemStack::new("minecraft:snowball", 1));
+        assert_eq!(list[2].drawn_item(), None);
+        assert_eq!(list[2].item_sprite(), Some("item/snowball"));
     }
 }
 

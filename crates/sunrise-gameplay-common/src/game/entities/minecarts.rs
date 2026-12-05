@@ -127,12 +127,7 @@ pub struct Minecart {
     /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
     /// it up (`InsideBlockEffectType.FREEZE`), a cart never melts it.
     pub ticks_frozen: i32,
-    /// `Entity.remainingFireTicks` (`Fire` in its save): burning while
-    /// positive, a fire block's cooldown while negative. `AbstractMinecart.tick`
-    /// has no `Entity.baseTick`, so nothing counts it down: a block-effects pass
-    /// clears a non-positive value ([`Self::settle_fire`]), and otherwise the
-    /// value a cart was summoned or loaded with is the one it reports and saves
-    /// (#7488).
+    /// `Entity.remainingFireTicks` is persisted as the signed-short `Fire` tag.
     pub fire_ticks: i32,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
@@ -470,13 +465,9 @@ impl Minecart {
         );
         sunrise_sim::pose::SizeAnswer::sized_box(self.size_answer, Self::DIMENSIONS, p, vanilla)
     }
-    /// `Entity.applyEffectsFromBlocks`'s tail: a pass that leaves the entity
-    /// unlit and grew no fire resets `Fire` to `-getFireImmuneTicks()`, which is
-    /// zero for every entity but a player. The cart's pass lights no fire of its
-    /// own (neither lava nor fire-block ignition is modelled here), so this is
-    /// all a cart's tick does to its fire.
-    pub fn settle_fire(&mut self) {
-        if self.fire_ticks <= 0 {
+    /// `Entity.applyEffectsFromBlocks`: resets unlit fire to 0 unless it grew during the pass.
+    pub fn settle_fire(&mut self, before: i32) {
+        if self.fire_ticks <= 0 && self.fire_ticks <= before {
             self.fire_ticks = 0;
         }
     }
@@ -647,9 +638,7 @@ impl Minecart {
                 map.insert(JavaString::from(k), v);
             };
             put("FlippedRotation", Tag::Byte(i8::from(self.flipped)));
-            // AbstractMinecart saves firstTick as HasTicked. Entity.saveWithoutId
-            // writes `(short) remainingFireTicks`; a cart has no baseTick, so
-            // the loaded value stands (#7488).
+            // `AbstractMinecart` saves `firstTick` as `HasTicked`; `Fire` is narrowing short.
             put("HasTicked", Tag::Byte(i8::from(self.first_tick)));
             put("Fire", Tag::Short(self.fire_ticks as i16));
             // addAdditionalSaveData: the offset only off its default, the state only when set.
@@ -898,10 +887,6 @@ pub(in crate::game) mod tnt_cart_power_tests {
 pub(in crate::game) mod cart_fire_tests {
     use super::*;
 
-    /// `Entity.load` reads `Fire` with `getShortOr("Fire", 0)` and
-    /// `Entity.saveWithoutId` writes `(short) remainingFireTicks`.
-    /// `AbstractMinecart.tick` has no `Entity.baseTick`, so the fire a summon
-    /// gave a cart is the fire `/data get` reports and a reload keeps (#7488).
     #[test]
     fn a_cart_saves_the_fire_it_loaded() {
         use sunrise_core::nbt::{Tag, parse_snbt};
@@ -944,18 +929,21 @@ pub(in crate::game) mod cart_fire_tests {
         }
     }
 
-    /// `Entity.applyEffectsFromBlocks` ends with
-    /// `setRemainingFireTicks(-getFireImmuneTicks())` for an entity that is not
-    /// burning and grew no fire; only a player overrides that, so a cart's
-    /// non-positive `Fire` becomes 0 on its first pass. A burning cart keeps
-    /// its fire, since `AbstractMinecart.tick` has no `baseTick` to count it down.
     #[test]
     fn a_block_effects_pass_settles_a_non_positive_fire() {
-        for (before, after) in [(-1, 0), (-20, 0), (0, 0), (1, 1), (32767, 32767)] {
+        for (before, current, after) in [
+            (-1, -1, 0),
+            (-20, -20, 0),
+            (-5, -4, -4),
+            (0, 0, 0),
+            (1, 1, 1),
+            (32767, 32767, 32767),
+            (32767, 0, 0),
+        ] {
             let mut cart = Minecart::new(1, CartKind::Tnt, Vec3::new(7.5, 0.0, 7.5));
-            cart.fire_ticks = before;
-            cart.settle_fire();
-            assert_eq!(cart.fire_ticks, after, "fire {before}");
+            cart.fire_ticks = current;
+            cart.settle_fire(before);
+            assert_eq!(cart.fire_ticks, after, "fire {before} -> {current}");
         }
     }
 }

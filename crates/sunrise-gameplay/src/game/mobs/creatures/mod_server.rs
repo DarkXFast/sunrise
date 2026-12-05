@@ -6296,7 +6296,7 @@ impl crate::game::ServerGame<'_> {
         let velocity = self.known_player_movement();
         let start = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
         let mut proj = Projectile::new(kind.clone(), start, Some(Who::Player));
-        proj.set_egg_item(stack);
+        proj.set_thrown_item(Some(stack.clone()));
         proj.shoot_from_rotation(
             self.common.pitch,
             self.common.yaw,

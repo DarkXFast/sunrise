@@ -471,10 +471,7 @@ impl ServerGame<'_> {
                 .update(index, |cart| effect(&mut cart.random)),
         )
     }
-    /// A copy of `Entity.getRandom` for a read-only mod API query (`modify_knockback`), leaving
-    /// the entity's own stream untouched. Covers every entity family Sunrise keeps a per-entity
-    /// `Entity.random` for without broadening the live combat lookup in
-    /// [`Self::with_damage_victim_random`].
+    /// Returns a cloned `Entity.random` for read-only mod API queries (`modify_knockback`).
     pub(in crate::game) fn damage_victim_random_copy(&self, id: u32) -> Option<LegacyRandom> {
         fn copy(random: &LegacyRandom) -> LegacyRandom {
             random.clone()
@@ -567,6 +564,19 @@ impl ServerGame<'_> {
             .find(|boat| boat.core.id == id)
         {
             return Some(copy(&boat.random));
+        }
+        if let Some(bolt) = self.common.entities.bolts.iter().find(|bolt| bolt.id == id) {
+            return Some(copy(&bolt.random));
+        }
+        if let Some(fang) = self
+            .common
+            .entities
+            .fangs
+            .list
+            .iter()
+            .find(|fang| fang.id == id)
+        {
+            return Some(copy(&fang.random));
         }
         let cart = self
             .common

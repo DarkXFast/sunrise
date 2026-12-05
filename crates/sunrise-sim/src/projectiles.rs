@@ -256,7 +256,7 @@ impl ProjectileKind {
         matches!(self, Self::SmallFireball | Self::LargeFireball { .. })
     }
     /// `ThrowableItemProjectile.getDefaultItem` for throwable kinds, else `None`.
-    pub(crate) fn default_thrown_item(&self) -> Option<&'static str> {
+    pub fn default_thrown_item(&self) -> Option<&'static str> {
         match self {
             Self::Snowball => Some("minecraft:snowball"),
             Self::Egg => Some("minecraft:egg"),
@@ -1371,13 +1371,25 @@ impl Projectile {
             }
         }
     }
-    /// The item a throwable other than a potion carries, when it is not its type's own plain one
-    /// (`ThrowableItemProjectile.getItem`): a client told only the type does not know it.
+    /// Applies wire `ThrowableItemProjectile.setItem`, keeping explicit empty (`count == 0` / air) empty.
+    pub fn set_thrown_item_wire(&mut self, stack: crate::items::ItemStack) {
+        if self.kind.default_thrown_item().is_none() {
+            return;
+        }
+        if stack.count == 0 || &*stack.item == "minecraft:air" {
+            self.thrown_item = Some(Box::new(crate::items::ItemStack::new("minecraft:air", 0)));
+            return;
+        }
+        self.set_thrown_item(Some(stack));
+    }
+    /// Non-default item carried by a non-potion throwable (`ThrowableItemProjectile.getItem`).
     pub fn custom_thrown_item(&self) -> Option<&crate::items::ItemStack> {
         let default = self.kind.default_thrown_item()?;
-        self.thrown_item
-            .as_deref()
-            .filter(|stack| &*stack.item != default || stack.extra.is_some())
+        self.thrown_item.as_deref().filter(|stack| {
+            stack.count > 0
+                && &*stack.item != "minecraft:air"
+                && (&*stack.item != default || stack.damage != 0 || stack.extra.is_some())
+        })
     }
     /// `ThrownEgg`'s item: what its hatchlings' variant comes from.
     pub fn set_egg_item(&mut self, stack: &crate::items::ItemStack) {
@@ -2332,10 +2344,15 @@ impl Projectile {
         let damage = self.arrow_damage_rounded(base_damage);
         self.arrow_apply_crit(damage)
     }
-    /// the item a thrown potion or a mod's type is drawn as with its model
-    /// (`ThrownItemRenderer`): the potion stack itself, the item a throwable was given, or the
-    /// type's item. A snowball, egg or ender pearl with its own plain item is drawn as a sprite.
+    /// Item model stack for a thrown potion, custom throwable, or mod thrown type (`ThrownItemRenderer`).
     pub fn drawn_item(&self) -> Option<crate::items::ItemStack> {
+        if self
+            .thrown_item
+            .as_deref()
+            .is_some_and(|s| s.count == 0 || &*s.item == "minecraft:air")
+        {
+            return None;
+        }
         if let Some(stack) = self.custom_thrown_item() {
             return Some(stack.clone());
         }
@@ -2351,6 +2368,13 @@ impl Projectile {
     }
     /// The item sprite drawn for thrown projectiles (ThrownItemRenderer).
     pub fn item_sprite(&self) -> Option<&'static str> {
+        if self
+            .thrown_item
+            .as_deref()
+            .is_some_and(|s| s.count == 0 || &*s.item == "minecraft:air")
+        {
+            return None;
+        }
         Some(match &self.kind {
             ProjectileKind::Snowball => "item/snowball",
             ProjectileKind::Egg => "item/egg",
@@ -2414,6 +2438,14 @@ mod tests {
         let mut bottle = Projectile::new(ProjectileKind::ExperienceBottle, Vec3::ZERO, None);
         bottle.set_thrown_item(Some(crate::items::ItemStack::new("minecraft:diamond", 1)));
         assert_eq!(&*bottle.drawn_item().unwrap().item, "minecraft:diamond");
+        let mut damaged = crate::items::ItemStack::new("minecraft:snowball", 1);
+        damaged.damage = 3;
+        let mut sb = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);
+        sb.set_thrown_item(Some(damaged.clone()));
+        assert_eq!(sb.custom_thrown_item(), Some(&damaged));
+        sb.set_thrown_item_wire(crate::items::ItemStack::new("minecraft:air", 0));
+        assert_eq!(sb.drawn_item(), None);
+        assert_eq!(sb.item_sprite(), None);
     }
 
     #[test]

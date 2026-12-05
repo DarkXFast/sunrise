@@ -91,8 +91,7 @@ fn a_neutral_mobs_anger_survives_the_save() {
     assert_eq!(crate::mobs::anger_left(3000, 4000), 0);
 }
 
-/// #7954: a mob loaded with a key its 26.3 save no longer writes (a command's NBT, an old
-/// structure) does not write it back, and keeps the keys that replaced it.
+/// #7954: dropped/renamed 26.3 mob keys are not saved back, while replacements and custom data stay.
 #[test]
 fn a_mobs_old_keys_are_not_saved_again() {
     use crate::mobs::Species as S;
@@ -113,6 +112,25 @@ fn a_mobs_old_keys_are_not_saved_again() {
             "AngerTime",
             Some("anger_end_time"),
         ),
+        (
+            "minecraft:enderman",
+            S::Enderman,
+            "AngerTime",
+            Some("anger_end_time"),
+        ),
+        (
+            "minecraft:polar_bear",
+            S::PolarBear,
+            "AngerTime",
+            Some("anger_end_time"),
+        ),
+        (
+            "minecraft:iron_golem",
+            S::IronGolem,
+            "AngerTime",
+            Some("anger_end_time"),
+        ),
+        ("minecraft:bee", S::Bee, "AngerTime", Some("anger_end_time")),
         ("minecraft:frog", S::Frog, "Variant", None),
     ] {
         let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();

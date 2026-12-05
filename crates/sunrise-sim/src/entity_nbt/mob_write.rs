@@ -337,7 +337,7 @@ pub fn write_mob(
         S::Phantom => Some("Size"),
         S::Pig | S::Strider => Some("Saddle"),
         S::Frog => Some("Variant"),
-        species if persistent_anger(species) => Some("AngerTime"),
+        species if persistent_anger(species) || species == S::Bee => Some("AngerTime"),
         _ => None,
     };
     if let Some(key) = renamed {

@@ -699,8 +699,7 @@ pub(crate) mod combat_query_tests {
             .unwrap()
     }
 
-    /// A dropped item `id` in the level in place, and its handle. It keeps its own
-    /// `Entity.random`, as a mob does.
+    /// A dropped item `id` in the level in place, keeping its own `Entity.random`.
     fn knockback_dropped_item(
         game: &mut sunrise_gameplay::game::ServerGame<'_>,
         id: u32,
@@ -720,8 +719,7 @@ pub(crate) mod combat_query_tests {
         game.entity(id).unwrap()
     }
 
-    /// An experience orb `id` in the level in place, and its handle. Sunrise keeps no
-    /// `Entity.random` for an orb.
+    /// An experience orb `id` in the level in place (stores no `Entity.random`).
     fn knockback_orb(
         game: &mut sunrise_gameplay::game::ServerGame<'_>,
         id: u32,
@@ -813,9 +811,7 @@ pub(crate) mod combat_query_tests {
                     "requirements": {"condition": "minecraft:random_chance", "chance": 1.0},
                     "effect": {"type": "minecraft:remove_binomial", "chance": 0.5}
                 }]));
-                // A non-trivial requirement, so which seed supplies the requirement draw is
-                // observable: the requirement draws from the level's random, the value from the
-                // victim's.
+                // Requirement draws from level RNG; value effect draws from victim RNG.
                 let gated = definition(json!([{
                     "requirements": {"condition": "minecraft:random_chance", "chance": 0.5},
                     "effect": {"type": "minecraft:remove_binomial", "chance": 0.5}
@@ -1004,12 +1000,6 @@ pub(crate) mod combat_query_tests {
         );
     }
 
-    /// The requirement draws from the level's random and the value from the victim's own: a
-    /// non-trivial chance with two fixed level seeds on either side of it decides whether the
-    /// value effect runs, the value comes from the victim's seed, and a victim Sunrise keeps no
-    /// `Entity.random` for refuses the read instead of borrowing the level's. The stock Knockback
-    /// enchantment adds its value through the same query, and an unknown item is refused at the
-    /// query's own boundary.
     #[test]
     #[ignore = "daily"]
     fn modify_knockback_gates_on_the_level_stream_and_applies_on_the_victims_own_random() {
@@ -1023,9 +1013,7 @@ pub(crate) mod combat_query_tests {
                     let other = knockback_zombie(game, 5001);
                     let hit = "minecraft:player_attack";
                     let (o, p) = (Some(other), Some(player));
-                    // `test:gated` checks a 0.5 chance on the level's random, then draws three
-                    // value floats from the victim's. Seed 0's first float is above 0.5, seed
-                    // 4096's is below.
+                    // `test:gated` checks 0.5 on level RNG (seed 0 fails, 4096 passes), then 3 victim draws.
                     let mut gated_stack = ItemStack::new("minecraft:stick", 1);
                     gated_stack.enchant("test:gated", 1);
                     let gated = resource(&gated_stack);
@@ -1061,8 +1049,7 @@ pub(crate) mod combat_query_tests {
                             LegacyRandom::new(level_seed).next_long()
                         );
                     }
-                    // A dropped item keeps its own `Entity.random`, which supplies the value
-                    // while its own stream stays put.
+                    // A dropped item keeps its own `Entity.random` and stays untouched on read.
                     let item = knockback_dropped_item(game, 5002);
                     let mut random_stack = ItemStack::new("minecraft:stick", 1);
                     random_stack.enchant("test:random", 1);
@@ -1092,8 +1079,60 @@ pub(crate) mod combat_query_tests {
                             .clone();
                         assert_eq!(after.next_long(), LegacyRandom::new(seed).next_long());
                     }
-                    // A victim Sunrise keeps no `Entity.random` for refuses the read, even where
-                    // the level's random would pass the requirement.
+                    // Lightning bolts and evoker fangs also keep stored `Entity.random` streams.
+                    let (mut bolt, _) = sunrise_gameplay_common::game::lightning_common::Bolt::new(
+                        5007, [0.0; 3], true,
+                    );
+                    bolt.random = LegacyRandom::new(77);
+                    game.entities.bolts.push(bolt);
+                    let bolt_ref = game.entity(5007).unwrap();
+                    let mut bolt_val = LegacyRandom::new(77);
+                    let bolt_removed = (0..3).filter(|_| bolt_val.next_float() < 0.5).count();
+                    assert_eq!(
+                        random.modify_knockback(game, bolt_ref, hit, o, p, 3.0),
+                        Some(3.0 - bolt_removed as f32),
+                        "lightning bolt victim RNG"
+                    );
+                    let mut bolt_after = game
+                        .entities
+                        .bolts
+                        .iter()
+                        .find(|b| b.id == 5007)
+                        .unwrap()
+                        .random
+                        .clone();
+                    assert_eq!(bolt_after.next_long(), LegacyRandom::new(77).next_long());
+                    game.common.insert_fangs(5008, [0.0; 3], 0.0, 0, 0);
+                    let fang_idx = game
+                        .entities
+                        .fangs
+                        .list
+                        .iter()
+                        .position(|f| f.id == 5008)
+                        .unwrap();
+                    game.entities
+                        .fangs
+                        .list
+                        .update(fang_idx, |f| f.random = LegacyRandom::new(88));
+                    let fang_ref = game.entity(5008).unwrap();
+                    let mut fang_val = LegacyRandom::new(88);
+                    let fang_removed = (0..3).filter(|_| fang_val.next_float() < 0.5).count();
+                    assert_eq!(
+                        random.modify_knockback(game, fang_ref, hit, o, p, 3.0),
+                        Some(3.0 - fang_removed as f32),
+                        "evoker fangs victim RNG"
+                    );
+                    let mut fang_after = game
+                        .entities
+                        .fangs
+                        .list
+                        .iter()
+                        .find(|f| f.id == 5008)
+                        .unwrap()
+                        .random
+                        .clone();
+                    assert_eq!(fang_after.next_long(), LegacyRandom::new(88).next_long());
+                    // Refuse victims without a stored `Entity.random`, even when the level RNG passes.
                     let orb = knockback_orb(game, 5003);
                     *game.world.random = LegacyRandom::new(4096);
                     assert_eq!(random.modify_knockback(game, orb, hit, o, p, 3.0), None);
@@ -1115,9 +1154,6 @@ pub(crate) mod combat_query_tests {
         );
     }
 
-    /// A parked non-mob source refuses the read rather than dropping out of the damage source as
-    /// an absent one: an arrow parked in the overworld while the nether is in place, as `direct`
-    /// and as `causing`, returns `None` where a closed source still reads.
     #[test]
     #[ignore = "daily"]
     fn modify_knockback_refuses_a_parked_source_rather_than_dropping_it() {
@@ -1125,12 +1161,12 @@ pub(crate) mod combat_query_tests {
             "cut_layout::game::native_components::combat_query_tests::modify_knockback_refuses_a_parked_source_rather_than_dropping_it",
             || {
                 with_knockback_table(|game| {
-                    let _ = actor(game).entity();
+                    let player = actor(game).entity();
                     let mut stack = ItemStack::new("minecraft:stick", 1);
                     stack.enchant("test:random", 1);
                     let random = resource(&stack);
                     let hit = "minecraft:player_attack";
-                    // The arrow is in the overworld; the nether is entered after, parking it.
+                    // The arrow and local player are in the overworld; entering nether parks them.
                     let arrow = knockback_arrow(game, 5004);
                     let nether = sunrise_gameplay_common::game::Dim::Nether;
                     assert!(game.enter_command_level(nether).is_some());
@@ -1144,6 +1180,21 @@ pub(crate) mod combat_query_tests {
                         random.modify_knockback(game, here, hit, None, Some(arrow), 3.0),
                         None,
                         "a parked non-mob causing source"
+                    );
+                    assert_eq!(
+                        random.modify_knockback(game, player, hit, None, None, 3.0),
+                        None,
+                        "an overworld local player victim during temporary nether entry"
+                    );
+                    assert_eq!(
+                        random.modify_knockback(game, here, hit, Some(player), None, 3.0),
+                        None,
+                        "an overworld local player direct source during temporary nether entry"
+                    );
+                    assert_eq!(
+                        random.modify_knockback(game, here, hit, None, Some(player), 3.0),
+                        None,
+                        "an overworld local player causing source during temporary nether entry"
                     );
                     // A stale handle is still an absent source, and a closed source still reads.
                     let stale = mod_api::EntityRef::new(mod_api::WorldEpoch::new(999), 5006);

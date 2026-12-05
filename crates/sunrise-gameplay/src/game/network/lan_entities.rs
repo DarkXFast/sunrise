@@ -1150,14 +1150,22 @@ impl ServerGame<'_> {
                     e.meta
                         .push((8, serializer::ITEM_STACK, Value::Item(hub.stack(&p.item))));
                 }
-                // ThrowableItemProjectile.DATA_ITEM_STACK of the rest: the type's own plain
-                // item is the client's default and is not sent.
-                _ if p.custom_thrown_item().is_some() => {
-                    e.meta.push((
+                // ThrowableItemProjectile.DATA_ITEM_STACK: record default for resets, send non-default item.
+                _ if let Some(default_item) = p.kind.default_thrown_item() => {
+                    e.defaults.push((
                         8,
                         serializer::ITEM_STACK,
-                        Value::Item(hub.stack(&p.custom_thrown_item().cloned())),
+                        Value::Item(
+                            hub.stack(&Some(sunrise_items::items::ItemStack::new(default_item, 1))),
+                        ),
                     ));
+                    if let Some(custom) = p.custom_thrown_item() {
+                        e.meta.push((
+                            8,
+                            serializer::ITEM_STACK,
+                            Value::Item(hub.stack(&Some(custom.clone()))),
+                        ));
+                    }
                 }
                 _ => {}
             }
@@ -2326,8 +2334,7 @@ mod tests {
         );
     }
 
-    /// #6916: a thrown item that is not its type's own plain one is sent to guests
-    /// (`ThrowableItemProjectile.DATA_ITEM_STACK`, entry 8); the plain one is not.
+    /// #6916: non-default throwable items sync on entry 8 and reset to default when cleared.
     #[test]
     #[ignore = "daily"]
     fn a_throwables_own_item_is_sent_to_guests() {
@@ -2341,6 +2348,8 @@ mod tests {
         ) {
             return;
         }
+        use sunrise_protocol::{buf::Reader, packets::play::Clientbound};
+        use sunrise_sim::lan::entity::{Entities, Tracker, Viewer};
         let root = crate::prepared_test_root::prepared_root(&[
             sunrise_core::prepared_test_support::SERVER_INPUTS,
             &["gameplay-facts.json"],
@@ -2377,6 +2386,84 @@ mod tests {
                     assert_eq!(item, expected, "{kind} {nbt}");
                 }
             }
+            // Returning a tracked diamond pearl to a plain ender pearl emits a field-8 reset packet.
+            game.summon_with_nbt(
+                "minecraft:ender_pearl",
+                [3.0, 64.0, 5.0],
+                r#"{Item:{id:"minecraft:diamond",count:1}}"#,
+            )
+            .unwrap();
+            let id = game.common.entities.projectiles.last().unwrap().core.id;
+            let pearl = game.server.lan.as_mut().unwrap().hub.stack(&Some(
+                sunrise_items::items::ItemStack::new("minecraft:ender_pearl", 1),
+            ));
+            let mut level = Entities::default();
+            let mut tracker = Tracker::default();
+            let chunks = [(0, 0)].into_iter().collect();
+            let riding = Riding::default();
+            let tick_once = |game: &mut crate::game::ServerGame<'_>,
+                             level: &mut Entities,
+                             tracker: &mut Tracker| {
+                let mut rows = States::default();
+                game.lan_object_states(&mut rows, false, 0);
+                game.lan_entity_uuids(&mut rows);
+                let rows: Vec<_> = rows.as_slice().iter().collect();
+                let mut out = Vec::new();
+                let sync = game.server.lan.as_ref().unwrap().hub.sync_data();
+                let mut viewers = [Viewer {
+                    entity_id: 12,
+                    spectator: false,
+                    permission: 0,
+                    sunrise: false,
+                    general_entity: false,
+                    moved: false,
+                    position: [3.0, 64.0, 5.0],
+                    view_distance: 2,
+                    chunks: &chunks,
+                    sources: None,
+                    far: &[],
+                    attachment_sender: None,
+                    tracker,
+                    out: &mut out,
+                }];
+                level.tick(&rows, &riding, &mut viewers, None, |kind| {
+                    sync.id("minecraft:entity_type", kind)
+                });
+                game.spend_forced_meta();
+                out.iter()
+                    .map(|body| {
+                        let mut reader = Reader::new(body);
+                        Clientbound::decode(reader.varint().unwrap(), reader.rest()).unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let _ = tick_once(game, &mut level, &mut tracker);
+            let idx = game
+                .common
+                .entities
+                .projectiles
+                .iter()
+                .position(|p| p.core.id == id)
+                .unwrap();
+            game.common.entities.projectiles.update(idx, |p| {
+                p.set_thrown_item(Some(sunrise_items::items::ItemStack::new(
+                    "minecraft:ender_pearl",
+                    1,
+                )))
+            });
+            let packets = tick_once(game, &mut level, &mut tracker);
+            let reset_sent = packets.iter().any(|pkt| {
+                matches!(
+                    pkt,
+                    Clientbound::SetEntityData(data)
+                        if data.id == id as i32
+                            && data.values.contains(&(8, serializer::ITEM_STACK, Value::Item(pearl.clone())))
+                )
+            });
+            assert!(
+                reset_sent,
+                "tracked pearl must broadcast field-8 reset to default"
+            );
         });
     }
 

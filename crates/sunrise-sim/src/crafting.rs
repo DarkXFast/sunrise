@@ -2468,9 +2468,7 @@ impl Recipes {
         self.item_dye(&stack.item)
     }
 
-    /// `DyeColor.findColorMixInRecipes`: the dye colour a crafting recipe makes of one item
-    /// of each colour (`CraftingInput.of(2, 1, ...)`), read from the result's `dye` component.
-    /// Every pair of the two colours' items is tried, the first one's in the outer loop.
+    /// `DyeColor.findColorMixInRecipes`: tests every 2x1 pair of items carrying the two dye components.
     pub fn dye_color_mix(&self, context: &LoopContext, a: u8, b: u8) -> Option<u8> {
         let (a, b) = (
             self.dye_items.get(usize::from(a))?,
@@ -2480,6 +2478,16 @@ impl Recipes {
             b.iter().find_map(|second| {
                 let grid = [first, second].map(|id| Some(ItemStack::new(id, 1)));
                 let (_, result) = self.find_with_dimensions(context, &grid, 2, 2, 1, &|_| None)?;
+                let info = self.items.get(result.item.as_ref());
+                let max_stack = result
+                    .effective_max_stack_size(info)
+                    .filter(|&n| (1..=99).contains(&n))?;
+                if result.item.as_ref() == "minecraft:air"
+                    || result.count == 0
+                    || i64::from(result.count) > max_stack
+                {
+                    return None;
+                }
                 u8::try_from(self.stack_dye(&result)?).ok()
             })
         })
@@ -4110,8 +4118,6 @@ mod tests {
         ])
     }
 
-    /// `DyeColor.findColorMixInRecipes` finds dyes by their component, not their id: a mod's
-    /// dye mixes, and a result's own `dye` component names the colour.
     #[test]
     fn dyes_mix_by_their_component() {
         let root = tempfile::tempdir().unwrap();
@@ -4123,6 +4129,7 @@ mod tests {
             "minecraft:red_dye": {"minecraft:dye": "red", "minecraft:max_stack_size": 64},
             "minecraft:blue_dye": {"minecraft:max_stack_size": 64},
             "minecraft:yellow_dye": {"minecraft:dye": "yellow", "minecraft:max_stack_size": 64},
+            "minecraft:iron_sword": {"minecraft:max_stack_size": 1},
             "testmod:ochre": {"minecraft:dye": "yellow", "minecraft:max_stack_size": 64},
             "testmod:paint": {"minecraft:dye": "orange", "minecraft:max_stack_size": 64},
             "testmod:stain": {"minecraft:max_stack_size": 64}
@@ -4148,11 +4155,25 @@ mod tests {
             mix("minecraft:yellow_dye", r#"{"id": "testmod:paint"}"#),
             Some(1)
         );
-        // The result's own component wins over its item's, and gives a plain item a colour.
+        // Both qualified and default-namespace dye overrides win; `!dye` removes the component.
         for item in ["testmod:paint", "testmod:stain"] {
-            let made = format!(r#"{{"id": "{item}", "components": {{"minecraft:dye": "pink"}}}}"#);
-            assert_eq!(mix("testmod:ochre", &made), Some(6), "{item}");
+            for key in ["minecraft:dye", "dye"] {
+                let made = format!(r#"{{"id": "{item}", "components": {{"{key}": "pink"}}}}"#);
+                assert_eq!(mix("testmod:ochre", &made), Some(6), "{item} {key}");
+            }
         }
+        for key in ["!minecraft:dye", "!dye"] {
+            let removed = format!(r#"{{"id": "testmod:paint", "components": {{"{key}": {{}}}}}}"#);
+            assert_eq!(mix("testmod:ochre", &removed), None, "{key}");
+        }
+        // An assembled stack exceeding its effective max stack size is empty in vanilla.
+        assert_eq!(
+            mix(
+                "minecraft:yellow_dye",
+                r#"{"id": "minecraft:iron_sword", "count": 2, "components": {"minecraft:dye": "pink"}}"#
+            ),
+            None
+        );
         // A dye's name without its component is not a dye: no colour to read, none to mix.
         assert_eq!(
             mix("testmod:ochre", r#"{"id": "minecraft:blue_dye"}"#),
