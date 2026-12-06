@@ -277,6 +277,8 @@ pub struct FakeHost {
     pub attachments: sunrise_mod_runtime::attachments::Attachments,
     /// Whether this fake is the client's host (`Host::is_client_side`); a server's by default.
     pub client_side: bool,
+    /// Open world folder returned by [`crate::prelude::ConfigServerHost::world_dir`] (`None` until set; never created on disk).
+    pub world_dir: Option<std::path::PathBuf>,
     scratch: scratch::FakeScratch,
 }
 
@@ -688,7 +690,13 @@ impl crate::prelude::ServicesServerHost for FakeHost {
         &self.players
     }
 }
-crate::impl_server_host_areas!(FakeHost, except(mod_state, services));
+/// Answers `host.world_dir`; other `ConfigServerHost` methods keep panicking by name.
+impl crate::prelude::ConfigServerHost for FakeHost {
+    fn world_dir(&self) -> Option<std::path::PathBuf> {
+        self.world_dir.clone()
+    }
+}
+crate::impl_server_host_areas!(FakeHost, except(config, mod_state, services));
 impl ClientHost for FakeHost {}
 crate::impl_client_host_areas!(FakeHost);
 
@@ -1564,6 +1572,10 @@ pub fn attachment_key<T: Send + Sync + 'static>(
         .downcast_key()
         .unwrap()
 }
+
+#[cfg(test)]
+#[path = "testing/config_tests.rs"]
+mod config_tests;
 
 #[cfg(test)]
 #[path = "testing/handle_level_tests.rs"]

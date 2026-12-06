@@ -543,6 +543,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_level_writer_validates_level_identity_and_loaned_block_entities" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_neighbour_changes_state_before_and_after_its_level_write_ends" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_neighbour_changes_state_books_with_its_level_write" },
+  { package = "sunrise-mod-vocab", target = "lib", filter = "testing::config_tests::" },
 ]
 harnesses = []
 lan = ["recipes-smod"]
