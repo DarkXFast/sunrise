@@ -538,6 +538,11 @@ cargo = [
   { package = "sunrise-mod-vocab", target = "lib", filter = "item::energy_capability::tests::" },
   { package = "sunrise-core", target = "lib", filter = "geometry::shape::rotate::" },
   { package = "sunrise-mod-vocab", target = "lib", filter = "block::voxel_shape::" },
+  { package = "sunrise-mod-vocab", target = "lib", filter = "block::part_state::tests::a_level_writer_stores_its_block_entitys_state_or_refuses_the_handle" },
+  { package = "sunrise-gameplay-common", target = "lib", filter = "game::native_block_entity_read::part_holder_tests::" },
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_level_writer_validates_level_identity_and_loaned_block_entities" },
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_neighbour_changes_state_before_and_after_its_level_write_ends" },
+  { package = "sunrise-client", target = "lib", filter = "cut_layout::game::server_side::block_entity_part_state_tests::a_neighbour_changes_state_books_with_its_level_write" },
 ]
 harnesses = []
 lan = ["recipes-smod"]

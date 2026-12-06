@@ -700,6 +700,23 @@ impl crate::LevelHost for FakeHost {
     fn block_entity(&self, pos: [i32; 3]) -> Option<BlockEntityRef> {
         crate::prelude::BlockEntitiesHost::block_entity(self, self.level.level(), pos)
     }
+    fn block_entity_part_holder(
+        &self,
+        entity: BlockEntityRef,
+    ) -> Result<crate::Holder, crate::PartStateError> {
+        if self.level.level() != entity.level {
+            return Err(crate::PartStateError::OtherLevel);
+        }
+        if crate::prelude::BlockEntitiesHost::block_entity_identity(
+            self,
+            entity.level,
+            entity.position,
+        ) != Some(entity)
+        {
+            return Err(crate::PartStateError::Stale);
+        }
+        Ok(crate::Holder::BlockEntity(entity.position))
+    }
     fn block_state(&self, pos: [i32; 3]) -> Option<crate::BlockState> {
         let name = self
             .level
