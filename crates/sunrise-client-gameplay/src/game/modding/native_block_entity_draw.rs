@@ -682,10 +682,7 @@ pub struct BlockEntityDraw<'v> {
     /// The block drawn, for `native_draw_item`'s owner.
     block: [i32; 3],
     pose: Mat4,
-    /// The normal pose (`PoseStack.Pose`'s normal matrix and `trustedNormals`), tracked through
-    /// `scale`, `rotate_about` and model parts once one of them runs, so scales that cancel in
-    /// the geometry matrix still leave it untrusted, as in vanilla (#6414). `None` while only
-    /// translations or a pose set outright have run: the normal pose follows the pose then.
+    /// Normal pose tracked across `scale`, `rotate_about`, and model parts so sticky trust matches vanilla.
     normal_pose: Option<ModelNormals>,
     /// World entity draws track the local translation separately from their camera-relative
     /// render pose. The affine pose's basis is the same in both spaces.
@@ -1565,10 +1562,7 @@ impl<'v> BlockEntityDraw<'v> {
         self.emit_quad_facing(corners, uv, sprite, tint, light, None);
     }
 
-    /// [`Self::emit_quad`] with the face's own normal, already turned by the pose
-    /// ([`ModelNormals::turn`]), when the caller supplies one (`ModelPolygon.normal`): it is used
-    /// as given, its length and a zero included. Without one, the normal comes from the corners'
-    /// winding.
+    /// [`Self::emit_quad`] using an explicit posed polygon normal (packed as `BufferBuilder.normalIntValue`) when given.
     fn emit_quad_facing(
         &mut self,
         corners: [[f32; 3]; 4],
@@ -1580,25 +1574,30 @@ impl<'v> BlockEntityDraw<'v> {
     ) {
         let pose = self.pose();
         let at = corners.map(|c| pose.transform_point3(Vec3::from_array(c)));
-        let normal = facing.unwrap_or_else(|| {
+        let (color, normal) = if self.unlit {
+            (shaded(tint, 1.0), [0; 4])
+        } else if let Some(raw) = facing {
+            // Match `BufferBuilder.normalIntValue`: clamp to [-1, 1], scale by 127, truncate (NaN -> 0).
+            let packed = raw.to_array().map(|v| (v.clamp(-1.0, 1.0) * 127.0) as i8);
+            if self.spinning() {
+                (shaded(tint, 1.0), [packed[0], packed[1], packed[2], 127])
+            } else {
+                let decoded = Vec3::from_array(packed.map(|b| f32::from(b) / 127.0));
+                (shaded(tint, diffuse(decoded, self.lights)), [0; 4])
+            }
+        } else {
             let normal = (at[1] - at[0]).cross(at[2] - at[0]).normalize_or_zero();
-            if normal == Vec3::ZERO {
+            let normal = if normal == Vec3::ZERO {
                 (at[2] - at[1]).cross(at[3] - at[1]).normalize_or(Vec3::Y)
             } else {
                 normal
+            };
+            if self.spinning() {
+                let n = (normal * 127.0).round();
+                (shaded(tint, 1.0), [n.x as i8, n.y as i8, n.z as i8, 127])
+            } else {
+                (shaded(tint, diffuse(normal, self.lights)), [0; 4])
             }
-        });
-        // A turning part is shaded where it turns to (`place_geometry` turns the
-        // normal, the shader shades it, as `draw_block`'s faces are); a part
-        // standing still keeps its shading in its colour. Its light is fixed
-        // unless `level_light` is on.
-        let (color, normal) = if self.unlit {
-            (shaded(tint, 1.0), [0; 4])
-        } else if self.spinning() {
-            let n = (normal * 127.0).round();
-            (shaded(tint, 1.0), [n.x as i8, n.y as i8, n.z as i8, 127])
-        } else {
-            (shaded(tint, diffuse(normal, self.lights)), [0; 4])
         };
         let light = if self.unlit {
             sunrise_client::mobs::render::FULL_BRIGHT
@@ -3440,10 +3439,7 @@ fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, t
         return;
     }
     draw.push();
-    // `ModelPart.translateAndRotate` on the normal stack too: the part's turn and scale over the
-    // normal pose tracked so far (or the one the pose gives), carried to its children; `pop`
-    // restores it with the pose.
-    // The same step as the entity draw's, with JOML's rounding of the turn.
+    // Apply `ModelPart.translateAndRotate` to the normal stack with JOML turn rounding.
     let normals = draw.tracked_normals().part([
         0.0,
         0.0,
@@ -3472,13 +3468,12 @@ fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, t
     draw.pop();
 }
 
-/// `ModelPart.translateAndRotate`: to the part's place in blocks, turned
-/// about z, then y, then x (`rotationZYX`), then scaled.
 /// The part's own turn (`ModelPart.translateAndRotate`: z, then y, then x).
 fn part_rotation(part: &ModelPart) -> Quat {
     Quat::from_euler(glam::EulerRot::ZYX, part.z_rot, part.y_rot, part.x_rot)
 }
 
+/// `ModelPart.translateAndRotate`: translate in blocks, rotate ZYX, then scale.
 fn part_transform(part: &ModelPart) -> Mat4 {
     let mut m = Mat4::from_translation(Vec3::new(part.x, part.y, part.z) / 16.0);
     if part.x_rot != 0.0 || part.y_rot != 0.0 || part.z_rot != 0.0 {
@@ -5191,10 +5186,7 @@ pub mod tests {
     }
 
     #[cfg(test)]
-    /// #6414: `draw_model_part` shades a polygon by its own normal, turned by the pose, as
-    /// `ModelPart.compile` does: one whose normal opposes its winding shades as that normal
-    /// faces, a part turned half about x turns it back, and a rigid pose keeps the normal's
-    /// supplied length. The expected colours are fixed values, not the draw's own helpers.
+    /// #6414: `draw_model_part` shades by its posed polygon normal rather than winding.
     #[test]
     fn a_model_part_shades_by_its_polygons_normal() {
         use mod_api::{CubeListBuilder, LayerDefinition, MeshDefinition, PartPose};
@@ -5235,17 +5227,12 @@ pub mod tests {
             color(&model(std::f32::consts::PI, Some([0.0, -1.0, 0.0]))),
             0xFFFF_FFFF
         );
-        // A trusted (rigid) pose keeps the supplied length: a quarter-length up normal shades
-        // dimmer than a unit one, as vanilla's `transformNormal` leaves it unnormalized.
-        assert_eq!(color(&model(0.0, Some([0.0, 0.25, 0.0]))), 0xFFA3_A3A3);
+        // A trusted pose keeps length, packed via `BufferBuilder.normalIntValue` (`31 / 127`).
+        assert_eq!(color(&model(0.0, Some([0.0, 0.25, 0.0]))), 0xFFA2_A2A2);
     }
 
     #[cfg(test)]
-    /// #6414 review: scales that cancel in the geometry matrix still leave the normal pose
-    /// untrusted, as `PoseStack.Pose.scale` leaves `trustedNormals` false after a nonuniform
-    /// scale, so `transformNormal` normalizes: a quarter-length up normal under a part scaled
-    /// `[2, 1, 1]` whose child is scaled `[0.5, 1, 1]` shades as a full up face, not dimmer
-    /// as the rigid pose above keeps it. The same holds when the first scale is the draw's own.
+    /// #6414: cancelling nonuniform scales leave the normal pose untrusted so it normalizes.
     #[test]
     fn cancelled_nonuniform_scales_leave_the_normal_pose_untrusted() {
         use mod_api::{CubeListBuilder, LayerDefinition, MeshDefinition, PartPose};
@@ -5293,7 +5280,83 @@ pub mod tests {
             outer.get_child_mut("lid").unwrap().x_scale = 1.0;
             model
         };
-        assert_eq!(color(&mut d, &rigid), 0xFFA3_A3A3);
+        assert_eq!(color(&mut d, &rigid), 0xFFA2_A2A2);
+    }
+
+    #[cfg(test)]
+    /// #6414: explicit polygon normals pack via `BufferBuilder.normalIntValue` for both stationary and spinning draws.
+    #[test]
+    fn draw_model_part_packs_polygon_normals_as_vanilla() {
+        use mod_api::{CubeListBuilder, LayerDefinition, MeshDefinition, PartPose};
+        use sunrise_core::geometry::Direction as Face;
+        let tint = 0xFF_FFFF;
+        let part_with_normal = |normal: [f32; 3]| {
+            let mut mesh = MeshDefinition::new();
+            let root = mesh.root();
+            mesh.add_or_replace_child(
+                root,
+                "lid",
+                CubeListBuilder::create().add_box_faces([0.0; 3], [16.0; 3], &[Face::Up]),
+                PartPose::ZERO,
+            );
+            let mut model = LayerDefinition::create(mesh, 64, 64).bake_root();
+            let lid = model.children_mut().next().unwrap().1;
+            for polygon in &mut lid.polygons {
+                polygon.normal = normal;
+            }
+            model
+        };
+        // Rigid normal `[2, 0, 0]` clamps to `[1, 0, 0]` on stationary draw just like vanilla packing.
+        let mut d_over = draw();
+        draw_model_part(
+            &mut d_over,
+            &part_with_normal([2.0, 0.0, 0.0]),
+            sprite(),
+            tint,
+        );
+        let mut d_unit = draw();
+        draw_model_part(
+            &mut d_unit,
+            &part_with_normal([1.0, 0.0, 0.0]),
+            sprite(),
+            tint,
+        );
+        assert_eq!(
+            d_over.into_vertices()[0].color,
+            d_unit.into_vertices()[0].color
+        );
+
+        // Untrusted zero normal normalizes to NaN in `ModelNormals::turn` and packs to zero at render.
+        let mut d_nan = draw();
+        d_nan.scale([2.0, 1.0, 1.0]);
+        draw_model_part(
+            &mut d_nan,
+            &part_with_normal([0.0, 0.0, 0.0]),
+            sprite(),
+            tint,
+        );
+        let mut d_zero = draw();
+        draw_model_part(
+            &mut d_zero,
+            &part_with_normal([0.0, 0.0, 0.0]),
+            sprite(),
+            tint,
+        );
+        assert_eq!(
+            d_nan.into_vertices()[0].color,
+            d_zero.into_vertices()[0].color
+        );
+
+        // Spinning quarter-length up normal truncates `0.25 * 127.0` to 31 (not 32).
+        let mut d_spin = draw();
+        d_spin.spin([0.0, 1.0, 0.0], [0.5; 3], 90.0, 0.0);
+        draw_model_part(
+            &mut d_spin,
+            &part_with_normal([0.0, 0.25, 0.0]),
+            sprite(),
+            tint,
+        );
+        assert_eq!(d_spin.into_vertices()[0].normal, [0, 31, 0, 127]);
     }
 
     #[cfg(test)]

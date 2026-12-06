@@ -19,7 +19,7 @@ PI = 3.1415927
 
 
 def make_input(build):
-    normals = ['0 1 0', '0 -1 0', '0 0.25 0', '1 0 0', '0 0 -1', '0.6 0.8 0', '0 0 0']
+    normals = ['0 1 0', '0 -1 0', '0 0.25 0', '1 0 0', '0 0 -1', '0.6 0.8 0', '1 0 -1', '0 0 0']
     # (stack, trusted): a nonuniform scale anywhere leaves the normal pose untrusted.
     stacks = [
         ('-', True),
@@ -29,6 +29,7 @@ def make_input(build):
         ('- ; 0.3 -1.1 2.2 1 1 1 ; -0.7 0.4 0.05 1 1 1', True),
         ('- ; 0 0 0 2 2 2', True),
         ('- ; 0 0 0 -1 -1 -1', True),
+        ('-1 -1 1 ; 0 0 0 1 1 1', True),
         ('0.5 0.5 0.5 ; 0.9 0 0 1 1 1', True),
         ('- ; 0 0 0 2 1 1', False),
         ('- ; 0 0 0 2 1 1 ; 0 0 0 0.5 1 1', False),
@@ -37,13 +38,7 @@ def make_input(build):
         ('- ; 0.5 0.25 -0.75 1 3 1 ; 0.1 0 0 1 0.3333333 1', False),
         ('- ; 0 0 0 -1 1 1', False),
     ]
-    cases = []
-    for stack, trusted in stacks:
-        for normal in normals:
-            # Vanilla normalizes an untrusted zero normal to NaN; that case is left out.
-            if normal == '0 0 0' and not trusted:
-                continue
-            cases.append(f'{stack} | {normal}\n')
+    cases = [f'{stack} | {normal}\n' for stack, _ in stacks for normal in normals]
     inputs = build / 'inputs.txt'
     inputs.write_text(''.join(cases))
     return inputs, len(cases)

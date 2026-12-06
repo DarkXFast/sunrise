@@ -1,7 +1,6 @@
 //! Shared augmenting-path recipe assignment.
 
-/// Buffers retained between recipe checks. A recipe picker is short-lived, but
-/// the recipe book checks many recipes against the same inventory.
+/// Reusable buffers retained between augmenting-path recipe checks.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickerScratch {
     items: Vec<usize>,

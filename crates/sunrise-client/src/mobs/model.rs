@@ -49,9 +49,7 @@ impl ModelNormals {
             trusted: uniform,
         }
     }
-    /// `normal` turned by this pose, as `PoseStack.Pose.transformNormal` turns a polygon's for
-    /// `ModelPart.compile`: a trusted (rigid or uniformly scaled) pose keeps the supplied
-    /// length, a zero included; an untrusted one normalizes the result.
+    /// `PoseStack.Pose.transformNormal`: trusted poses keep length, untrusted ones normalize.
     pub fn turn(&self, normal: [f32; 3]) -> glam::Vec3 {
         // JOML's `Matrix3f.transform` order: `m00 * x + (m10 * y + m20 * z)`, a row at a time.
         let [x, y, z] = normal;
@@ -62,9 +60,6 @@ impl ModelNormals {
         } else {
             // JOML's `Vector3f.normalize`: `1 / sqrt(x * x + (y * y + z * z))`, then each axis.
             let length_squared = n.x * n.x + (n.y * n.y + n.z * n.z);
-            if length_squared == 0.0 {
-                return glam::Vec3::ZERO;
-            }
             n * (1.0 / length_squared.sqrt())
         }
     }
@@ -82,8 +77,7 @@ impl ModelNormals {
 
     /// `PoseStack.Pose.scale`: test uniform scale exactly and keep reciprocals otherwise.
     pub fn scale(&mut self, scale: glam::Vec3) {
-        // JOML's `Matrix3f.scale` scales each column in place, so a zero keeps its sign
-        // (a product with a diagonal matrix would add `+0` to it).
+        // JOML's `Matrix3f.scale` scales columns in place so zeroes keep their sign.
         let mut columns = |by: glam::Vec3| {
             self.matrix.x_axis *= by.x;
             self.matrix.y_axis *= by.y;
@@ -145,15 +139,26 @@ impl ModelNormals {
             zz - yy - xx + ww,
         ])
     }
-    /// `ModelPart.translateAndRotate` on the normal pose: the part's turn (`rotationZYX`, with
-    /// JOML's rounding) and then its scale, from its `pose` (x, y, z, xRot, yRot, zRot, xScale,
-    /// yScale, zScale). Shared by the entity draw and a mod's `draw_model_part` (#6414).
+    /// `ModelPart.translateAndRotate` on the normal pose (`rotationZYX` then scale).
     pub fn part(self, pose: [f32; 9]) -> Self {
+        if pose[3] == 0.0 && pose[4] == 0.0 && pose[5] == 0.0 {
+            let mut out = self;
+            let scale = glam::Vec3::new(pose[6], pose[7], pose[8]);
+            if scale != glam::Vec3::ONE {
+                out.scale(scale);
+            }
+            return out;
+        }
         self.part_rotated(pose, Self::rotation(pose[3], pose[4], pose[5]))
     }
     pub(super) fn part_rotated(mut self, pose: [f32; 9], rotation: glam::Mat3) -> Self {
-        self.rotate(rotation);
-        self.scale(glam::Vec3::new(pose[6], pose[7], pose[8]));
+        if pose[3] != 0.0 || pose[4] != 0.0 || pose[5] != 0.0 {
+            self.rotate(rotation);
+        }
+        let scale = glam::Vec3::new(pose[6], pose[7], pose[8]);
+        if scale != glam::Vec3::ONE {
+            self.scale(scale);
+        }
         self
     }
 }
