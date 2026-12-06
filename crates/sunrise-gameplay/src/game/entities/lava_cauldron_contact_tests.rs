@@ -361,6 +361,151 @@ fn set_block(game: &mut ServerGame<'_>, [x, y, z]: [i32; 3], block: &str) {
     assert!(game.as_console(|g| g.run_command(&command)));
 }
 
+/// Run `tick` with the server's sounds captured; the extinguish sounds it played.
+fn extinguishes(game: &mut ServerGame<'_>, tick: impl FnOnce(&mut ServerGame<'_>)) -> usize {
+    heard(game, "minecraft:entity.generic.extinguish_fire", tick)
+}
+
+/// The block at [`CAULDRON`], with its level.
+fn cauldron(game: &ServerGame<'_>) -> String {
+    let [x, y, z] = CAULDRON;
+    let state = game.world.block(x, y, z);
+    let registry = game.pack.assets.registry;
+    let state = registry.state(state).unwrap();
+    match state.properties.get("level") {
+        Some(level) => format!("{}[level={level}]", state.name),
+        None => state.name.clone(),
+    }
+}
+
+/// Run `tick` in the level, as a served turn does; what the [`ToldInside`] part was told.
+fn told(game: &mut ServerGame<'_>, tick: impl FnOnce(&mut ServerGame<'_>)) -> Vec<(i32, String)> {
+    TOLD_INSIDE.lock().unwrap().clear();
+    let dim = game.dim.id();
+    sunrise_sim::block_contact::in_level(game.tick, Some(dim), || tick(game));
+    std::mem::take(&mut *TOLD_INSIDE.lock().unwrap())
+}
+
+/// What each kind's part is told: the entity's id and type, per call.
+static TOLD_INSIDE: std::sync::Mutex<Vec<(i32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A part on the lava cauldron that writes down each `entity_inside` it is told.
+struct ToldInside;
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockPart for ToldInside {
+    fn entity_inside(
+        &self,
+        _: &mut dyn mod_api::LevelRandomHost,
+        event: &mut mod_api::EntityInsideEvent<'_>,
+    ) {
+        TOLD_INSIDE
+            .lock()
+            .unwrap()
+            .push((event.entity, event.kind.to_owned()));
+    }
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for ToldInside {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        let key = r.block_key("minecraft:lava_cauldron");
+        r.block_part(key, ToldInside);
+    }
+}
+
+/// The effects one walk of a half-block cube over `moves` queues, as its `applyAndClear` runs them, in order.
+fn walk_log(game: &mut ServerGame<'_>, moves: &[sunrise_sim::entities::Movement]) -> Vec<&'static str> {
+    let mut effects = game.block_effects_walk((0, "minecraft:oak_boat"), moves, half_block, 0.0);
+    let mut log = WalkLog(Vec::new());
+    effects.apply_and_clear(&mut log);
+    log.0
+}
+
+/// An entity that is always alive and burning, and writes down what the walk's flush asks of it.
+struct WalkLog(Vec<&'static str>);
+
+impl mod_api::InsideEntityAccess for WalkLog {
+    fn id(&self) -> u32 {
+        0
+    }
+    fn kind(&self) -> &str {
+        "minecraft:oak_boat"
+    }
+    fn is_alive(&self) -> bool {
+        true
+    }
+    fn position(&self) -> [f64; 3] {
+        [0.0; 3]
+    }
+    fn bounding_box(&self) -> [[f64; 3]; 2] {
+        [[0.0; 3]; 2]
+    }
+    fn delta_movement(&self) -> [f64; 3] {
+        [0.0; 3]
+    }
+    fn fire_ticks(&self) -> i32 {
+        1
+    }
+    fn is_on_fire(&self) -> bool {
+        true
+    }
+    fn fall_distance(&self) -> f64 {
+        0.0
+    }
+    fn block_state(&self, _: [i32; 3]) -> Option<mod_api::BlockState> {
+        None
+    }
+    fn push(&mut self, _: [f64; 3]) -> bool {
+        false
+    }
+    fn set_delta_movement(&mut self, _: [f64; 3]) -> bool {
+        false
+    }
+    fn make_stuck_in_block(&mut self, _: [f64; 3]) -> bool {
+        false
+    }
+    fn reset_fall_distance(&mut self) {}
+    fn set_remaining_fire_ticks(&mut self, _: i32) {}
+    fn add_effect(&mut self, _: mod_api::EffectKey, _: i32, _: u8) -> bool {
+        false
+    }
+    fn hurt_with_source(
+        &mut self,
+        _: &str,
+        _: f32,
+        _: Option<mod_api::EntityRef>,
+        _: Option<mod_api::EntityRef>,
+    ) -> bool {
+        false
+    }
+    fn set_block(&mut self, _: [i32; 3], _: mod_api::BlockState) -> bool {
+        false
+    }
+    fn destroy_block(&mut self, _: [i32; 3], _: bool) -> bool {
+        false
+    }
+    fn apply_effect(&mut self, effect: mod_api::InsideEffect) {
+        use mod_api::InsideEffect as Effect;
+        self.0.push(match effect {
+            Effect::Freeze => "Freeze",
+            Effect::ClearFreeze => "ClearFreeze",
+            Effect::FireIgnite => "FireIgnite",
+            Effect::LavaIgnite => "LavaIgnite",
+            Effect::Extinguish => "Extinguish",
+        });
+    }
+    fn apply_builtin(&mut self, action: mod_api::__private::BuiltinInsideAction) {
+        use mod_api::__private::BuiltinInsideAction as Action;
+        self.0.push(match action {
+            Action::FireHurt(_) => "FireHurt",
+            Action::LavaHurt => "LavaHurt",
+            Action::PowderSnowMelt(_) => "PowderSnowMelt",
+            Action::LayeredCauldronExtinguish { .. } => "LayeredCauldronExtinguish",
+        });
+    }
+}
+
 /// A half-block cube standing at `at`, for walks over hand-placed cells.
 fn half_block(at: sunrise_core::geometry::Vec3) -> sunrise_core::geometry::Aabb {
     use sunrise_core::geometry::Vec3;
@@ -428,6 +573,17 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "tnt_minecart_draws_from_its_own_random",
             "walk_steps_across_axes",
             "walk_keeps_a_visited_cell",
+            "invulnerable_falling_block",
+            "burning_orb_in_a_water_cauldron",
+            "burning_falling_block_in_a_water_cauldron",
+            "burning_boat_in_a_water_cauldron",
+            "burning_minecart_in_a_water_cauldron",
+            "burning_orb_in_a_powder_snow_cauldron",
+            "burning_falling_block_in_a_powder_snow_cauldron",
+            "burning_boat_in_a_powder_snow_cauldron",
+            "burning_minecart_in_a_powder_snow_cauldron",
+            "unlit_boat_in_a_water_cauldron",
+            "orb_falling_block_boat_and_minecart_told_to_a_part",
         ],
     ) {
         return;
@@ -1028,9 +1184,18 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     to: from.add_vector(delta),
                     wanted: Some(delta),
                 };
-                let steps = game.vehicle_inside_steps(&[movement], half_block, 0.0, true, true);
-                let met: Vec<_> = steps.iter().map(|s| (s.snow.len(), s.lava)).collect();
-                assert_eq!(met, [(1, 0), (0, 1)]);
+                // In one step the lava's CLEAR_FREEZE and LAVA_IGNITE would come before the snow's EXTINGUISH.
+                assert_eq!(
+                    walk_log(game, &[movement]),
+                    [
+                        "Freeze",
+                        "PowderSnowMelt",
+                        "Extinguish",
+                        "ClearFreeze",
+                        "LavaIgnite",
+                        "LavaHurt"
+                    ]
+                );
             }
             // A cell a move entered stays visited: the next move down into that water misses it.
             "walk_keeps_a_visited_cell" => {
@@ -1049,11 +1214,123 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                         to: at(to),
                         wanted: None,
                     });
-                let steps = game.vehicle_inside_steps(&moves, half_block, 0.0, true, true);
-                assert!(steps.iter().all(|s| !s.water), "{steps:?}");
+                assert_eq!(walk_log(game, &moves), [] as [&str; 0]);
                 // The second move alone does meet it.
-                let steps = game.vehicle_inside_steps(&moves[1..], half_block, 0.0, true, true);
-                assert!(steps.iter().any(|s| s.water), "{steps:?}");
+                assert_eq!(walk_log(game, &moves[1..]), ["Extinguish"]);
+            }
+            // `isInvulnerableToBase` refuses the lava's hurt: not marked hurt, but lit.
+            "invulnerable_falling_block" => {
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                ordered_tick(game);
+                let block = &game.entities.falling[0];
+                assert_eq!((block.fire_ticks, block.sync_velocity), (300, false));
+            }
+            // The cauldron's `runBefore(EXTINGUISH)` lowers it a level, then EXTINGUISH puts the entity out, with the sound.
+            "burning_orb_in_a_water_cauldron" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                summon(
+                    game,
+                    "minecraft:experience_orb",
+                    64.25,
+                    "{Value:1,Fire:300s}",
+                );
+                assert_eq!(extinguishes(game, ordered_tick), 1);
+                assert_eq!(game.entities.orbs[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            "burning_falling_block_in_a_water_cauldron" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Fire:300s}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                assert_eq!(extinguishes(game, ordered_tick), 1);
+                assert_eq!(game.entities.falling[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            // The first pass puts it out; the second finds it unlit and leaves the cauldron be.
+            "burning_boat_in_a_water_cauldron" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                summon(game, "minecraft:oak_boat", 64.25, "{Fire:300s}");
+                assert_eq!(extinguishes(game, |game| game.tick_boats()), 1);
+                assert_eq!(game.entities.boats[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            "burning_minecart_in_a_water_cauldron" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                summon(game, "minecraft:minecart", 64.25, "{Fire:300s}");
+                assert_eq!(extinguishes(game, |game| game.tick_carts()), 1);
+                assert_eq!(game.entities.carts[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            // A powder snow cauldron becomes a water cauldron a level lower.
+            "burning_orb_in_a_powder_snow_cauldron" => {
+                replace_cauldron(game, "minecraft:powder_snow_cauldron[level=3]");
+                summon(
+                    game,
+                    "minecraft:experience_orb",
+                    64.25,
+                    "{Value:1,Fire:300s}",
+                );
+                assert_eq!(extinguishes(game, ordered_tick), 1);
+                assert_eq!(game.entities.orbs[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            "burning_falling_block_in_a_powder_snow_cauldron" => {
+                replace_cauldron(game, "minecraft:powder_snow_cauldron[level=3]");
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Fire:300s}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                assert_eq!(extinguishes(game, ordered_tick), 1);
+                assert_eq!(game.entities.falling[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            "burning_boat_in_a_powder_snow_cauldron" => {
+                replace_cauldron(game, "minecraft:powder_snow_cauldron[level=3]");
+                summon(game, "minecraft:oak_boat", 64.25, "{Fire:300s}");
+                assert_eq!(extinguishes(game, |game| game.tick_boats()), 1);
+                assert_eq!(game.entities.boats[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            "burning_minecart_in_a_powder_snow_cauldron" => {
+                replace_cauldron(game, "minecraft:powder_snow_cauldron[level=3]");
+                summon(game, "minecraft:minecart", 64.25, "{Fire:300s}");
+                assert_eq!(extinguishes(game, |game| game.tick_carts()), 1);
+                assert_eq!(game.entities.carts[0].fire_ticks, 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=2]");
+            }
+            // An entity not on fire leaves the water alone, and hears nothing.
+            "unlit_boat_in_a_water_cauldron" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                assert_eq!(extinguishes(game, |game| game.tick_boats()), 0);
+                assert_eq!(cauldron(game), "minecraft:water_cauldron[level=3]");
+            }
+            // A part on the lava cauldron is told about each kind, by its id and type; `Invulnerable` keeps them all there.
+            "orb_falling_block_boat_and_minecart_told_to_a_part" => {
+                summon(
+                    game,
+                    "minecraft:experience_orb",
+                    64.25,
+                    "{Value:1,Invulnerable:1b}",
+                );
+                let orb = game.entities.orbs[0].core.id as i32;
+                assert!(told(game, ordered_tick).contains(&(orb, "minecraft:experience_orb".into())));
+                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:experience_orb]")));
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                let block = game.entities.falling[0].core.id as i32;
+                assert_eq!(told(game, ordered_tick), [(block, "minecraft:falling_block".into())]);
+                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:falling_block]")));
+                summon(game, "minecraft:oak_boat", 64.25, "{Invulnerable:1b}");
+                let boat = game.entities.boats[0].core.id as i32;
+                let heard = told(game, |game| game.tick_boats());
+                assert!(!heard.is_empty());
+                assert!(heard.iter().all(|t| *t == (boat, "minecraft:oak_boat".into())), "{heard:?}");
+                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:oak_boat]")));
+                summon(game, "minecraft:minecart", 64.25, "{Invulnerable:1b}");
+                let cart = game.entities.carts[0].core.id as i32;
+                let heard = told(game, |game| game.tick_carts());
+                assert!(!heard.is_empty());
+                assert!(heard.iter().all(|t| *t == (cart, "minecraft:minecart".into())), "{heard:?}");
             }
             case => panic!("unknown case {case:?}"),
         })
@@ -1092,6 +1369,14 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);
+    } else if case == "orb_falling_block_boat_and_minecart_told_to_a_part" {
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("told_inside", Box::new(ToldInside))].into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+            sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
+            run();
+        });
     } else if case == "told_minecart" {
         let mods: mod_api::Mods =
             vec![mod_api::ModEntry::new("told_post", Box::new(ToldPost))].into();
