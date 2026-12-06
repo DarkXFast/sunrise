@@ -683,7 +683,7 @@ combines two shapes with a `ShapeOp` (`OR`, `AND`, `ONLY_FIRST`, `ONLY_SECOND`, 
 `Shapes.joinUnoptimized` and `VoxelShape.optimize`), `rotate` turns a shape about the block's centre
 with a `ShapeRotation` (vanilla's `Shapes.rotate` and `OctahedralGroup`), and `clip` reports where a
 ray first enters a shape (`VoxelShape.clip`). Clipping to a box is a `join` with
-`ShapeOp::ONLY_FIRST`. A shape is grid work: build each state's once, when the block is declared or
+`ShapeOp::AND`. A shape is grid work: build each state's once, when the block is declared or
 its state changes, and publish or answer with the result; never per query.
 
 ##### Shapes that depend on the querying entity

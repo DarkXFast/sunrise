@@ -4,11 +4,7 @@ use crate::geometry::Axis;
 /// Where `Shapes.rotate` turns a shape: the block's centre, vanilla's `Shapes.BLOCK_CENTER`.
 const BLOCK_CENTER: f64 = 0.5;
 
-/// A symmetry of the unit cube: which source axis each new axis is taken from, and whether that
-/// axis is reversed. Vanilla's `com.mojang.math.OctahedralGroup` holds all 48 of them.
-///
-/// A cell at source position `p` lands at new axis `i` on `p[axes()[i]]`, at
-/// `size - 1 - p[axes()[i]]` where `flips()[i]`, so a rotation never changes a grid's sizes.
+/// One of the 48 unit-cube symmetries (`OctahedralGroup`): source `axes` and per-axis `flips`, keeping the cell count unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShapeRotation {
     axes: [Axis; 3],
@@ -22,8 +18,7 @@ impl ShapeRotation {
         flips: [false; 3],
     };
 
-    /// The rotation taking new axis `i` from source axis `axes[i]`, reversed where `flips[i]`.
-    /// `None` unless `axes` is a permutation of the three axes.
+    /// Rotation taking new axis `i` from `axes[i]`, reversed where `flips[i]`; `None` unless `axes` is a permutation.
     pub fn try_new(axes: [Axis; 3], flips: [bool; 3]) -> Option<Self> {
         let mut seen = [false; 3];
         for axis in axes {
@@ -50,8 +45,7 @@ impl ShapeRotation {
 }
 
 impl VoxelShape {
-    /// `Shapes.rotate(shape, rotation)`: the shape turned about the block's centre,
-    /// `(0.5, 0.5, 0.5)`, keeping vanilla's cube metadata and coordinate ranges.
+    /// `Shapes.rotate(shape, rotation)`: turn about `(0.5, 0.5, 0.5)`, keeping cube metadata and non-decreasing coordinates.
     pub fn rotated(&self, rotation: ShapeRotation) -> Self {
         if rotation.is_identity() {
             return self.clone();
@@ -60,7 +54,7 @@ impl VoxelShape {
             return Self::empty();
         }
         let sizes = std::array::from_fn(|i| self.sizes[rotation.axes[i] as usize]);
-        let count = volume(sizes).expect("a rotation keeps the grid size");
+        let count = volume(sizes).expect("a rotation keeps the cell count");
         let mut occupied = vec![false; count];
         for x in 0..self.sizes[0] {
             for y in 0..self.sizes[1] {
@@ -161,5 +155,32 @@ mod tests {
                 .is_empty()
         );
         assert!(ShapeRotation::try_new([Axis::X, Axis::X, Axis::Z], [false; 3]).is_none());
+    }
+
+    #[test]
+    fn flipping_large_bounds_that_round_to_a_tie_keeps_vanilla_coords() {
+        let box_shape = VoxelShape::from_box(Aabb::new(
+            Vec3::new(-9007199254740992.0, 0.0, 0.0),
+            Vec3::new(-9007199254740991.0, 1.0, 1.0),
+        ))
+        .unwrap();
+        let turned = box_shape.rotated(rotation([Axis::X, Axis::Y, Axis::Z], [true, false, false]));
+        assert_eq!(
+            turned.coordinates(Axis::X),
+            &[9007199254740992.0, 9007199254740992.0][..]
+        );
+        assert_eq!(
+            turned.boxes(),
+            &[Aabb::new(
+                Vec3::new(9007199254740992.0, 0.0, 0.0),
+                Vec3::new(9007199254740992.0, 1.0, 1.0),
+            )]
+        );
+        assert!(turned.optimized().unwrap().is_empty());
+        assert!(
+            turned
+                .join_unoptimized(&VoxelShape::block(), super::super::ShapeOp::OR)
+                .is_ok()
+        );
     }
 }

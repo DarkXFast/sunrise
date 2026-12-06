@@ -70,23 +70,12 @@ impl VoxelShape {
         Ok(Self(shape))
     }
 
-    /// `Shapes.join`: the cells `op` keeps from this shape and `other`, simplified the way
-    /// `Shapes.or` simplifies the boxes it combines. `ShapeOp::OR` is the union,
-    /// `AND` the intersection, `ONLY_FIRST` this shape minus `other` and `ONLY_SECOND`
-    /// `other` minus this shape.
-    ///
-    /// Building a shape is grid work, so a block builds the shapes of its states once, when
-    /// it declares them or when the state changes, never inside a shape query.
+    /// `Shapes.join`: combine with `other` via `op` and run [`optimize`](Self::optimize); build state shapes on declaration or state change, never per query.
     pub fn join(&self, other: &VoxelShape, op: ShapeOp) -> Result<Self, VoxelShapeError> {
         self.0.join(&other.0, op).map(Self).map_err(shape_error)
     }
 
-    /// `Shapes.joinUnoptimized`: [`join`](Self::join) without vanilla's `optimize` pass. A
-    /// caller combining many shapes keeps the merged grid as it grows and pays for vanilla's
-    /// `optimize` once, with [`optimize`](Self::optimize), on the last result. Both methods
-    /// answer the same cells for the same inputs; they differ in the grid those cells are kept
-    /// in, and `boxes` decomposes either grid greedily, so the same volume can come back as one
-    /// box or several and only the cells are the contract.
+    /// `Shapes.joinUnoptimized`: combine with `other` via `op` on the merged grid without [`optimize`](Self::optimize)'s thin-box pruning and 1/8-cube quantization.
     pub fn join_unoptimized(
         &self,
         other: &VoxelShape,
@@ -98,23 +87,17 @@ impl VoxelShape {
             .map_err(shape_error)
     }
 
-    /// `VoxelShape.optimize`: the same volume as greedy boxes, which is what a shape built
-    /// from boxes holds.
+    /// `VoxelShape.optimize`: rebuild from greedy boxes via `Shapes.create`, dropping boxes thinner than `1e-7` and snapping near-1/8 unit-cube bounds.
     pub fn optimize(&self) -> Result<Self, VoxelShapeError> {
         self.0.optimized().map(Self).map_err(shape_error)
     }
 
-    /// `Shapes.rotate(shape, rotation)`: the same volume turned about the block's centre,
-    /// `(0.5, 0.5, 0.5)`, for a facing or a block's turned form. A [`ShapeRotation`] is
-    /// vanilla's `OctahedralGroup`, one of its 48 symmetries.
+    /// `Shapes.rotate`: turn about the block centre `(0.5, 0.5, 0.5)` by a [`ShapeRotation`] (vanilla's `OctahedralGroup`).
     pub fn rotate(&self, rotation: ShapeRotation) -> Self {
         Self(self.0.rotated(rotation))
     }
 
-    /// `VoxelShape.clip`: where the segment `from`-`to`, in world coordinates, first enters
-    /// this shape as the block at `block` holds it (shapes are block-local, as
-    /// [`try_from_boxes`](Self::try_from_boxes) builds them), or `None` when it misses.
-    /// A segment that starts inside the shape reports the start, with `inside` set.
+    /// `VoxelShape.clip`: world-space segment hit against this block-local shape at `block`; inside hits probe and return `from + (to - from) * 0.001`, and non-finite endpoints follow vanilla's arithmetic.
     pub fn clip(&self, from: [f64; 3], to: [f64; 3], block: [i32; 3]) -> Option<BlockHit> {
         let hit = self.0.clip(
             Vec3::new(from[0], from[1], from[2]),
@@ -201,8 +184,7 @@ mod tests {
         ));
     }
 
-    /// Whether the shape's volume holds `at`: a segment of a quarter block from there reports
-    /// its start as inside.
+    /// Whether `at` lies inside the shape by probing a quarter-block segment from `at`.
     fn holds(shape: &VoxelShape, at: [f64; 3]) -> bool {
         shape
             .clip(at, [at[0] + 0.25, at[1], at[2]], [0, 0, 0])
@@ -215,8 +197,7 @@ mod tests {
         let half = VoxelShape::try_from_boxes(&[[0.5, 0.0, 0.0, 1.0, 1.0, 1.0]]).unwrap();
         let left = [0.25, 0.5, 0.5];
         let right = [0.75, 0.5, 0.5];
-        // The block minus its right half keeps only the left one, whether the right half is
-        // named first or second.
+        // The block minus its right half keeps only the left one regardless of argument order.
         for left_only in [
             block.join(&half, ShapeOp::ONLY_FIRST).unwrap(),
             half.join(&block, ShapeOp::ONLY_SECOND).unwrap(),
@@ -275,6 +256,27 @@ mod tests {
         assert_eq!(boxes_of(&corner.rotate(ShapeRotation::IDENTITY)), [[
             0.0, 0.0, 0.0, 0.5, 0.5, 0.5
         ]]);
+        let edge = VoxelShape::try_from_boxes(&[[
+            -9007199254740992.0,
+            0.0,
+            0.0,
+            -9007199254740991.0,
+            1.0,
+            1.0,
+        ]])
+        .unwrap();
+        let flip_x = ShapeRotation::try_new([Axis::X, Axis::Y, Axis::Z], [true, false, false])
+            .expect("a permutation");
+        let flipped = edge.rotate(flip_x);
+        assert_eq!(boxes_of(&flipped), [[
+            9007199254740992.0,
+            0.0,
+            0.0,
+            9007199254740992.0,
+            1.0,
+            1.0
+        ]]);
+        assert!(flipped.optimize().unwrap().is_empty());
     }
 
     #[test]
@@ -289,6 +291,8 @@ mod tests {
         let inside = block
             .clip([0.25, 0.25, 0.25], [1.5, 0.25, 0.25], [0, 0, 0])
             .expect("the segment starts inside");
+        assert_eq!(inside.point, [0.25125, 0.25, 0.25]);
+        assert_eq!(inside.face, [-1, 0, 0]);
         assert!(inside.inside);
         assert_eq!(block.clip([2.5, 0.5, 0.5], [2.0, 0.5, 0.5], [0, 0, 0]), None);
     }
