@@ -15,6 +15,10 @@ impl dyn Registrar + '_ {
     }
 
     /// Whether the game or an earlier/current registration covers this entity type.
+    /// `ALL_ENTITY_FAMILY` (`entity_capability_all`) covers every type immediately during
+    /// registration, whereas `LIVING_ENTITY_FAMILY` covers living entity types only after the
+    /// game resolves its entity types (during `Hooks::register`, living classification is not
+    /// yet known, so a living-family registration reports `false` here).
     /// An invalid capability name, mismatched binding, or invalid target key refuses registration.
     pub fn is_entity_capability_registered<T: ?Sized + 'static, C: 'static>(
         &mut self,
@@ -60,8 +64,9 @@ pub trait CapabilityRegistrationRegistrar {
         binding: (TypeId, &'static str),
         block: &crate::BlockKey,
     ) -> bool;
-    /// Type-only entity coverage, including the game's default provider and registrations so far.
-    /// `binding` identifies both handler and context types.
+    /// Type-only entity coverage, including the game's default provider and registrations so far;
+    /// `ALL_ENTITY_FAMILY` counts immediately, while `LIVING_ENTITY_FAMILY` counts only after
+    /// entity types resolve. `binding` identifies both handler and context types.
     fn entity_capability_registered(
         &mut self,
         name: &'static str,

@@ -211,6 +211,8 @@ fn discard_rejected_parts(owner: &'static str, parts: Parts) {
             .into_values()
             .flat_map(HashMap::into_values)
             .flatten(),
+        parts.entity_living_capabilities.into_values().flatten(),
+        parts.entity_all_capabilities.into_values().flatten(),
         parts.place_providers.into_values(),
         parts.tooltip_appenders,
         parts.config_screens,
