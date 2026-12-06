@@ -131,7 +131,10 @@ impl Renderer {
         });
         if post.is_some() {
             self.pack_builds += 1;
-        } else if let Some(gpu) = &mut self.gpu_clouds {
+        }
+        if !post.as_ref().is_some_and(|p| p.needs_cloud_geometry())
+            && let Some(gpu) = &mut self.gpu_clouds
+        {
             gpu.release_pack_buffers();
         }
         self.pack_post = Some((dimension, post));

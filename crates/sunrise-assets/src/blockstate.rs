@@ -188,11 +188,10 @@ impl Variant {
             uv_lock,
         })
     }
-    fn decode(raw: &RawValue) -> Result<Self> {
-        let fields = object(raw)?;
+    fn decode_fields(fields: &Object<'_>) -> Result<Self> {
         let mut rotations = [0; 3];
         for (target, name) in rotations.iter_mut().zip(["x", "y", "z"]) {
-            let angle = optional(&fields, name)
+            let angle = optional(fields, name)
                 .map(integer)
                 .transpose()?
                 .unwrap_or(0)
@@ -203,9 +202,9 @@ impl Variant {
             *target = (angle / 90) as u8;
         }
         Ok(Self {
-            model: identifier(&string(required(&fields, "model")?)?)?,
+            model: identifier(&string(required(fields, "model")?)?)?,
             rotations,
-            uv_lock: optional(&fields, "uvlock")
+            uv_lock: optional(fields, "uvlock")
                 .map(|v| serde_json::from_str(v.get()))
                 .transpose()?
                 .unwrap_or(false),
@@ -286,7 +285,7 @@ impl VariantSet {
             if fields.contains_key(SELECT_KEY) {
                 return Self::decode_select(&fields);
             }
-            return Ok(Self::Single(Variant::decode(raw)?));
+            return Ok(Self::Single(Variant::decode_fields(&fields)?));
         }
         let values = array(raw)?;
         if values.is_empty() {
@@ -307,7 +306,7 @@ impl VariantSet {
                 total = total
                     .checked_add(weight)
                     .ok_or_else(|| error("variant weight overflow"))?;
-                Ok((Variant::decode(v)?, weight))
+                Ok((Variant::decode_fields(&fields)?, weight))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self::Weighted(entries))

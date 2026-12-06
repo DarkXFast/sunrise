@@ -2,7 +2,7 @@
 use super::{
     BufferCapacities, CloudGpuParams, FACE_BYTES, GpuClouds, INDIRECT_BYTES, MASK_WORD_BYTES,
     PACK_EXPAND_WORKGROUP_SIZE, PACK_FACE_BYTES, PACK_INDIRECT_OFFSET, WG_SCAN_SLOT_BYTES,
-    WORKGROUP_SIZE, plan_dispatch,
+    WORKGROUP_SIZE, enabled_for_adapter, plan_dispatch,
 };
 use crate::clouds::{self, CLOUD_FACE_FLAT_DOWN, CLOUD_FACE_FLAT_UP, CLOUD_HEIGHT, GpuFace, Input};
 use crate::gfx::pack_post::PackPostExt;
@@ -513,12 +513,13 @@ fn gpu_clouds_emit_and_draw_vanillas_mesh() {
     };
     let (entity_layout, cloud_layout, cloud_uniform, cloud_group) =
         make_cloud_uniform_and_layouts(&device);
-    let Some(mut gpu) = GpuClouds::new(
+    let Some(mut gpu) = GpuClouds::new_with_software_allowed(
         &device,
         &adapter,
         (FORMAT, false),
         &entity_layout,
         &cloud_uniform,
+        true,
     ) else {
         test_gpu::skip_or_fail(format_args!(
             "GPU clouds need compute, vertex storage and indirect draws on {:?}",
@@ -526,12 +527,13 @@ fn gpu_clouds_emit_and_draw_vanillas_mesh() {
         ));
         return;
     };
-    let Some(mut gpu_hdr) = GpuClouds::new(
+    let Some(mut gpu_hdr) = GpuClouds::new_with_software_allowed(
         &device,
         &adapter,
         (HDR_FORMAT, false),
         &entity_layout,
         &cloud_uniform,
+        true,
     ) else {
         return;
     };
@@ -951,12 +953,13 @@ fn gpu_clouds_buffer_growth_fallback_and_pack_transitions() {
         return;
     };
     let (entity_layout, _, cloud_uniform, _) = make_cloud_uniform_and_layouts(&device);
-    let Some(mut gpu) = GpuClouds::new(
+    let Some(mut gpu) = GpuClouds::new_with_software_allowed(
         &device,
         &adapter,
         (FORMAT, false),
         &entity_layout,
         &cloud_uniform,
+        true,
     ) else {
         test_gpu::skip_or_fail("GPU clouds unsupported");
         return;
@@ -1205,19 +1208,24 @@ fn gpu_clouds_pack_post_draw_clouds_preserves_vertex_id() {
     let Some(adapter) = test_gpu::adapter() else {
         return;
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = test_gpu::optional_device_with(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let (entity_layout, cloud_layout, cloud_uniform, cloud_group) =
         make_cloud_uniform_and_layouts(&device);
-    let Some(mut gpu) = GpuClouds::new(
+    let Some(mut gpu) = GpuClouds::new_with_software_allowed(
         &device,
         &adapter,
         (FORMAT, false),
         &entity_layout,
         &cloud_uniform,
+        true,
     ) else {
         test_gpu::skip_or_fail("GPU clouds unsupported");
         return;
@@ -1800,6 +1808,7 @@ fn gpu_clouds_renderer_draw_frame_matches_cpu_fallback() {
         ])
         .current_dir(scratch.path())
         .env(RENDERER_CHILD, "1")
+        .env("SUNRISE_GPU_CLOUDS", "1")
         .env("SUNRISE_LAUNCHER_NO_SELF_UPDATE", "1")
         .env("SUNRISE_NO_AUDIO", "1")
         .env("SUNRISE_TELEMETRY_URL", "off");
@@ -1828,4 +1837,14 @@ fn gpu_clouds_renderer_draw_frame_matches_cpu_fallback() {
     print!("{stdout}");
     assert!(output.status.success(), "renderer parity child failed");
     assert!(stdout.contains("1 passed"), "child ran no test: {stdout}");
+}
+
+#[test]
+fn software_adapter_gate_defaults_off_and_honors_env_overrides() {
+    assert!(enabled_for_adapter(false, false, false, false));
+    assert!(!enabled_for_adapter(false, true, false, false));
+    assert!(!enabled_for_adapter(false, true, true, true));
+    assert!(!enabled_for_adapter(true, false, false, false));
+    assert!(enabled_for_adapter(true, false, true, false));
+    assert!(enabled_for_adapter(true, false, false, true));
 }

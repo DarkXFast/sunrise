@@ -94,22 +94,24 @@ mod tests {
         assert!(sections_holding(columns(), &HashSet::from([99])).is_empty());
     }
 
-    /// With no select in the catalog (every pack without a `sunrise:select`) a refresh asks no
-    /// mod and queues nothing. Runs in its own process: loading a game registers the game's
-    /// block keys and particle providers process-wide.
+    /// With no select in the catalog a refresh asks no mod and queues nothing.
     #[test]
     #[ignore = "daily"]
     fn refresh_with_no_select_queues_nothing() {
-        use crate::game::native_entity_refs::tests::with_client_game;
+        use crate::game::native_entity_refs::tests::with_game_role_client;
         sunrise_gameplay_common::game::in_own_process(
             "game::client_side::native_block_model_properties::tests::refresh_with_no_select_queues_nothing",
             || {
-                with_client_game(|game| {
-                    game.common.world.dirty_sections.clear();
-                    assert!(game.sync_block_model_properties().is_empty());
-                    game.refresh_block_model_properties();
-                    assert!(game.common.world.dirty_sections.is_empty());
-                });
+                with_game_role_client(
+                    crate::prepared_test_root::prepared_root(&[]),
+                    sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
+                    |game| {
+                        game.common.world.dirty_sections.clear();
+                        assert!(game.sync_block_model_properties().is_empty());
+                        game.refresh_block_model_properties();
+                        assert!(game.common.world.dirty_sections.is_empty());
+                    },
+                );
             },
         );
     }

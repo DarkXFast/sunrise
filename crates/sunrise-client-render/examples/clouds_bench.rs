@@ -212,8 +212,10 @@ fn run_bench(window: Arc<Window>) {
     let (tex_label, texture) = load_cloud_texture();
     let mode = if std::env::var_os("SUNRISE_NO_GPU_CLOUDS").is_some() {
         "cpu_fallback"
+    } else if std::env::var_os("SUNRISE_GPU_CLOUDS").is_some_and(|v| v != "0") {
+        "gpu_clouds_forced"
     } else {
-        "gpu_clouds"
+        "gpu_clouds_auto"
     };
     let white = [255u8; 16 * 16 * 4];
     let zero = [0u8; 4];

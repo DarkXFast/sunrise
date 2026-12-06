@@ -153,6 +153,7 @@ pub trait DrawContext {
     /// one installed with [`crate::MenuScreen::with_draw`].
     ///
     /// `scene.lines` and `scene.boxes` draw in scene coordinates (depth-tested against blocks/entities/particles, or over the scene with `always_on_top`), clipped to `rect`.
+    ///
     /// The scene may live too: entities standing in it (`scene.entities`, the
     /// descriptions [`entity`](Self::entity) takes, prepared and drawn by the same
     /// path, sorted with the blocks) and particles (the blocks' own animate ticks,

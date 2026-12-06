@@ -203,6 +203,16 @@ pub(crate) struct GpuClouds {
     pack_index_quads: u32,
 }
 
+/// Decide whether GPU clouds should run on an adapter given environment overrides and test opt-in.
+pub(super) fn enabled_for_adapter(
+    software: bool,
+    no_env: bool,
+    force_env: bool,
+    allow_software: bool,
+) -> bool {
+    !no_env && (!software || force_env || allow_software)
+}
+
 impl GpuClouds {
     /// Construct GPU cloud pipelines when the device supports compute, vertex storage, and indirect draws.
     #[allow(clippy::too_many_arguments)]
@@ -213,6 +223,25 @@ impl GpuClouds {
         entity_bindings: &wgpu::BindGroupLayout,
         cloud_uniform: &wgpu::Buffer,
     ) -> Option<Self> {
+        Self::new_with_software_allowed(
+            device,
+            adapter,
+            (frame_format, linear_light),
+            entity_bindings,
+            cloud_uniform,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_with_software_allowed(
+        device: &wgpu::Device,
+        adapter: &wgpu::Adapter,
+        (frame_format, linear_light): (wgpu::TextureFormat, bool),
+        entity_bindings: &wgpu::BindGroupLayout,
+        cloud_uniform: &wgpu::Buffer,
+        allow_software: bool,
+    ) -> Option<Self> {
         let downlevel = adapter.get_downlevel_capabilities().flags;
         let limits = device.limits();
         let storage_limit = legal_storage_limit(&limits);
@@ -220,13 +249,16 @@ impl GpuClouds {
             .max((INITIAL_MASK_WORDS as u64) * MASK_WORD_BYTES)
             .max(u64::from(INITIAL_WG_SLOTS) * WG_SCAN_SLOT_BYTES)
             .max(INDIRECT_BYTES);
-        if !super::animate::SpriteAnimator::compute(adapter, device)
+        let software = super::is_software(adapter.get_info().device_type);
+        let no_env = std::env::var_os("SUNRISE_NO_GPU_CLOUDS").is_some();
+        let force_env = std::env::var_os("SUNRISE_GPU_CLOUDS").is_some_and(|v| v != "0");
+        if !enabled_for_adapter(software, no_env, force_env, allow_software)
+            || !super::animate::SpriteAnimator::compute(adapter, device)
             || !downlevel.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
             || !downlevel.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
             || limits.max_storage_buffers_per_shader_stage < 4
             || limits.max_uniform_buffer_binding_size < std::mem::size_of::<CloudGpuParams>() as u64
             || storage_limit < min_initial
-            || std::env::var_os("SUNRISE_NO_GPU_CLOUDS").is_some()
         {
             return None;
         }
@@ -797,8 +829,8 @@ impl GpuClouds {
         }
 
         let face_limit = match (expand_for_pack, &self.pack_vertices) {
-            (true, Some((_, cap))) => self.faces_capacity.min(*cap),
-            _ => self.faces_capacity,
+            (true, Some((_, cap))) => self.faces_capacity.min(*cap).min(plan.max_faces),
+            _ => self.faces_capacity.min(plan.max_faces),
         };
         let off = uniform.offset();
         let params = CloudGpuParams {
