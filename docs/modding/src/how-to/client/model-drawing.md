@@ -114,6 +114,12 @@ retains the definitions, not the suppliers. Call
 resulting `ModelPart` tree for posing and drawing. Baking again and reloading
 resources reuse the definition.
 
+`BlockEntityDrawContext::model_part` shades each face by its polygon's `normal` turned by
+the posed part, as vanilla's `ModelPart.compile` does, not by the order of its corners. While the
+pose stack has only seen rigid turns and uniform scales, the normal pose stays trusted and keeps
+the length you gave it (so a shorter normal shades dimmer); once a non-uniform scale makes the
+normal pose untrusted, `transformNormal` normalizes even if later scales cancel geometrically.
+
 ## Worn humanoid equipment
 
 An item attaches one `ClientItemExtensions` Part in
