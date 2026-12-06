@@ -660,12 +660,27 @@ fn two_mods_scenes_of_the_same_id_keep_their_own_state() {
     });
 }
 
-/// A scene of blocks, lines and boxes alone draws its annotations with the blocks and
-/// keeps no state, as a scene of blocks alone does (#6045).
+/// Boot a client game from the prepared test root for daily scene annotation tests.
+fn with_prepared_client_game(
+    test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
+) {
+    let root = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::STREAMING_INPUTS,
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+        &["entity-models.json", "gameplay-facts.json"],
+    ]);
+    crate::game::server_side::native_entity_refs::tests::with_game_role_client(
+        root,
+        sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
+        test,
+    );
+}
+
+/// A scene of blocks, lines, and boxes alone draws its annotations and keeps no live state (#6045).
 #[test]
 #[ignore = "daily"]
 fn a_scene_of_blocks_lines_and_boxes_alone_keeps_no_state() {
-    crate::game::server_side::native_entity_refs::tests::with_client_game(|game| {
+    with_prepared_client_game(|game| {
         let blocks = vec![mod_api::SceneBlock::new([0, 0, 0], lit_furnace(game), None)];
         let (bare_result, bare) = draw(game, &Scene::new(blocks.clone()), view());
         assert_eq!(bare_result, Ok(()));
@@ -691,15 +706,16 @@ fn a_scene_of_blocks_lines_and_boxes_alone_keeps_no_state() {
     });
 }
 
-/// A depth-tested line is drawn inside the scene's depth pass, alongside its blocks; an
-/// `always_on_top` line is drawn after that pass, over the scene, clipped to its box (#6045).
+/// Depth-tested opaque, depth-tested translucent, and `always_on_top` lines draw in order and share identical fractional scissor bounds (#6045).
 #[test]
 #[ignore = "daily"]
 fn always_on_top_primitives_draw_over_the_scenes_depth_and_clip_to_its_box() {
-    crate::game::server_side::native_entity_refs::tests::with_client_game(|game| {
-        let (depth_argb, top_argb) = (0xFFFF_0000, 0xFF00_FF00);
+    with_prepared_client_game(|game| {
+        let (depth_argb, translucent_argb, top_argb) = (0xFFFF_0000, 0x8000_00FF, 0xFF00_FF00);
+        let rect = [10.4, 10.6, 110.4, 90.6];
         let scene = Scene::new(Vec::new()).with_lines(vec![
             SceneLine::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], depth_argb, 2.0),
+            SceneLine::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], translucent_argb, 2.0),
             SceneLine::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], top_argb, 2.0).always_on_top(true),
         ]);
         let mut batch = sunrise_client::hud::HudBatch::scratch([320, 240]);
@@ -709,7 +725,7 @@ fn always_on_top_primitives_draw_over_the_scenes_depth_and_clip_to_its_box() {
             )
             .unwrap();
         assert_eq!(
-            game.native_draw_scene(&mut batch, RECT, &prepared, &scene, view()),
+            game.native_draw_scene(&mut batch, rect, &prepared, &scene, view()),
             Ok(())
         );
         let at = |color: u32| -> Vec<usize> {
@@ -722,42 +738,70 @@ fn always_on_top_primitives_draw_over_the_scenes_depth_and_clip_to_its_box() {
                 .collect()
         };
         let depth_at = at(sunrise_client::hud_layout::abgr(depth_argb));
+        let translucent_at = at(sunrise_client::hud_layout::abgr(translucent_argb));
         let top_at = at(sunrise_client::hud_layout::abgr(top_argb));
-        assert_eq!(depth_at.len(), 6, "the depth-tested line's quad");
+        assert_eq!(depth_at.len(), 6, "the opaque depth-tested line's quad");
+        assert_eq!(
+            translucent_at.len(),
+            6,
+            "the translucent depth-tested line's quad"
+        );
         assert_eq!(top_at.len(), 6, "the always-on-top line's quad");
         let runs = batch.runs();
-        let (range, _) = runs
+        let (opaque_range, _) = runs
             .iter()
             .find(|(_, b)| matches!(b, sunrise_client::hud::Blend::Depth(_)))
-            .expect("the scene's depth pass");
+            .expect("the scene's opaque depth pass");
+        let (tr_range, _) = runs
+            .iter()
+            .find(|(_, b)| matches!(b, sunrise_client::hud::Blend::DepthTranslucent(_, false)))
+            .expect("the scene's translucent depth continuation");
         assert!(
-            (range.start as usize..range.end as usize).contains(&depth_at[0]),
-            "the depth-tested line is inside the depth pass"
+            (opaque_range.start as usize..opaque_range.end as usize).contains(&depth_at[0]),
+            "the opaque line is inside the opaque depth pass"
         );
         assert!(
-            top_at.iter().all(|&i| i as u32 >= range.end),
+            (tr_range.start as usize..tr_range.end as usize).contains(&translucent_at[0]),
+            "the translucent line follows in the depth-tested translucent pass"
+        );
+        assert!(
+            top_at.iter().all(|&i| i as u32 >= tr_range.end),
             "the always-on-top line follows the depth pass"
         );
+        for (size, zoom) in [([320, 240], 1.0), ([640, 480], 2.0)] {
+            let scissors: Vec<[u32; 4]> = runs
+                .iter()
+                .flat_map(|(range, blend)| {
+                    batch
+                        .scissored_intervals(range.clone(), *blend, size, zoom)
+                        .map(|(_, scissor)| scissor)
+                })
+                .collect();
+            assert_eq!(scissors.len(), 3, "opaque, translucent, and overlay runs");
+            assert_eq!(scissors[0], scissors[1]);
+            assert_eq!(scissors[0], scissors[2]);
+        }
         let clip = batch
             .scissors_in(top_at[0] as u32..top_at[5] as u32 + 1)
             .next()
             .unwrap()
             .1;
-        assert_eq!(clip, Some(RECT), "clipped to the scene's box");
+        assert_eq!(clip, Some(rect), "clipped to the scene's box");
     });
 }
 
-/// A stateless scene's bad lines and boxes are refused by name, and a bad view still wins
-/// over a bad primitive; nothing is drawn and no scene is kept (#6045).
+/// A stateless scene's bad lines and boxes are refused by name without drawing and `BadView` takes precedence (#6045).
 #[test]
 #[ignore = "daily"]
 fn a_stateless_scenes_bad_lines_and_boxes_are_refused_by_name_without_drawing() {
-    crate::game::server_side::native_entity_refs::tests::with_client_game(|game| {
+    with_prepared_client_game(|game| {
         let blocks = vec![mod_api::SceneBlock::new([0, 0, 0], lit_furnace(game), None)];
         let ok = Scene::new(blocks);
+        let prepare =
+            sunrise_client_gameplay::game::client_side::api_values_client::aggregates::scene_blocks;
         let draw_scene = |scene: Scene| {
             let mut batch = sunrise_client::hud::HudBatch::scratch([320, 240]);
-            let prepared = sunrise_client_gameplay::game::client_side::api_values_client::aggregates::scene_blocks(&scene.blocks).unwrap();
+            let prepared = prepare(&scene.blocks).unwrap();
             let result = game.native_draw_scene(&mut batch, RECT, &prepared, &scene, view());
             (result, batch.vertices.len())
         };
@@ -792,7 +836,7 @@ fn a_stateless_scenes_bad_lines_and_boxes_are_refused_by_name_without_drawing() 
         let bad_line = SceneLine::new([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], 0xFF, 2.0);
         let bad_scene = ok.with_lines(vec![bad_line]);
         let mut batch = sunrise_client::hud::HudBatch::scratch([320, 240]);
-        let prepared = sunrise_client_gameplay::game::client_side::api_values_client::aggregates::scene_blocks(&bad_scene.blocks).unwrap();
+        let prepared = prepare(&bad_scene.blocks).unwrap();
         let zero = SceneView::new([0.5, 0.5, 0.5], 30.0, 25.0, 0.0);
         assert_eq!(
             game.native_draw_scene(&mut batch, RECT, &prepared, &bad_scene, zero),
@@ -800,8 +844,7 @@ fn a_stateless_scenes_bad_lines_and_boxes_are_refused_by_name_without_drawing() 
         );
         assert_eq!(batch.vertices.len(), 0);
         assert_eq!(game.client.live_scenes.0.borrow().len(), 0);
-        // An overflowing `always_on_top` line alongside valid blocks refuses whole with no
-        // depth-pass vertices left behind in `batch`.
+        // An overflowing `always_on_top` line alongside valid blocks refuses whole with zero vertices left in `batch`.
         let overflowing_top = Scene::new(vec![mod_api::SceneBlock::new(
             [0, 0, 0],
             lit_furnace(game),
@@ -811,5 +854,73 @@ fn a_stateless_scenes_bad_lines_and_boxes_are_refused_by_name_without_drawing() 
             SceneLine::new([0.0, 0.0, 0.0], [f32::MAX, 0.0, 0.0], 0xFF, 2.0).always_on_top(true),
         ]);
         assert_eq!(draw_scene(overflowing_top), (Err(SceneError::BadView), 0));
+    });
+}
+
+/// An annotation projection overflow on a live scene fails with `BadView` before touching live state or frame budget (#6045).
+#[test]
+#[ignore = "daily"]
+fn a_live_scenes_annotation_projection_overflow_preserves_state_and_budget() {
+    with_prepared_client_game(|game| {
+        let blocks = vec![mod_api::SceneBlock::new([0, 0, 0], lit_furnace(game), None)];
+        let live = Scene::new(blocks.clone()).with_clock(SceneClock::new(51, 0, 0.0));
+        run(game, &live, 0..=30);
+        let particles_before = game.scene_particles("", 51);
+        assert!(!particles_before.is_empty(), "live furnace has particles");
+        let kept_before = game.client.live_scenes.0.borrow().len();
+
+        game.client.frames += 1;
+        let overflow_view = SceneView::new([0.5, 0.5, 0.5], 30.0, 25.0, 16.0);
+        let overflow_line = SceneLine::new([0.0, 0.0, 0.0], [f32::MAX, 0.0, 0.0], 0xFFFF_FFFF, 2.0);
+
+        let mut next_tick = live.clone().with_lines(vec![overflow_line]);
+        next_tick.clock.as_mut().unwrap().tick = 31;
+        assert_eq!(
+            draw(game, &next_tick, overflow_view),
+            (Err(SceneError::BadView), 0)
+        );
+        assert_eq!(game.scene_tick("", 51), Some(30), "existing tick preserved");
+        assert_eq!(
+            game.scene_particles("", 51),
+            particles_before,
+            "existing particles preserved"
+        );
+        assert_eq!(game.client.live_scenes.0.borrow().len(), kept_before);
+
+        let fresh_overflow = Scene::new(blocks.clone())
+            .with_clock(SceneClock::new(52, 0, 0.0))
+            .with_lines(vec![overflow_line]);
+        assert_eq!(
+            draw(game, &fresh_overflow, overflow_view),
+            (Err(SceneError::BadView), 0)
+        );
+        assert_eq!(game.scene_tick("", 52), None, "fresh scene not inserted");
+        assert_eq!(game.client.live_scenes.0.borrow().len(), kept_before);
+
+        // Annotation projection validation runs ahead of the mutable scene-table borrow.
+        {
+            let _held = game.client.live_scenes.0.borrow_mut();
+            assert_eq!(
+                draw(game, &next_tick, overflow_view),
+                (Err(SceneError::BadView), 0)
+            );
+        }
+
+        // All four animating budget slots remain available on retry in the same frame.
+        let retry_line = SceneLine::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFFFF_FFFF, 2.0);
+        let mut retry_existing = live.with_lines(vec![retry_line]);
+        retry_existing.clock.as_mut().unwrap().tick = 31;
+        assert_eq!(draw(game, &retry_existing, overflow_view).0, Ok(()));
+        assert_eq!(game.scene_tick("", 51), Some(31));
+        for id in 61..64 {
+            let other = Scene::new(blocks.clone())
+                .with_clock(SceneClock::new(id, 0, 0.0))
+                .with_lines(vec![retry_line]);
+            assert_eq!(
+                draw(game, &other, overflow_view).0,
+                Ok(()),
+                "budget slot {id}"
+            );
+        }
     });
 }

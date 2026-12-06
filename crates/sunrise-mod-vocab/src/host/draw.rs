@@ -152,13 +152,7 @@ pub trait DrawContext {
     /// the order drawn. Draw it from a client screen callback such as
     /// one installed with [`crate::MenuScreen::with_draw`].
     ///
-    /// `scene.lines` and `scene.boxes` are drawn in the scene's own coordinates,
-    /// depth-tested against its blocks, block entities, entities and particles, so
-    /// an annotation behind a block is occluded by it: a line as a screen-space quad
-    /// `width` GUI pixels across, a filled box as its six faces, an outline box as
-    /// its twelve edges. A primitive with `always_on_top` is drawn over the scene
-    /// instead (an X-ray highlight), still clipped to the box.
-    ///
+    /// `scene.lines` and `scene.boxes` draw in scene coordinates (depth-tested against blocks/entities/particles, or over the scene with `always_on_top`), clipped to `rect`.
     /// The scene may live too: entities standing in it (`scene.entities`, the
     /// descriptions [`entity`](Self::entity) takes, prepared and drawn by the same
     /// path, sorted with the blocks) and particles (the blocks' own animate ticks,

@@ -24,6 +24,7 @@ pub(in crate::game) struct ProjectedQuad {
     pub(in crate::game) corners: [[f32; 3]; 4],
     pub(in crate::game) uv: [[f32; 2]; 4],
     pub(in crate::game) color: u32,
+    pub(in crate::game) translucent: bool,
 }
 
 pub(in crate::game) struct SceneQuad {
@@ -35,6 +36,8 @@ pub(in crate::game) struct SceneQuad {
     /// entity marks for culling as `entity.wgsl` does (`CULL_BACK`,
     /// `SHADED_CULL_W`). Other quads draw both sides, as in the world.
     pub(in crate::game) cull: bool,
+    /// True when the quad draws after opaque depth writes in the translucent depth-tested pass.
+    pub(in crate::game) translucent: bool,
 }
 
 /// The GUI transform of `view` in the box `rect` (x0, y0, x1, y1): the view's
@@ -107,9 +110,7 @@ pub(in crate::game::client_side) fn valid_scale(scale: f32) -> bool {
     scale.is_finite() && scale > 0.0
 }
 
-/// Whether `rect` and `view` are drawable: a finite box and centre, a finite turn,
-/// and a finite positive `scale`. Checked before a scene's lines and boxes, so a
-/// bad view is `BadView` before anything else, as `SceneError` promises.
+/// Whether `rect` and `view` are finite with a positive `scale`; checked before lines and boxes so `BadView` wins first.
 pub(in crate::game::client_side) fn valid_view(rect: [f32; 4], view: SceneView) -> bool {
     rect.iter().chain(&view.center).all(|v| v.is_finite())
         && view.yaw.is_finite()
@@ -117,8 +118,7 @@ pub(in crate::game::client_side) fn valid_view(rect: [f32; 4], view: SceneView) 
         && valid_scale(view.scale)
 }
 
-/// The twelve edges of the box `[min, max]`, in the scene's coordinates: four along
-/// each axis. `min` lies at or below `max` on every axis (the caller validates it).
+/// The twelve edges of `[min, max]` in scene coordinates (four per axis, validated `min <= max`).
 pub(in crate::game) fn box_edges(min: [f32; 3], max: [f32; 3]) -> [[[f32; 3]; 2]; 12] {
     let [x0, y0, z0] = min;
     let [x1, y1, z1] = max;
@@ -142,10 +142,7 @@ pub(in crate::game) fn box_edges(min: [f32; 3], max: [f32; 3]) -> [[[f32; 3]; 2]
     ]
 }
 
-/// The six faces of the box `[min, max]` as scene quads with `uv` (a solid colour):
-/// outward normals but drawn both sides (`cull: false`) and flat, unshaded, in `argb`,
-/// so a translucent box tints evenly and both visible faces show. `min` lies at or
-/// below `max` on every axis (the caller validates it).
+/// Six flat, unshaded, double-sided quads for `[min, max]` sampled at `uv` in ABGR `argb` (validated `min <= max`).
 pub(in crate::game) fn box_faces(
     min: [f32; 3],
     max: [f32; 3],
@@ -155,12 +152,14 @@ pub(in crate::game) fn box_faces(
     let [x0, y0, z0] = min;
     let [x1, y1, z1] = max;
     let color = abgr(argb);
+    let translucent = (argb >> 24) < 0xFF;
     let face = |corners: [[f32; 3]; 4], normal: Vec3| SceneQuad {
         corners: corners.map(Vec3::from_array),
         uv,
         color,
         normal,
         cull: false,
+        translucent,
     };
     [
         face(
@@ -190,11 +189,7 @@ pub(in crate::game) fn box_faces(
     ]
 }
 
-/// The screen-space quad of the line `p0`→`p1` (already in GUI space), `width` pixels
-/// across, in ABGR `color` textured by `uv`: perpendicular to the line in screen XY,
-/// each corner keeping its end's depth. `Ok(None)` when the ends coincide in screen XY
-/// (a zero-length line, or one along the view axis): it has no width to draw. `Err(())`
-/// when the projected length, extruded corners, or mean depth do not stay finite.
+/// Screen-space quad of `p0`->`p1` (`width` px wide, per-end depth): `Ok(None)` if degenerate in XY, `Err(())` if non-finite.
 pub(in crate::game) fn line_quad(
     p0: Vec3,
     p1: Vec3,
@@ -228,11 +223,11 @@ pub(in crate::game) fn line_quad(
         corners: corners.map(|v| v.to_array()),
         uv,
         color,
+        translucent: (color >> 24) < 0xFF,
     }))
 }
 
-/// Project one line of `from`→`to` through `m` into `out`, or `None` when its ends
-/// or extruded quad don't stay finite (the caller refuses the whole scene).
+/// Project `from`->`to` through `m` into `out`, returning `None` if endpoints or extruded corners overflow.
 fn project_one_line(
     out: &mut Vec<ProjectedQuad>,
     m: Mat4,
@@ -260,32 +255,66 @@ fn project_one_line(
     Some(())
 }
 
+/// Projected scene annotations partitioned into depth-tested opaque, depth-tested translucent, and overlay quads.
+#[derive(Default)]
+pub(in crate::game) struct ProjectedAnnotations {
+    pub(in crate::game) opaque: Vec<ProjectedQuad>,
+    pub(in crate::game) translucent: Vec<ProjectedQuad>,
+    pub(in crate::game) top: Vec<ProjectedQuad>,
+}
+
+/// Projected scene geometry partitioned into depth-tested opaque, depth-tested translucent, and overlay passes.
+pub(in crate::game) struct ProjectedScene {
+    pub(in crate::game) opaque: Vec<ProjectedQuad>,
+    pub(in crate::game) translucent: Vec<ProjectedQuad>,
+    pub(in crate::game) top: Vec<ProjectedQuad>,
+}
+
+/// Project `lines` and `boxes` through `m` into opaque, translucent, and overlay buckets, or `None` on overflow.
+pub(in crate::game) fn project_annotations(
+    lines: &[SceneLine],
+    boxes: &[SceneBox],
+    m: Mat4,
+    white: [[f32; 2]; 4],
+) -> Option<ProjectedAnnotations> {
+    let mut out = ProjectedAnnotations::default();
+    for b in boxes {
+        let dst = if b.always_on_top {
+            &mut out.top
+        } else if (b.argb >> 24) < 0xFF {
+            &mut out.translucent
+        } else {
+            &mut out.opaque
+        };
+        if b.outline {
+            for [from, to] in box_edges(b.min, b.max) {
+                project_one_line(dst, m, from, to, b.argb, b.width, white)?;
+            }
+        } else {
+            project_quads_into(dst, box_faces(b.min, b.max, b.argb, white), m)?;
+        }
+    }
+    for line in lines {
+        let dst = if line.always_on_top {
+            &mut out.top
+        } else if (line.argb >> 24) < 0xFF {
+            &mut out.translucent
+        } else {
+            &mut out.opaque
+        };
+        project_one_line(dst, m, line.from, line.to, line.argb, line.width, white)?;
+    }
+    Some(out)
+}
+
 impl ClientGame<'_> {
-    /// Draws `blocks`, a scene of block states at positions of its own (not
-    /// the world's), into the box `rect` (x0, y0, x1, y1, GUI pixels) of a
-    /// screen's `batch`, seen as `view` says: Create's Ponder scenes. Each
-    /// block is drawn with its model, full bright and shaded by face, a face
-    /// against a solid neighbour in the scene left out; a block with an
-    /// `entity` (a mod's) is drawn by `native_block_entity_submit` as in the
-    /// world too, its `spin` parts turning with the game time. What lies
-    /// outside the box is cut off, and the scene has a depth of its own, so
-    /// it never covers the screen's other drawing or is covered by it but in
-    /// the order drawn. `lines` and `boxes` are drawn in the scene's own
-    /// coordinates and share that depth, so an annotation behind a block is
-    /// occluded by it; the ones with `always_on_top` are drawn over the scene
-    /// instead, clipped to the box. `extra` adds quads in the scene's
-    /// coordinates before the scene is seen and sorted (a living scene's
-    /// entities and particles, `native_scene_live`); a scene of blocks, lines
-    /// and boxes alone passes none. Nothing is drawn when `rect` or `view`
-    /// isn't drawable or a quad or line seen through the view isn't finite.
-    /// API 422.
+    /// Draw scene `blocks`, `extra` quads, and pre-projected `annotations` into `rect` under `view` using an isolated depth pass (opaque then translucent) and a shared clip. API 422.
     pub(in crate::game::client_side) fn draw_scene_quads(
         &self,
         batch: &mut HudBatch,
         rect: [f32; 4],
         blocks: &[SceneBlock<'_>],
-        lines: &[SceneLine],
-        boxes: &[SceneBox],
+        annotations: ProjectedAnnotations,
         view: SceneView,
         clock: Option<(i64, f32, f64)>,
         extra: impl FnOnce(&mut Vec<SceneQuad>, &mod_api::WorldRenderView<'_>),
@@ -345,13 +374,10 @@ impl ClientGame<'_> {
                 {
                     continue;
                 }
-                let Some(sprite) = self
-                    .client
-                    .client_pack
-                    .layer_names
-                    .get(&face.layer)
-                    .and_then(|name| self.client.gui.atlas.sprites.get(name))
-                else {
+                let Some(name) = self.client.client_pack.layer_names.get(&face.layer) else {
+                    continue;
+                };
+                let Some(sprite) = self.client.gui.atlas.sprites.get(name) else {
                     continue;
                 };
                 let [nx, ny, nz] = step(face.quad.facing);
@@ -374,6 +400,8 @@ impl ClientGame<'_> {
                     color,
                     normal,
                     cull: true,
+                    translucent: face.translucent
+                        || self.client.gui.atlas.translucent.contains(name),
                 });
             }
             if let Some(entity) = block.entity {
@@ -407,69 +435,63 @@ impl ClientGame<'_> {
                     // `entity.wgsl`: |w| >= 0.5 is shaded by the normal; smaller
                     // keeps the colour baked in (quads, cubes, items, text).
                     let unbaked = w.unsigned_abs() >= 64;
+                    let color = if unbaked {
+                        shaded(q[0].color, face_shade(normal))
+                    } else {
+                        q[0].color
+                    };
                     quads.push(SceneQuad {
                         corners,
                         uv: q.each_ref().map(|v| v.uv),
-                        color: if unbaked {
-                            shaded(q[0].color, face_shade(normal))
-                        } else {
-                            q[0].color
-                        },
+                        color,
                         normal,
                         cull: sunrise_client_render::mesher::culls_back_faces(w),
+                        translucent: (color >> 24) < 0xFF,
                     });
                 }
             }
         }
         extra(&mut quads, &render_view);
         let m = scene_matrix(rect, view);
-        let (seen, top) = if lines.is_empty() && boxes.is_empty() {
-            (
-                project_quads(quads, m).ok_or(mod_api::SceneError::BadView)?,
-                Vec::new(),
-            )
-        } else {
-            let white = [self.client.gui.atlas.white_uv(); 4];
-            project_scene(quads, lines, boxes, m, white).ok_or(mod_api::SceneError::BadView)?
-        };
-        let start = batch.vertices.len();
-        for face in seen {
+        let projected = compose_scene(quads, annotations, m).ok_or(mod_api::SceneError::BadView)?;
+        let scene_start = batch.vertices.len();
+        for face in projected.opaque {
             batch.quad_3d(face.corners, face.uv, face.color);
         }
-        batch.depth_since(start, rect);
-        if !top.is_empty() {
-            let top_start = batch.vertices.len();
-            for face in top {
-                // No depth to test: drawn over the scene, in submission order.
+        let translucent_start = batch.vertices.len();
+        for face in projected.translucent {
+            batch.quad_3d(face.corners, face.uv, face.color);
+        }
+        batch.depth_scene_since(scene_start, translucent_start);
+        if !projected.top.is_empty() {
+            for face in projected.top {
+                // No depth to test: drawn over the scene as far-to-near sorted quads.
                 batch.quad_3d(
                     face.corners.map(|[x, y, _]| [x, y, 0.0]),
                     face.uv,
                     face.color,
                 );
             }
-            batch.clip_since(top_start, rect[0], rect[1], rect[2], rect[3]);
         }
+        batch.clip_since(scene_start, rect[0], rect[1], rect[2], rect[3]);
         Ok(())
     }
 }
 
-/// Project `quads` through `m`, dropping culled back-faces and refusing the whole
-/// set (`None`) when any corner or mean depth does not stay finite. Uses
-/// `Vec::into_iter().filter().map().collect()` so the standard library reuses `quads`'s
-/// allocation in place (`size_of::<ProjectedQuad>() <= size_of::<SceneQuad>()`).
-/// Does not sort; callers sort once after all primitives for a pass are projected.
+/// Project `quads` through `m` in place (`size_of::<ProjectedQuad>() <= size_of::<SceneQuad>()`), dropping culled back-faces and refusing any non-finite result.
 fn project_quads_unsorted(quads: Vec<SceneQuad>, m: Mat4) -> Option<Vec<ProjectedQuad>> {
     let seen: Vec<ProjectedQuad> = quads
         .into_iter()
         .filter(|q| !q.cull || m.transform_vector3(q.normal).z > 0.0)
         .map(|q| {
             let p = q.corners.map(|c| m.transform_point3(c));
-            let depth = p.iter().map(|v| v.z).sum::<f32>() / 4.0;
+            let depth = (p.iter().map(|v| f64::from(v.z)).sum::<f64>() * 0.25) as f32;
             ProjectedQuad {
                 depth,
                 corners: p.map(|v| v.to_array()),
                 uv: q.uv,
                 color: q.color,
+                translucent: q.translucent,
             }
         })
         .collect();
@@ -479,8 +501,7 @@ fn project_quads_unsorted(quads: Vec<SceneQuad>, m: Mat4) -> Option<Vec<Projecte
     seen.iter().all(finite).then_some(seen)
 }
 
-/// Project `quads` through `m` and append them into `out`, dropping culled back-faces
-/// and refusing the whole set (`None`) when any corner or mean depth does not stay finite.
+/// Project `quads` through `m` into `out`, dropping culled back-faces and refusing any non-finite corner or mean depth.
 fn project_quads_into(
     out: &mut Vec<ProjectedQuad>,
     quads: impl IntoIterator<Item = SceneQuad>,
@@ -489,7 +510,7 @@ fn project_quads_into(
     for q in quads {
         if !q.cull || m.transform_vector3(q.normal).z > 0.0 {
             let p = q.corners.map(|c| m.transform_point3(c));
-            let depth = p.iter().map(|v| v.z).sum::<f32>() / 4.0;
+            let depth = (p.iter().map(|v| f64::from(v.z)).sum::<f64>() * 0.25) as f32;
             if !depth.is_finite() || !p.iter().all(|v| v.is_finite()) {
                 return None;
             }
@@ -498,15 +519,14 @@ fn project_quads_into(
                 corners: p.map(|v| v.to_array()),
                 uv: q.uv,
                 color: q.color,
+                translucent: q.translucent,
             });
         }
     }
     Some(())
 }
 
-/// `quads` seen through `m`: the faces turned away dropped (those that cull), the rest far to
-/// near, for the faces that let others show through. None when a quad does not stay finite:
-/// a mod's view or position may overflow, and nothing may be drawn then.
+/// Project `quads` through `m`, drop culled back-faces, and sort far-to-near, or return `None` if any quad overflows.
 pub(in crate::game::client_side) fn project_quads(
     quads: Vec<SceneQuad>,
     m: Mat4,
@@ -516,50 +536,57 @@ pub(in crate::game::client_side) fn project_quads(
     Some(seen)
 }
 
-/// Project a scene's quads, lines and boxes through `m` into the far-to-near sorted
-/// depth-tested pass and (when any `always_on_top` annotations are present) the
-/// far-to-near sorted overlay pass. Returns `None` if any primitive does not stay
-/// finite, so the caller refuses the whole scene before touching the HUD batch.
-///
-/// Sorts the depth pass once (both on the zero-annotation legacy path and when
-/// annotations are present) and the overlay pass at most once.
+/// Project `quads` through `m`, merge pre-projected `annotations`, and sort opaque, translucent, and overlay passes far-to-near.
+pub(in crate::game) fn compose_scene(
+    quads: Vec<SceneQuad>,
+    mut annotations: ProjectedAnnotations,
+    m: Mat4,
+) -> Option<ProjectedScene> {
+    let mut opaque = project_quads_unsorted(quads, m)?;
+    let mut translucent = Vec::new();
+    if opaque.iter().any(|q| q.translucent) {
+        let mut kept = Vec::with_capacity(opaque.len());
+        for q in opaque {
+            if q.translucent {
+                translucent.push(q);
+            } else {
+                kept.push(q);
+            }
+        }
+        opaque = kept;
+    }
+    opaque.append(&mut annotations.opaque);
+    if translucent.is_empty() {
+        translucent = annotations.translucent;
+    } else {
+        translucent.append(&mut annotations.translucent);
+    }
+    let mut top = annotations.top;
+    opaque.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    if !translucent.is_empty() {
+        translucent.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    }
+    if !top.is_empty() {
+        top.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    }
+    Some(ProjectedScene {
+        opaque,
+        translucent,
+        top,
+    })
+}
+
+/// Project scene `quads`, `lines`, and `boxes` through `m` into far-to-near sorted opaque, translucent, and overlay passes, or `None` on overflow.
+#[cfg(test)]
 pub(in crate::game) fn project_scene(
     quads: Vec<SceneQuad>,
     lines: &[SceneLine],
     boxes: &[SceneBox],
     m: Mat4,
     white: [[f32; 2]; 4],
-) -> Option<(Vec<ProjectedQuad>, Vec<ProjectedQuad>)> {
-    if lines.is_empty() && boxes.is_empty() {
-        return Some((project_quads(quads, m)?, Vec::new()));
-    }
-    let mut seen = project_quads_unsorted(quads, m)?;
-    // Project depth-tested and `always_on_top` annotations before returning so an
-    // overflowing overlay annotation still refuses the whole scene cleanly.
-    let mut top = Vec::new();
-    for b in boxes {
-        let dst = if b.always_on_top { &mut top } else { &mut seen };
-        if b.outline {
-            for [from, to] in box_edges(b.min, b.max) {
-                project_one_line(dst, m, from, to, b.argb, b.width, white)?;
-            }
-        } else {
-            project_quads_into(dst, box_faces(b.min, b.max, b.argb, white), m)?;
-        }
-    }
-    for line in lines {
-        let dst = if line.always_on_top {
-            &mut top
-        } else {
-            &mut seen
-        };
-        project_one_line(dst, m, line.from, line.to, line.argb, line.width, white)?;
-    }
-    seen.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    if !top.is_empty() {
-        top.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    }
-    Some((seen, top))
+) -> Option<ProjectedScene> {
+    let annotations = project_annotations(lines, boxes, m, white)?;
+    compose_scene(quads, annotations, m)
 }
 
 #[cfg(test)]
@@ -631,6 +658,7 @@ mod tests {
             color,
             normal,
             cull,
+            translucent: false,
         }
     }
 
@@ -689,8 +717,7 @@ mod tests {
         [[0.5, 0.5]; 4]
     }
 
-    /// A line projects to a screen-space quad `width` pixels across, perpendicular to
-    /// it in screen XY, each corner keeping its end's depth; its depth is the ends' mean.
+    /// A line extrudes a `width`-pixel screen-space quad perpendicular to its XY projection with per-end depth and mean sort depth.
     #[test]
     fn a_line_extrudes_a_width_pixel_quad_perpendicular_to_its_projection() {
         let q = line_quad(
@@ -714,11 +741,12 @@ mod tests {
         );
         assert_eq!(q.depth, 5.0, "the ends' mean depth");
         assert_eq!(q.color, abgr(0x8011_2233));
+        assert!(q.translucent);
         // A vertical line extrudes horizontally.
         let v = line_quad(
             Vec3::new(20.0, 10.0, 0.0),
             Vec3::new(20.0, 14.0, 0.0),
-            0xFF_FFFF,
+            0xFFFF_FFFF,
             4.0,
             white(),
         )
@@ -728,10 +756,10 @@ mod tests {
         assert_eq!(v.corners[1], [22.0, 14.0, 0.0]);
         assert_eq!(v.corners[2], [18.0, 14.0, 0.0]);
         assert_eq!(v.corners[3], [18.0, 10.0, 0.0]);
+        assert!(!v.translucent);
     }
 
-    /// A line whose ends project to the same screen point (zero length, or along the
-    /// view axis) has no width to draw: nothing, and no NaN.
+    /// A line whose ends project to the same screen point draws nothing and produces no NaN.
     #[test]
     fn a_line_that_projects_to_a_point_draws_nothing() {
         let uv = white();
@@ -745,8 +773,7 @@ mod tests {
         }
     }
 
-    /// A line keeps its ends' depth, so one behind a scene face has smaller z and one
-    /// in front larger: the depth pass draws them far to near.
+    /// A line preserves endpoint depths so behind-face lines sort farther and front lines sort nearer.
     #[test]
     fn a_line_keeps_the_depth_of_its_ends() {
         let uv = white();
@@ -783,14 +810,17 @@ mod tests {
         assert_eq!(extreme.depth, f32::MAX);
     }
 
-    /// A filled box makes its six axis-aligned faces, in `argb` as ABGR, drawing both
-    /// sides, and uses exactly the box's eight corners.
+    /// A filled box builds six unculled axis-aligned faces in ABGR using the box's eight corners.
     #[test]
     fn a_filled_box_makes_its_six_faces() {
         let faces = box_faces([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], 0x8011_2233, white());
         assert_eq!(faces.len(), 6);
         let color = abgr(0x8011_2233);
-        assert!(faces.iter().all(|f| f.color == color && !f.cull));
+        assert!(
+            faces
+                .iter()
+                .all(|f| f.color == color && !f.cull && f.translucent)
+        );
         let mut corners: Vec<[f32; 3]> = faces
             .iter()
             .flat_map(|f| f.corners.map(|c| c.to_array()))
@@ -809,8 +839,7 @@ mod tests {
         assert_eq!(corners, expected);
     }
 
-    /// An outline box makes its twelve edges: four along each axis, every edge between
-    /// two of the box's corners.
+    /// An outline box builds twelve edges, four along each axis, connecting the box's eight corners.
     #[test]
     fn an_outline_box_makes_twelve_edges() {
         let min = [1.0, 2.0, 3.0];
@@ -837,8 +866,7 @@ mod tests {
         assert_eq!(axis, [4, 4, 4], "four edges along each axis");
     }
 
-    /// With zero annotations, `project_scene` produces the exact same far-to-near
-    /// stable order as `project_quads` and an empty overlay pass.
+    /// With zero annotations, `project_scene` matches `project_quads`'s far-to-near order with empty translucent and overlay passes.
     #[test]
     fn project_scene_zero_annotations_matches_project_quads_depth_order() {
         let towards = Vec3::Z;
@@ -853,20 +881,26 @@ mod tests {
             ]
         };
         let baseline = project_quads(make_quads(), Mat4::IDENTITY).unwrap();
-        let (seen, top) = project_scene(make_quads(), &[], &[], Mat4::IDENTITY, white()).unwrap();
-        assert!(top.is_empty(), "zero annotations emit no overlay pass");
+        let projected = project_scene(make_quads(), &[], &[], Mat4::IDENTITY, white()).unwrap();
+        assert!(projected.translucent.is_empty());
+        assert!(
+            projected.top.is_empty(),
+            "zero annotations emit no overlay pass"
+        );
         let baseline_summary: Vec<_> = baseline.iter().map(|q| (q.color, q.depth)).collect();
-        let seen_summary: Vec<_> = seen.iter().map(|q| (q.color, q.depth)).collect();
+        let seen_summary: Vec<_> = projected
+            .opaque
+            .iter()
+            .map(|q| (q.color, q.depth))
+            .collect();
         assert_eq!(seen_summary, baseline_summary);
         assert_eq!(
-            seen.iter().map(|q| q.color).collect::<Vec<_>>(),
+            projected.opaque.iter().map(|q| q.color).collect::<Vec<_>>(),
             [5, 1, 3, 2]
         );
     }
 
-    /// `project_scene` sorts quads, filled/outline boxes, and lines far-to-near in a
-    /// single depth pass (preserving stable tie-breaking at equal depth) and sorts
-    /// `always_on_top` annotations far-to-near in the separate overlay pass.
+    /// `project_scene` sorts opaque, translucent, and overlay passes far-to-near with stable equal-depth tie-breaking.
     #[test]
     fn project_scene_sorts_quads_boxes_and_lines_far_to_near_stably() {
         let towards = Vec3::Z;
@@ -882,6 +916,7 @@ mod tests {
         let behind_line_argb = 0xFFAA_0001;
         let tied_line_argb = 0xFFAA_0002;
         let front_line_argb = 0xFFAA_0003;
+        let translucent_line_argb = 0x80AA_0004;
         let top_near_argb = 0xFFBB_0001;
         let top_far_argb = 0xFFBB_0002;
         let top_mid_argb = 0xFFBB_0003;
@@ -889,6 +924,7 @@ mod tests {
             SceneLine::new([0.0, 0.0, 9.5], [1.0, 0.0, 9.5], front_line_argb, 2.0),
             SceneLine::new([0.0, 0.0, 5.0], [1.0, 0.0, 5.0], tied_line_argb, 2.0),
             SceneLine::new([0.0, 0.0, 0.5], [1.0, 0.0, 0.5], behind_line_argb, 2.0),
+            SceneLine::new([0.0, 0.0, 6.0], [1.0, 0.0, 6.0], translucent_line_argb, 2.0),
             SceneLine::new([0.0, 0.0, 7.0], [1.0, 0.0, 7.0], top_near_argb, 2.0)
                 .always_on_top(true),
             SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], top_far_argb, 2.0).always_on_top(true),
@@ -899,79 +935,130 @@ mod tests {
             // `always_on_top` filled box at z = 4.0 sits between top_far (1.0) and top_near (7.0).
             SceneBox::filled([0.0, 0.0, 4.0], [1.0, 1.0, 4.0], top_mid_argb).always_on_top(true),
         ];
-        let (seen, top) = project_scene(quads, &lines, &boxes, Mat4::IDENTITY, white()).unwrap();
+        let projected = project_scene(quads, &lines, &boxes, Mat4::IDENTITY, white()).unwrap();
         assert!(
-            seen.windows(2)
+            projected
+                .opaque
+                .windows(2)
                 .all(|w| w[0].depth.total_cmp(&w[1].depth).is_le()),
-            "depth pass must be sorted far-to-near"
+            "opaque depth pass must be sorted far-to-near"
         );
-        let depth_box_color = abgr(depth_box_argb);
-        let mut expected_seen = vec![
+        let expected_opaque = vec![
             abgr(behind_line_argb), // z = 0.5
             50,                     // z = 2.0
+            10,                     // z = 5.0 (quad 1)
+            30,                     // z = 5.0 (quad 2, stable after quad 1)
+            abgr(tied_line_argb),   // z = 5.0 (line, stable after quads)
+            20,                     // z = 8.0
+            abgr(front_line_argb),  // z = 9.5
         ];
-        expected_seen.extend([depth_box_color; 6]); // z = 3.5
-        expected_seen.extend([
-            10,                    // z = 5.0 (quad 1)
-            30,                    // z = 5.0 (quad 2, stable after quad 1)
-            abgr(tied_line_argb),  // z = 5.0 (line, stable after quads)
-            20,                    // z = 8.0
-            abgr(front_line_argb), // z = 9.5
-        ]);
-        let actual_seen: Vec<_> = seen.iter().map(|q| q.color).collect();
-        assert_eq!(actual_seen, expected_seen);
+        let actual_opaque: Vec<_> = projected.opaque.iter().map(|q| q.color).collect();
+        assert_eq!(actual_opaque, expected_opaque);
 
         assert!(
-            top.windows(2)
+            projected
+                .translucent
+                .windows(2)
+                .all(|w| w[0].depth.total_cmp(&w[1].depth).is_le()),
+            "translucent depth pass must be sorted far-to-near"
+        );
+        let mut expected_translucent = vec![abgr(depth_box_argb); 6]; // z = 3.5
+        expected_translucent.push(abgr(translucent_line_argb)); // z = 6.0
+        let actual_translucent: Vec<_> = projected.translucent.iter().map(|q| q.color).collect();
+        assert_eq!(actual_translucent, expected_translucent);
+
+        assert!(
+            projected
+                .top
+                .windows(2)
                 .all(|w| w[0].depth.total_cmp(&w[1].depth).is_le()),
             "overlay pass must be sorted far-to-near"
         );
         let mut expected_top = vec![abgr(top_far_argb)]; // z = 1.0
         expected_top.extend([abgr(top_mid_argb); 6]); // z = 4.0
         expected_top.push(abgr(top_near_argb)); // z = 7.0
-        let actual_top: Vec<_> = top.iter().map(|q| q.color).collect();
+        let actual_top: Vec<_> = projected.top.iter().map(|q| q.color).collect();
         assert_eq!(actual_top, expected_top);
     }
 
-    /// `project_scene` splits the depth-tested primitives from the always-on-top
-    /// ones: a depth-tested line and box (filled and outline) join the depth pass,
-    /// while the `always_on_top` line and boxes join the overlay pass. A turned view
-    /// keeps every edge's screen extent (an untilted axis view would make the
-    /// view-axis edges points).
+    /// `project_scene` routes opaque depth-tested, translucent depth-tested, and `always_on_top` annotations into their respective passes.
     #[test]
     fn project_scene_separates_always_on_top_from_depth_tested() {
         let m = Mat4::from_rotation_y(0.3) * Mat4::from_rotation_x(0.4);
         let lines = [
-            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFF, 2.0),
-            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFF, 2.0).always_on_top(true),
+            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFFFF_FFFF, 2.0),
+            SceneLine::new([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], 0xFFFF_FFFF, 2.0).always_on_top(true),
         ];
         let boxes = [
-            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF, 1.0),
-            SceneBox::filled([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF),
-            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF, 1.0).always_on_top(true),
-            SceneBox::filled([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFF).always_on_top(true),
+            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFFFF_FFFF, 1.0),
+            SceneBox::filled([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0x80FF_FFFF),
+            SceneBox::outline([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0xFFFF_FFFF, 1.0)
+                .always_on_top(true),
+            SceneBox::filled([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0x80FF_FFFF).always_on_top(true),
         ];
-        let (depth, top) = project_scene(Vec::new(), &lines, &boxes, m, white()).unwrap();
+        let projected = project_scene(Vec::new(), &lines, &boxes, m, white()).unwrap();
         assert_eq!(
-            depth.len(),
-            1 + 12 + 6,
-            "one line, one outline box's edges, and one filled box's faces"
+            projected.opaque.len(),
+            1 + 12,
+            "one opaque line and one opaque outline box"
         );
         assert_eq!(
-            top.len(),
+            projected.translucent.len(),
+            6,
+            "one translucent filled box's six faces"
+        );
+        assert_eq!(
+            projected.top.len(),
             1 + 12 + 6,
             "the always-on-top line, outline box, and filled box"
         );
     }
 
-    /// Any quad, box, or line whose ends don't stay finite (including `always_on_top`
-    /// annotations) refuses the whole scene, so nothing partial is drawn; a degenerate
-    /// line is merely skipped.
+    /// A translucent line whose mean depth is behind an opaque face still routes to `translucent` so opaque depth draws first.
+    #[test]
+    fn translucent_annotation_crossing_opaque_face_sorts_into_translucent_pass() {
+        let opaque_face = quad(0.0, 0xFFFF_0000, Vec3::Z, false);
+        let crossing = SceneLine::new([0.0, 0.0, 2.0], [4.0, 0.0, -6.0], 0x8000_FF00, 2.0);
+        let projected =
+            project_scene(vec![opaque_face], &[crossing], &[], Mat4::IDENTITY, white()).unwrap();
+        assert_eq!(projected.opaque.len(), 1);
+        assert_eq!(projected.translucent.len(), 1);
+        assert!(projected.translucent[0].depth < projected.opaque[0].depth);
+        assert_eq!(projected.translucent[0].color, abgr(0x8000_FF00));
+    }
+
+    /// Extreme finite depths (`+2e38` to `-2e38`) survive `project_scene` and normalize cleanly in `HudBatch::depth_scene_since` without NaN.
+    #[test]
+    fn extreme_finite_annotation_depths_normalize_without_nan() {
+        let mid = quad(0.0, 0xFFFF_0000, Vec3::Z, false);
+        let extreme = SceneLine::new([0.0, 0.0, 2e38], [4.0, 0.0, -2e38], 0x8000_FF00, 2.0);
+        let projected = project_scene(vec![mid], &[extreme], &[], Mat4::IDENTITY, white()).unwrap();
+        let mut batch = HudBatch::scratch([320, 240]);
+        for face in projected.opaque {
+            batch.quad_3d(face.corners, face.uv, face.color);
+        }
+        let translucent = batch.vertices.len();
+        for face in projected.translucent {
+            batch.quad_3d(face.corners, face.uv, face.color);
+        }
+        batch.depth_scene_since(0, translucent);
+        assert!(
+            batch
+                .vertices
+                .iter()
+                .all(|v| v.depth.is_finite() && (0.0..=1.0).contains(&v.depth))
+        );
+        assert_eq!(batch.vertices[0].depth, 0.5);
+        assert_eq!(batch.vertices[6].depth, 0.0);
+        assert_eq!(batch.vertices[7].depth, 1.0);
+    }
+
+    /// Any non-finite or overflowing quad, box, or line refuses the whole scene while degenerate zero-length lines are skipped.
     #[test]
     fn project_scene_refuses_non_finite_primitives_whole() {
         let mut turned = Mat4::IDENTITY;
         turned.x_axis.x = f32::MAX;
-        let overflowing = SceneLine::new([0.0, 0.0, 0.0], [f32::MAX, 0.0, 0.0], 0xFF, 2.0);
+        let overflowing = SceneLine::new([0.0, 0.0, 0.0], [f32::MAX, 0.0, 0.0], 0xFFFF_FFFF, 2.0);
         assert!(project_scene(Vec::new(), &[overflowing], &[], turned, white()).is_none());
         // An overflowing `always_on_top` line or box also refuses the whole scene.
         let overflowing_top = overflowing.always_on_top(true);
@@ -985,8 +1072,8 @@ mod tests {
             )
             .is_none()
         );
-        let overflowing_box =
-            SceneBox::filled([0.0, 0.0, 0.0], [f32::MAX, 1.0, 1.0], 0xFF).always_on_top(true);
+        let overflowing_box = SceneBox::filled([0.0, 0.0, 0.0], [f32::MAX, 1.0, 1.0], 0xFFFF_FFFF)
+            .always_on_top(true);
         assert!(
             project_scene(
                 vec![quad(0.0, 1, Vec3::Z, false)],
@@ -998,14 +1085,20 @@ mod tests {
             .is_none()
         );
         // Finite ends whose width extrusion overflows must refuse, not drop silently.
-        let wide = SceneLine::new([0.0, f32::MAX, 0.0], [1.0, f32::MAX, 0.0], 0xFF, f32::MAX);
+        let wide = SceneLine::new(
+            [0.0, f32::MAX, 0.0],
+            [1.0, f32::MAX, 0.0],
+            0xFFFF_FFFF,
+            f32::MAX,
+        );
         assert!(project_scene(Vec::new(), &[wide], &[], Mat4::IDENTITY, white()).is_none());
         // A degenerate line alongside a finite one does not refuse the set.
-        let point = SceneLine::new([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0xFF, 2.0);
-        let finite = SceneLine::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0xFF, 2.0);
-        let (seen, top) =
+        let point = SceneLine::new([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0xFFFF_FFFF, 2.0);
+        let finite = SceneLine::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0xFFFF_FFFF, 2.0);
+        let projected =
             project_scene(Vec::new(), &[point, finite], &[], Mat4::IDENTITY, white()).unwrap();
-        assert_eq!(seen.len(), 1);
-        assert!(top.is_empty());
+        assert_eq!(projected.opaque.len(), 1);
+        assert!(projected.translucent.is_empty());
+        assert!(projected.top.is_empty());
     }
 }

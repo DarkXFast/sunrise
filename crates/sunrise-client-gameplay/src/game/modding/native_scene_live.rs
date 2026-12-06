@@ -6,12 +6,15 @@
 //! prepared for drawing only as `DrawContext::entity` prepares them. Nothing of it reaches
 //! the client's level, its particle engine or its sounds. A scene of blocks alone never
 //! comes here.
-use super::native_scene::{SceneBlock, SceneQuad, face_shade, shaded, valid_view};
+use super::native_scene::{
+    ProjectedAnnotations, SceneBlock, SceneQuad, face_shade, project_annotations, scene_matrix,
+    shaded, valid_view,
+};
 use glam::{DVec3, Quat, Vec3};
 use mod_api::{
     GuiEntity, GuiEntityError, SCENE_ANIMATE_PICKS, SCENE_CATCH_UP, SCENE_MAX_ANIMATING,
-    SCENE_MAX_BOXES, SCENE_MAX_ENTITIES, SCENE_MAX_LINES, SCENE_MAX_PARTICLES, Scene, SceneBox,
-    SceneClock, SceneError, SceneLine, SceneView,
+    SCENE_MAX_BOXES, SCENE_MAX_ENTITIES, SCENE_MAX_LINES, SCENE_MAX_PARTICLES, Scene, SceneClock,
+    SceneError, SceneView,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -144,20 +147,14 @@ pub fn facing_viewer(view: SceneView) -> Quat {
         * Quat::from_rotation_y(std::f32::consts::PI)
 }
 
-/// Whether `scene` lives: entities, particles to add, or blocks that animate. A scene
-/// that doesn't takes the block-only path and keeps nothing. Its lines and boxes alone
-/// never make it live.
+/// Whether `scene` lives (entities, particles, or animating blocks); lines and boxes alone keep no state.
 pub fn lives(scene: &Scene) -> bool {
     !scene.entities.is_empty()
         || !scene.particles.is_empty()
         || scene.clock.is_some_and(|c| c.animate_blocks)
 }
 
-/// Check a scene's lines and boxes whole, before anything is kept or drawn: the caps
-/// ([`SCENE_MAX_LINES`], [`SCENE_MAX_BOXES`]) and each primitive's finite endpoints,
-/// a finite positive width, and a box's `min` at or below its `max` on every axis.
-/// Refused by the primitive's own name (`TooManyLines`, `TooManyBoxes`, `BadLine`,
-/// `BadBox`). Checked for a stateless scene too, which never reaches `check`.
+/// Validate a scene's line and box caps, finite coordinates, finite positive widths (including filled boxes), and `min <= max` per axis.
 pub fn check_primitives(scene: &Scene) -> Result<(), SceneError> {
     if scene.lines.len() > SCENE_MAX_LINES {
         return Err(SceneError::TooManyLines);
@@ -185,11 +182,7 @@ pub fn check_primitives(scene: &Scene) -> Result<(), SceneError> {
     Ok(())
 }
 
-/// A living scene's structural input, checked before the scene table is borrowed or anything
-/// is budgeted, kept, or drawn: box, view (including positive finite `scale`), entity/particle
-/// caps, clock, and entity/particle placements and angles. Particle options and entity
-/// handles/types/data are validated next. The lines and boxes are checked separately by
-/// [`check_primitives`], which runs for every scene, stateless ones included.
+/// Validate a living scene's view, entity/particle caps, clock, and placements before borrowing or mutating live scene state.
 pub fn check(rect: [f32; 4], scene: &Scene, view: SceneView) -> Result<SceneClock, SceneError> {
     if !valid_view(rect, view) {
         return Err(SceneError::BadView);
@@ -233,18 +226,7 @@ fn entity_refusal(error: GuiEntityError, index: u32) -> SceneError {
 }
 
 impl crate::game::ClientGame<'_> {
-    /// `DrawContext::draw_scene`: `blocks` (`scene.blocks`, prepared) into `rect` seen as
-    /// `view` says. A scene of blocks, lines and boxes alone takes the block-only path
-    /// before any state work: nothing kept (if `scene.clock` has a finite partial, it still
-    /// supplies block animation time). A living one is drawn with its entities and the
-    /// particles its clock ticks. Refused whole, before borrowing the scene table and with
-    /// nothing drawn, budgeted, or kept, for input that fails `valid_view` or
-    /// `check_primitives` (a bad view, over a line or box cap, a bad line or box), that
-    /// fails `check`, an unknown particle, or an invalid `GuiEntity::Existing`; past the
-    /// frame's animating budget the blocks and the scene's last state are drawn, its clock
-    /// does not advance, and the call returns `TooManyScenes`; within the budget a fresh
-    /// scene prepares its remaining entities once (reusing the already-prepared `Existing`
-    /// actors in their original slots) and refuses if one fails.
+    /// Draw a screen scene (`DrawContext::draw_scene`), validating view, primitives, and annotation projection before touching live state or budget.
     pub fn native_draw_scene(
         &self,
         batch: &mut HudBatch,
@@ -256,12 +238,18 @@ impl crate::game::ClientGame<'_> {
         if !self.common.native_window() {
             return Err(SceneError::Unavailable);
         }
-        // View and lines/boxes are checked before the living branch, so a stateless
-        // scene refuses on the same terms and a bad view is `BadView` first.
+        // Validate view, primitives, and annotation projection before branching or touching live state/budget.
         if !valid_view(rect, view) {
             return Err(SceneError::BadView);
         }
         check_primitives(scene)?;
+        let annotations = if scene.lines.is_empty() && scene.boxes.is_empty() {
+            ProjectedAnnotations::default()
+        } else {
+            let m = scene_matrix(rect, view);
+            let white = [self.client.gui.atlas.white_uv(); 4];
+            project_annotations(&scene.lines, &scene.boxes, m, white).ok_or(SceneError::BadView)?
+        };
         if !lives(scene) {
             let scene_clock = scene.clock.filter(|c| c.partial.is_finite()).map(|c| {
                 let tick = c.tick as i64;
@@ -271,8 +259,7 @@ impl crate::game::ClientGame<'_> {
                 batch,
                 rect,
                 blocks,
-                &scene.lines,
-                &scene.boxes,
+                annotations,
                 view,
                 scene_clock,
                 |_, _| {},
@@ -329,16 +316,7 @@ impl crate::game::ClientGame<'_> {
                 Some(i) => {
                     let l = &mut scenes.live[i];
                     l.frame = frame;
-                    self.draw_live(
-                        batch,
-                        rect,
-                        blocks,
-                        &scene.lines,
-                        &scene.boxes,
-                        view,
-                        l,
-                        clock.partial,
-                    )?;
+                    self.draw_live(batch, rect, blocks, annotations, view, l, clock.partial)?;
                 }
                 None => {
                     let tick = clock.tick as i64;
@@ -351,8 +329,7 @@ impl crate::game::ClientGame<'_> {
                         batch,
                         rect,
                         blocks,
-                        &scene.lines,
-                        &scene.boxes,
+                        annotations,
                         view,
                         Some(scene_clock),
                         |_, _| {},
@@ -393,27 +370,16 @@ impl crate::game::ClientGame<'_> {
         for (mob, e) in l.mobs.iter_mut().zip(&scene.entities) {
             pose(mob, e, clock);
         }
-        self.draw_live(
-            batch,
-            rect,
-            blocks,
-            &scene.lines,
-            &scene.boxes,
-            view,
-            l,
-            clock.partial,
-        )
+        self.draw_live(batch, rect, blocks, annotations, view, l, clock.partial)
     }
 
-    /// `l`'s blocks, entities and particles as they are, `partial` into the next tick,
-    /// with `lines` and `boxes` drawn in the scene's coordinates as `draw_scene_quads` does.
+    /// Draw `l`'s blocks, entities, particles, and pre-projected `annotations` at `partial` into the next tick.
     fn draw_live(
         &self,
         batch: &mut HudBatch,
         rect: [f32; 4],
         blocks: &[SceneBlock<'_>],
-        lines: &[SceneLine],
-        boxes: &[SceneBox],
+        annotations: ProjectedAnnotations,
         view: SceneView,
         l: &mut Live,
         partial: f32,
@@ -430,8 +396,7 @@ impl crate::game::ClientGame<'_> {
             batch,
             rect,
             blocks,
-            lines,
-            boxes,
+            annotations,
             view,
             Some(scene_clock),
             |quads, render_view| {
@@ -457,6 +422,7 @@ impl crate::game::ClientGame<'_> {
                         color: q[0].color,
                         normal: Vec3::Z,
                         cull: false,
+                        translucent: (q[0].color >> 24) < 0xFF,
                     });
                 }
             },
@@ -634,12 +600,14 @@ fn entity_quads(verts: &[Vertex], quads: &mut Vec<SceneQuad>) {
         let normal = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize_or_zero();
+        let color = shaded(q[0].color, face_shade(normal));
         quads.push(SceneQuad {
             corners,
             uv: q.each_ref().map(|v| v.uv),
-            color: shaded(q[0].color, face_shade(normal)),
+            color,
             normal,
             cull: normal != Vec3::ZERO,
+            translucent: (color >> 24) < 0xFF,
         });
     }
 }
@@ -675,6 +643,7 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mod_api::{SceneBox, SceneLine};
 
     fn line() -> SceneLine {
         SceneLine::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0xFFFF_FFFF, 2.0)
@@ -688,8 +657,7 @@ mod tests {
         Scene::new(Vec::new()).with_lines(lines).with_boxes(boxes)
     }
 
-    /// Lines and boxes alone never make a scene live, so a scene of blocks, lines and
-    /// boxes takes the block-only path and keeps no state.
+    /// Lines and boxes alone never make a scene live so blocks-and-annotations scenes keep no state.
     #[test]
     fn lines_and_boxes_alone_do_not_make_a_scene_live() {
         let scene = scene(vec![line()], vec![box_()]);
@@ -702,8 +670,7 @@ mod tests {
         assert!(lives(&scene.with_clock(SceneClock::new(1, 0, 0.0))));
     }
 
-    /// The caps and each primitive's own validity are refused whole and by name, the
-    /// box's `min > max` included; an exact cap and a zero-size box are accepted.
+    /// Caps and primitive validity (including `min > max` and filled-box widths) fail by name while exact caps and zero-size boxes pass.
     #[test]
     fn check_primitives_refuses_caps_and_bad_input_by_name() {
         assert_eq!(check_primitives(&scene(Vec::new(), Vec::new())), Ok(()));
@@ -737,10 +704,13 @@ mod tests {
             );
         }
 
+        let mut filled_zero_width = SceneBox::filled([0.0; 3], [1.0; 3], 0xFF);
+        filled_zero_width.width = 0.0;
         for bad in [
             SceneBox::filled([0.0, 0.0, 0.0], [f32::NAN, 1.0, 1.0], 0xFF),
             SceneBox::outline([0.0; 3], [1.0, 1.0, 1.0], 0xFF, 0.0),
             SceneBox::outline([0.0; 3], [1.0, 1.0, 1.0], 0xFF, f32::INFINITY),
+            filled_zero_width,
             // `min` beyond `max` on one axis.
             SceneBox::filled([0.0, 2.0, 0.0], [1.0, 1.0, 1.0], 0xFF),
         ] {
