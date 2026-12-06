@@ -445,6 +445,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "game::server_side::advancements::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::server_side::advancements::" }, { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::advancements::" },
   { package = "sunrise-client", target = "lib", filter = "game::client_side::advancements_client::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::advancements_client::" },
   { package = "sunrise-polytone", target = "lib", filter = "colors::tests::" },
+  { package = "sunrise-optifine", target = "lib", filter = "properties::tests::" },
 ]
 harnesses = [
   "*render*", "*model*", "*particle*", "*sound*", "sound_*", "ambient_sound", "audio_attributes", "music",
