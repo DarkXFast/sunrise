@@ -522,6 +522,7 @@ cargo = [
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::client_side::hand_part_tests::" },
   { package = "sunrise-mod-api", target = "lib", filter = "parts::capabilities::tests::" },
   { package = "sunrise-gameplay", target = "lib", filter = "game::level_host_game_time_tests::" },
+  { package = "sunrise-mod-vocab", target = "lib", filter = "item::energy_capability::tests::" },
 ]
 harnesses = []
 lan = ["recipes-smod"]
