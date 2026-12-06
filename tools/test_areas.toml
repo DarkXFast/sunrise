@@ -26,12 +26,17 @@ escalate = [
 name = "worldgen"
 about = "terrain, biomes, features, structures, carvers, spawn search"
 paths = [
-  "crates/sunrise-world/src/worldgen*", "crates/sunrise-world/src/retrogen.rs", "crates/sunrise-world/src/heightmap.rs",
-  "crates/sunrise-world/src/native_worldgen_hooks.rs", "crates/sunrise-sim/src/vanillagen.rs",
-  "crates/sunrise-gameplay/src/game/world/postprocess.rs", "crates/sunrise-gameplay/src/game/world/initial_spawn.rs",
-  "crates/sunrise-gameplay/src/game/world/player_spawn.rs",
+  "crates/sunrise-core/src/density*", "crates/sunrise-world/src/worldgen*", "crates/sunrise-world/src/retrogen.rs",
+  "crates/sunrise-world/src/heightmap.rs", "crates/sunrise-world/src/native_worldgen_hooks.rs",
+  "crates/sunrise-sim/src/vanillagen.rs", "crates/sunrise-gameplay/src/game/world/postprocess.rs",
+  "crates/sunrise-gameplay/src/game/world/initial_spawn.rs", "crates/sunrise-gameplay/src/game/world/player_spawn.rs",
+  "crates/sunrise-gameplay/src/game/modding/native_detached_generation.rs",
 ]
-cargo = [{ package = "sunrise-world", target = "lib", filter = "worldgen::" }]
+cargo = [
+  { package = "sunrise-core", target = "lib", filter = "density::" },
+  { package = "sunrise-world", target = "lib", filter = "worldgen::" },
+  { package = "sunrise-gameplay", target = "lib", filter = "game::server_side::native_detached_generation::" },
+]
 harnesses = [
   "biome_*", "feature_*", "basic_feature", "tree_feature", "place_feature_inline", "inline_feature_parse", "*_carver",
   "carving_*", "noise", "density", "terrain", "blending", "structure_*", "material_*", "placement", "chunk_stage",
@@ -426,14 +431,19 @@ lan = [
 name = "render"
 about = "rendering, models, particles, HUD and screens, audio, resource packs, options"
 paths = [
-  "crates/sunrise-client-render/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
+  "crates/sunrise-client-render/*", "crates/sunrise-render-shaderpack/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
   "crates/sunrise-shader*", "crates/sunrise-hdr/*", "crates/sunrise-client-gameplay/src/game/world/packs/*",
   "crates/sunrise-client-gameplay/src/game/entities/pickups.rs", "crates/sunrise-client-gameplay/src/game/interface/item_draw.rs",
+  "crates/sunrise-client-gameplay/src/game/modding/native_block_model_properties.rs",
 ]
 cargo = [
   { package = "sunrise-assets", target = "lib", filter = "" },
+  { package = "sunrise-client-render", target = "lib", filter = "mod_block_state_models" },
+  { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::native_block_model_properties::" },
   { package = "sunrise-client-render", target = "lib", filter = "hud" },
   { package = "sunrise-client-render", target = "lib", filter = "extras" },
+  { package = "sunrise-client-render", target = "lib", filter = "clouds::tests::" },
+  { package = "sunrise-client-render", target = "lib", filter = "gfx::clouds_gpu::tests::" },
   { package = "sunrise-client-render", target = "test:vanilla_settings", filter = "" },
   { package = "sunrise-client-render", target = "test:own_store_files", filter = "" },
   { package = "sunrise-client-gameplay", target = "lib", filter = "native_shaders::tests::the_frame_and_pack_switches" },
