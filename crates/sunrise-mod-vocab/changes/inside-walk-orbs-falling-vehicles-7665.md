@@ -16,7 +16,7 @@ The stable `mod_api` surface is unchanged. These native mixin targets and public
 
 Removed. A `[[native.mixin]]` on one of them no longer resolves:
 - `boat_lava_pass` on `ServerGame`. A boat's lava hurt is now one `lavaHurt` at a time: target `boat_lava_hurt(&mut self, join: JoinSeq) -> Option<LegacyRandom>`, which returns the boat's random when the hurt broke it.
-- `vehicle_inside_steps` and `boat_pass_steps` on `ServerGame`, the separate vehicle walk from #7528. Boats and minecarts walk through `block_effects_walk` now.
+- `vehicle_inside_steps` and `boat_pass_steps` on `ServerGame`, the separate vehicle walk from #7528. Boats and minecarts walk through `block_effects_walk` now, an internal helper that its `impl Fn` parameter keeps from being a target.
 - `fire_damage_at` on `ServerGame`, which nothing called any more.
 - `sunrise_sim::entities::OrbLavaEffects`, `lava_contacts_along` and `fluid_contacts_along`.
 
@@ -26,4 +26,4 @@ Changed signatures:
 - `fire_batch_inside` takes `kind: &str` where it took `&'static str`.
 - `vehicle_block_hurt` is now a private wrapper of `vehicle_hurt_from(target, (damage_type, amount, source), lava) -> (bool, bool)`, which also takes the hurt's source entities and returns whether the hit went through.
 
-New targets on `ServerGame`: `block_effects_walk` (one walk of an orb, falling block, boat or minecart, giving the queued effects), `orb_block_effects` (an orb's `applyEffectsFromBlocks` on the server), `boat_lava_hurt`, `vehicle_hurt_from`, `hurt_ticked_cart_from` (a hurt from a part's callback on a cart in the middle of its tick), `inside_melt_powder_snow`, `inside_hurt_source`, `inside_removed`, `refuses_damage_with` (the `Invulnerable` check `saved_refuses_damage` makes, for a flag the caller read), and the `inside_view_*` helpers the four accesses share. `apply_fire_effect` applies one `InsideBlockEffectType` to a fire and an optional frost. `Boat::box_with(answer, position)` is a boat's box at a position for a size answer.
+New targets on `ServerGame`: `orb_block_effects` (an orb's `applyEffectsFromBlocks` on the server), `boat_lava_hurt`, `vehicle_hurt_from`, `hurt_ticked_cart_from` (a hurt from a part's callback on a cart in the middle of its tick), `inside_melt_powder_snow`, `inside_hurt_source`, `inside_removed`, `refuses_damage_with` (the `Invulnerable` check `saved_refuses_damage` makes, for a flag the caller read), and the `inside_view_*` helpers the four accesses share. `apply_fire_effect` applies one `InsideBlockEffectType` to a fire and an optional frost. `Boat::box_with(answer, position)` is a boat's box at a position for a size answer.

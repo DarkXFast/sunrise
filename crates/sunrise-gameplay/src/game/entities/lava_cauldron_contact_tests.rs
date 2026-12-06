@@ -414,6 +414,47 @@ impl mod_api::Hooks for ToldInside {
     }
 }
 
+/// Run `tick` in the level, as a served turn does; what the [`HurtInside`] part's callbacks wrote down.
+fn hurt_inside(game: &mut ServerGame<'_>, tick: impl FnOnce(&mut ServerGame<'_>)) -> Vec<String> {
+    HURT_INSIDE.lock().unwrap().clear();
+    let dim = game.dim.id();
+    sunrise_sim::block_contact::in_level(game.tick, Some(dim), || tick(game));
+    std::mem::take(&mut *HURT_INSIDE.lock().unwrap())
+}
+
+/// What the [`HurtInside`] part's callbacks wrote down, in the order they ran.
+static HURT_INSIDE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A part on the water cauldron: one callback hurts the entity hard, a later one only writes down that it ran.
+struct HurtInside;
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockPart for HurtInside {
+    fn entity_inside(
+        &self,
+        _: &mut dyn mod_api::LevelRandomHost,
+        event: &mut mod_api::EntityInsideEvent<'_>,
+    ) {
+        event.run_before(mod_api::InsideEffect::Freeze, |view| {
+            let hurt = view.hurt("minecraft:generic", 1000.0);
+            let line = format!("{} hurt {hurt}, alive {}", view.kind(), view.is_alive());
+            HURT_INSIDE.lock().unwrap().push(line);
+        });
+        event.run_after(mod_api::InsideEffect::Extinguish, |view| {
+            let line = format!("{} after", view.kind());
+            HURT_INSIDE.lock().unwrap().push(line);
+        });
+    }
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for HurtInside {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        let key = r.block_key("minecraft:water_cauldron");
+        r.block_part(key, HurtInside);
+    }
+}
+
 /// The effects one walk of a half-block cube over `moves` queues, as its `applyAndClear` runs them, in order.
 fn walk_log(
     game: &mut ServerGame<'_>,
@@ -587,6 +628,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "burning_minecart_in_a_powder_snow_cauldron",
             "unlit_boat_in_a_water_cauldron",
             "orb_falling_block_boat_and_minecart_told_to_a_part",
+            "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback",
         ],
     ) {
         return;
@@ -1356,6 +1398,37 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     "{heard:?}"
                 );
             }
+            // A part's callback hurts each kind through its view; a hurt that kills stops the flush before the later callback.
+            "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback" => {
+                replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                summon(game, "minecraft:experience_orb", 64.25, "{Value:1}");
+                assert_eq!(
+                    hurt_inside(game, ordered_tick),
+                    ["minecraft:experience_orb hurt true, alive false"]
+                );
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
+                summon(game, "minecraft:falling_block", 64.5, nbt);
+                assert_eq!(
+                    hurt_inside(game, ordered_tick),
+                    [
+                        "minecraft:falling_block hurt false, alive true",
+                        "minecraft:falling_block after"
+                    ]
+                );
+                assert!(
+                    game.as_console(|g| g.run_command("kill @e[type=minecraft:falling_block]"))
+                );
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                assert_eq!(
+                    hurt_inside(game, |game| game.tick_boats()),
+                    ["minecraft:oak_boat hurt true, alive false"]
+                );
+                summon(game, "minecraft:minecart", 64.25, "{}");
+                assert_eq!(
+                    hurt_inside(game, |game| game.tick_carts()),
+                    ["minecraft:minecart hurt true, alive false"]
+                );
+            }
             case => panic!("unknown case {case:?}"),
         })
     };
@@ -1396,6 +1469,14 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
     } else if case == "orb_falling_block_boat_and_minecart_told_to_a_part" {
         let mods: mod_api::Mods =
             vec![mod_api::ModEntry::new("told_inside", Box::new(ToldInside))].into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+            sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
+            run();
+        });
+    } else if case == "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback" {
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("hurt_inside", Box::new(HurtInside))].into();
         mod_platform::testing::with_mods(mods.clone(), || {
             sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
             sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
