@@ -244,6 +244,11 @@ pub trait ClientRenderClientHost {
     fn gui_sprite(&self, sprite: &Identifier) -> Option<AtlasRegion>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// Still-fluid appearance (`sprite`, `tint`, `light`) matching [`BlockEntityDrawContext::fluid_box`](crate::BlockEntityDrawContext::fluid_box) (flowing IDs map to their source; components are ignored); `None` when empty, unresolved, before the blocks atlas loads, or on partial hosts without fluid-render state; cache until [`Self::block_sprites_version`] changes.
+    #[decline_unavailable]
+    fn fluid_look(&self, fluid: &FluidStack) -> Option<FluidLook>;
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// For a client mod: changes each time the resources load (a resource pack turned on or off can move every
     /// sprite): ask `native_block_sprites` again then. API 380.
     fn block_sprites_version(&self) -> u64;
