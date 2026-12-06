@@ -37,6 +37,16 @@ pub trait ClientRenderClientHost {
 
     fn refresh_render_visibility(&mut self);
     /// Side: client.
+    /// Asks every block model property registered with
+    /// `RegisterBlockStateModelsEvent::register_model_property` for its current value and
+    /// remeshes the loaded sections that hold a block whose blockstate picks a model by a
+    /// property whose value changed (a `sunrise:select` in its `variants` or `multipart`).
+    /// Call it when the value changes (a client setting, a toggle key), not every frame: the
+    /// game asks each property itself when resources load and reload. Sections without such a
+    /// block keep their meshes, and a block without a select costs nothing. Blocks drawn outside
+    /// chunk meshes (falling blocks, minecart contents) read the new value from their next draw.
+    fn refresh_block_model_properties(&mut self);
+    /// Side: client.
     /// Marks the loaded chunk section `section` (section coordinates: block X, Y and Z shifted
     /// right by 4) for remeshing, as `LevelExtractor.setSectionDirty` does; with `with_neighbors`
     /// each loaded section of the 27 from one below to one above it on every axis, whether or

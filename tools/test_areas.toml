@@ -434,9 +434,12 @@ paths = [
   "crates/sunrise-client-render/*", "crates/sunrise-render-shaderpack/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
   "crates/sunrise-shader*", "crates/sunrise-hdr/*", "crates/sunrise-client-gameplay/src/game/world/packs/*",
   "crates/sunrise-client-gameplay/src/game/entities/pickups.rs", "crates/sunrise-client-gameplay/src/game/interface/item_draw.rs",
+  "crates/sunrise-client-gameplay/src/game/modding/native_block_model_properties.rs",
 ]
 cargo = [
   { package = "sunrise-assets", target = "lib", filter = "" },
+  { package = "sunrise-client-render", target = "lib", filter = "mod_block_state_models" },
+  { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::native_block_model_properties::" },
   { package = "sunrise-client-render", target = "lib", filter = "hud" },
   { package = "sunrise-client-render", target = "lib", filter = "extras" },
   { package = "sunrise-client-render", target = "lib", filter = "clouds::tests::" },
