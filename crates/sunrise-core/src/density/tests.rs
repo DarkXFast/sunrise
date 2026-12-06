@@ -1352,7 +1352,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.inner.sample_volume(context, buffer, volume)?;
             let size_y = volume.sizes()[1];
-            for (index, value) in buffer.iter_mut().enumerate() {
+            for (index, value) in buffer[..volume.size()].iter_mut().enumerate() {
                 if (needed[index / size_y] >> (index % size_y)) & 1 == 0 {
                     *value = f32::NAN;
                     self.spoiled.fetch_add(1, Ordering::Relaxed);
@@ -1395,8 +1395,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
             &zero_mask,
         )
         .unwrap();
-    // All-zero mask propagates an all-zero coarse mask to the child (preserving error order)
-    // while skipping all coarse evaluation and interpolation writes.
+    // All-zero mask propagates an all-zero coarse mask to the child while skipping writes.
     assert_eq!(child.calls.load(Ordering::Relaxed), 1);
     assert!(child.spoiled.load(Ordering::Relaxed) > 0);
     assert!(untouched.iter().all(|&v| v == 42.0));
@@ -1431,8 +1430,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         }
     }
 
-    // 2. BinarySampler Minimum/Maximum bound masking skips right where left already decides the result,
-    // including signed zeros, infinities, and NaN without reading unmasked scratch.
+    // 2. BinarySampler Minimum/Maximum bulk paths match unshortcircuited vanilla semantics, including special floats.
     let right_min_child = Arc::new(CountingSpoiled {
         inner: Arc::new(UnarySampler {
             input: noise(23),
@@ -1490,9 +1488,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         }
     }
 
-    // Vanilla `BinaryFunction.sampleVolume` never short-circuits by `right_max`/`right_min`,
-    // even when a caller supplies an arbitrary out-of-range bound (including via `sample_needed`
-    // invoked from `RangeChoiceSampler::sample_volume`).
+    // Vanilla `BinaryFunction.sampleVolume` never short-circuits on `right_max`/`right_min`, even with out-of-range bounds.
     let untrusted_max = BinarySampler {
         left: Arc::new(ConstantSampler(0.0)),
         right: Arc::new(ConstantSampler(f32::from_bits(962_090_128))),
@@ -1600,7 +1596,7 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         );
     }
 
-    // 3. CachingDensitySampler::sample_needed skips empty masks without caching stale zeros.
+    // 3. CachingDensitySampler::sample_needed skips empty masks when cached and delegates when uncached.
     let cached_child = Arc::new(CountingSpoiled {
         inner: Arc::new(ConstantSampler(7.5)),
         calls: AtomicUsize::new(0),
@@ -1619,6 +1615,29 @@ fn interpolated_binary_bounds_and_cache_sample_needed_match_unmasked_bit_for_bit
         .unwrap();
     assert_eq!(cached_child.calls.load(Ordering::Relaxed), 1);
     assert!(buf.iter().all(|&v| v == 7.5));
+    let mut uncached_ctx = SamplerContext::default();
+    let mut oversized = vec![0.0; small_vol.size() + 3];
+    cached
+        .sample_needed(&mut uncached_ctx, &mut oversized, small_vol, &[0b1; 4])
+        .unwrap();
+    assert_eq!(cached_child.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(oversized[0], 7.5);
+
+    // Wrapping volumes across i32::MAX fall back cleanly in InterpolatedSampler::sample_needed.
+    let wrap_vol = DensityVolume::new([2, 4, 2], [i32::MAX - 1, 0, 0], [1; 3]).unwrap();
+    let mut wrap_full = vec![0.0; wrap_vol.size()];
+    let mut wrap_masked = vec![0.0; wrap_vol.size()];
+    let mut wrap_ctx = SamplerContext::default();
+    interp
+        .sample_volume(&mut wrap_ctx, &mut wrap_full, wrap_vol)
+        .unwrap();
+    interp
+        .sample_needed(&mut wrap_ctx, &mut wrap_masked, wrap_vol, &[0b1111; 4])
+        .unwrap();
+    assert_eq!(
+        wrap_masked.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        wrap_full.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    );
 
     // 4. vertical_cell_alignment computes exact LCM across DAGs and returns None for unknown samplers.
     let interp8: Arc<dyn DensitySampler> =
@@ -1654,9 +1673,7 @@ fn binary_min_max_bulk_respects_active_blender_outside_compiled_range() {
         }
     }
 
-    // Build compiled Minimum and Maximum graphs whose left and right compile-time
-    // ranges overlap (so GraphCompiler emits BinarySampler with finite right_min /
-    // right_max) while the right branch wraps BlendDensity.
+    // Compiled Minimum/Maximum graphs with overlapping ranges whose right branch wraps BlendDensity.
     let mut graph = DensityGraph::new();
     let left_grad = graph
         .insert(GraphNode::Gradient {
@@ -1717,8 +1734,7 @@ fn binary_min_max_bulk_respects_active_blender_outside_compiled_range() {
     // Volume covers y = 0..5 where left = [0.0, 0.25, 0.5, 0.75, 1.0].
     let volume = DensityVolume::new([1, 5, 1], [0, 0, 0], [1; 3]).unwrap();
 
-    // Minimum: right_min = 0.5, left[1] = 0.25 <= 0.5, active blender returns -0.5.
-    // Bulk evaluation must select -0.5 for every y, matching unshortcircuited bulk min.
+    // Minimum: right_min = 0.5, left[1] = 0.25 <= 0.5, active blender returns -0.5 for every y.
     let mut min_ctx = SamplerContext::default().with_world_fields(
         WorldFields::default().with_blender(Arc::new(OverrideBlender { value: -0.5 })),
     );
@@ -1737,8 +1753,7 @@ fn binary_min_max_bulk_respects_active_blender_outside_compiled_range() {
         assert_eq!(min_needed[y], -0.5, "min sample_needed at y={y}");
     }
 
-    // Maximum: right_max = 0.5, left[3] = 0.75 >= 0.5, active blender returns 1.5.
-    // Bulk evaluation must select 1.5 for every y, matching unshortcircuited bulk max.
+    // Maximum: right_max = 0.5, left[3] = 0.75 >= 0.5, active blender returns 1.5 for every y.
     let mut max_ctx = SamplerContext::default().with_world_fields(
         WorldFields::default().with_blender(Arc::new(OverrideBlender { value: 1.5 })),
     );
@@ -1756,8 +1771,7 @@ fn binary_min_max_bulk_respects_active_blender_outside_compiled_range() {
         assert_eq!(max_needed[y], 1.5, "max sample_needed at y={y}");
     }
 
-    // With EmptyBlender, BlendDensity is identity and the compiled bounds hold:
-    // min(left, right_hi) = left for y = 0..=4; max(left, right_lo) = left for y = 0..=4.
+    // With EmptyBlender, BlendDensity is identity so min(left, right_hi) and max(left, right_lo) equal left.
     let mut empty_ctx = SamplerContext::default()
         .with_world_fields(WorldFields::default().with_blender(Arc::new(EmptyBlender)));
     let mut unblended_min = vec![0.0; volume.size()];

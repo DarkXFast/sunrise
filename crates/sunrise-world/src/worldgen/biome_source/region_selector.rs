@@ -217,8 +217,7 @@ pub struct RegionResolver<'a> {
     columns: Option<([i32; 2], [Option<usize>; 16])>,
 }
 impl<'a> RegionResolver<'a> {
-    /// Clears every region searcher's previous-leaf cache while retaining the
-    /// pure chunk-owner table.
+    /// Clears every region searcher's previous-leaf cache while retaining the pure chunk-owner table.
     pub fn reset(&mut self) {
         for search in &mut self.searches {
             search.reset();

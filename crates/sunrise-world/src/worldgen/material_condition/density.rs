@@ -22,8 +22,7 @@ pub struct MaterialDensitySources<S: MaterialSurfaceQueries> {
     plane: DensityVolume,
     sampler: Arc<dyn DensitySampler>,
     context: SamplerContext,
-    /// Optional cached context dedicated to `preliminary_surface` when reused
-    /// across detached surface columns (keeps `context` untouched for ore veins).
+    /// Dedicated cached context for `preliminary_surface` across detached columns without touching `context`.
     preliminary_context: Option<SamplerContext>,
     /// Defer eager binding volume sampling until the first read (`density_outside`).
     lazy_bindings: bool,
@@ -90,9 +89,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
     pub fn sampler_context_mut(&mut self) -> &mut SamplerContext {
         &mut self.context
     }
-    /// Re-target lazy per-cell bindings to one block and update the shared
-    /// preliminary-surface plane. When `plane` is unchanged (another column in
-    /// the same chunk), the already-sampled preliminary plane is kept.
+    /// Re-target lazy per-cell bindings and keep the sampled preliminary plane when `plane` is unchanged.
     pub fn retarget_lazy(
         &mut self,
         position: [i32; 3],
@@ -179,9 +176,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
             buffer: None,
         })
     }
-    /// Like [`Self::new`], but defers sampling eager single-cell density bindings
-    /// (such as ore veins) until they are actually read, and uses a dedicated
-    /// cached context for `preliminary_surface`.
+    /// Like [`Self::new`], deferring eager single-cell bindings until first read with a cached preliminary context.
     pub fn new_lazy(
         surface: S,
         expected: DensityVolume,
@@ -230,9 +225,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
             // No row of the volume is read: as a lazy binding, nothing is kept.
             (false, _) | (true, Some(None)) => None,
             (true, narrowed) => {
-                // Rows that leave the volume whole (a vein of unknown bounds)
-                // are sampled now, as a plain binding is, unless `lazy_bindings`
-                // defers sampling until first read.
+                // Full-volume bindings sample now unless `lazy_bindings` defers sampling until first read.
                 let (volume, sample) = match narrowed {
                     Some(Some(volume)) if volume != self.expected => (volume, false),
                     _ => (self.expected, !self.lazy_bindings),
@@ -340,10 +333,10 @@ impl<S: MaterialSurfaceQueries> MaterialSurfaceQueries for MaterialDensitySource
     }
     fn preliminary_surface(&mut self, position: BlockPos) -> Result<f32, MaterialRuleError> {
         let position = [position.x, 0, position.z];
-        let packable = self.plane.minimum()[0] >= -33_554_432
-            && self.plane.maximum()[0] <= 33_554_431
-            && self.plane.minimum()[2] >= -33_554_432
-            && self.plane.maximum()[2] <= 33_554_431;
+        let packable = self.plane.minimum()[0] >= -33_554_400
+            && self.plane.maximum()[0] <= 33_554_400
+            && self.plane.minimum()[2] >= -33_554_400
+            && self.plane.maximum()[2] <= 33_554_400;
         let context = if packable {
             self.preliminary_context
                 .as_mut()

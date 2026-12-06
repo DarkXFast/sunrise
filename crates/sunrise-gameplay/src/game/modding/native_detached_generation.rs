@@ -636,8 +636,7 @@ mod tests {
                 "deep underground has skylight 0"
             );
 
-            // 4b. Overworld batched `sample_surface_columns` matches scalar `detached_surface`
-            // bit-for-bit across a dense chunk patch, negative coordinates, and duplicates.
+            // 4b. Overworld batched `sample_surface_columns` matches scalar `detached_surface` across dense, negative, and repeated columns.
             let mut surface_cols = Vec::with_capacity(68);
             for z in -4..4 {
                 for x in -4..4 {

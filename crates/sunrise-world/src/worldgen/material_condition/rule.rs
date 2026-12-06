@@ -181,8 +181,7 @@ impl<R: RandomSource> CompiledRule<R> {
                 random,
                 positive_y: [low, high],
             } => {
-                // Outside `positive_y`, `density` is guaranteed non-positive and
-                // returns before any random draw or secondary density read.
+                // Outside `positive_y`, `density` is non-positive and returns before any random draw or density read.
                 if low > high || context.position.y < *low || context.position.y > *high {
                     return Ok(None);
                 }
@@ -460,8 +459,7 @@ impl MaterialRule {
             Self::Condition { then_run, .. } => then_run.ore_vein_top_within(depth + 1, nodes),
         }
     }
-    /// Static upper bound on `stone_below` read by any `StoneDepth { ceiling: true }`
-    /// condition in this rule.
+    /// Static upper bound on `stone_below` read by any `StoneDepth { ceiling: true }` condition.
     pub fn ceiling_depth_bound(&self) -> CeilingDepthBound {
         let mut nodes = 0usize;
         let mut has_ceiling = false;
@@ -578,14 +576,12 @@ fn collect_condition_ceiling_bound(
     }
 }
 
-/// Static upper bound on `stone_below` read by any `StoneDepth { ceiling: true }`
-/// condition in a [`MaterialRule`].
+/// Static upper bound on `stone_below` read by any `StoneDepth { ceiling: true }` condition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CeilingDepthBound {
     /// No ceiling stone-depth condition exists: `stone_below` is never read.
     None,
-    /// Every ceiling check tests `stone_below <= max_fixed` or
-    /// `<= max_with_depth + surface_depth(x, z)` (with zero secondary range).
+    /// Every ceiling check tests `stone_below <= max_fixed` or `<= max_with_depth + surface_depth(x, z)`.
     Bounded {
         max_fixed: i32,
         max_with_depth: Option<i32>,
@@ -594,8 +590,7 @@ pub enum CeilingDepthBound {
     Unbounded,
 }
 impl CeilingDepthBound {
-    /// Minimum `stone_below` count above which every ceiling condition in the
-    /// rule is guaranteed false (`None` when unbounded).
+    /// Minimum `stone_below` count above which every ceiling condition is guaranteed false (`None` if unbounded).
     pub fn stop_below(self, surface_depth: impl FnOnce() -> i32) -> Option<i32> {
         match self {
             Self::None => Some(1),

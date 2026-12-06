@@ -156,14 +156,11 @@ pub struct NoiseBasedAquifer<P, F, B> {
     points: Vec<[i32; 3]>,
     /// Bulk-prefilled (`sample_volume`) `[4, 1, 4]` preliminary surface levels.
     surfaces: HashMap<i64, i32>,
-    /// Scalar-miss (`sample_value`) `[4, 1, 4]` preliminary surface levels, kept
-    /// separate from `surfaces` so bulk and scalar paths never cross-pollinate.
+    /// Scalar-miss (`sample_value`) `[4, 1, 4]` preliminary surface levels kept separate from `surfaces`.
     scalar_surfaces: HashMap<i64, i32>,
     /// Inclusive `[low_q, high_q]` quart bounds prefilled for the active volume.
     prefill_bounds: [[i32; 2]; 2],
-    /// Inclusive `[low_q, high_q]` quart bounds for the current lookup scope:
-    /// `prefill_bounds` for `compute_substance`, or the column's standalone 7×7
-    /// prefill box for `compute_substance_with_skip`.
+    /// Active inclusive `[low_q, high_q]` lookup bounds (`prefill_bounds` or the column's 7×7 box).
     active_prefill: [[i32; 2]; 2],
     /// Which prefill boundary populated `statuses`; switching scopes clears `statuses`.
     status_scope: StatusScope,
@@ -208,8 +205,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             .ok_or(AquiferError::InvalidGrid)?;
         Ok((minimum, maximum, sizes, count))
     }
-    /// The positional factory is the caller's aquifer factory, not the world's
-    /// unmodified factory. Every sampler uses the caller's shared context.
+    /// Constructs an aquifer with the caller's positional factory and shared sampler context.
     pub fn new(
         samplers: AquiferSamplers,
         picker: P,
@@ -278,8 +274,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         result.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
         Ok(result)
     }
-    /// Re-targets this aquifer to `volume`, reusing its grid allocations and
-    /// batch-local surface-level caches while staying bounded within one batch.
+    /// Re-targets this aquifer to `volume`, reusing bounded batch-local grid and surface caches.
     pub fn reconfigure(
         &mut self,
         volume: DensityVolume,
@@ -331,8 +326,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         self.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
         Ok(())
     }
-    /// Inclusive `[low_q, high_q]` quart bounds that a standalone single-column
-    /// aquifer for `(x, z)` prefills via `sample_volume`.
+    /// Inclusive `[low_q, high_q]` quart bounds a standalone `(x, z)` aquifer prefills via `sample_volume`.
     #[inline(always)]
     fn standalone_prefill_bounds(x: i32, z: i32) -> [[i32; 2]; 2] {
         let min_x = x.wrapping_sub(5) >> 4;
@@ -347,8 +341,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             ],
         ]
     }
-    /// The exact `skip_above_y` a single-column aquifer for `(x, z)` would
-    /// compute, derived from this aquifer's already-sampled bulk `surfaces` cache.
+    /// Exact standalone `skip_above_y` for `(x, z)` derived from the bulk `surfaces` cache.
     pub fn skip_above_y_for_column(&self, x: i32, z: i32) -> Option<i32> {
         let [[low_x, low_z], [high_x, high_z]] = Self::standalone_prefill_bounds(x, z);
         let size_x = high_x.wrapping_sub(low_x).wrapping_add(1);
@@ -442,9 +435,15 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         if let Some(&level) = self.scalar_surfaces.get(&key) {
             return Ok(level);
         }
-        let level = self
-            .sample(AquiferField::SurfaceLevel, context, [bx, 0, bz])?
-            .floor() as i32;
+        // Isolate caches in column-quad scope so wider chunk bulk prefills cannot satisfy scalar misses.
+        let sampled = if matches!(self.status_scope, StatusScope::ColumnQuad(_, _)) {
+            context.with_isolated_caches(|ctx| {
+                self.sample(AquiferField::SurfaceLevel, ctx, [bx, 0, bz])
+            })
+        } else {
+            self.sample(AquiferField::SurfaceLevel, context, [bx, 0, bz])
+        }?;
+        let level = sampled.floor() as i32;
         self.scalar_surfaces.insert(key, level);
         Ok(level)
     }
@@ -495,9 +494,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         }
         Ok(maximum)
     }
-    /// Like [`Self::max_surface_level`], but reuses already-cached `[4, 1, 4]`
-    /// entries in `self.surfaces` and samples only the bounding box of missing
-    /// entries within one batch.
+    /// Like [`Self::max_surface_level`], reusing cached `[4, 1, 4]` entries and sampling only the missing bounding box.
     fn max_surface_level_cached(
         &mut self,
         context: &mut SamplerContext,
@@ -864,10 +861,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             self.prefill_bounds,
         )
     }
-    /// Like [`Self::compute_substance`], using an explicit per-column `skip_above_y`
-    /// threshold (from [`Self::skip_above_y_for_column`]) and the column's standalone
-    /// 7×7 bulk prefill boundary so a shared multi-column aquifer matches a standalone
-    /// single-column aquifer bit-for-bit.
+    /// Like [`Self::compute_substance`], scoped to the column's `skip_above_y` and standalone 7×7 prefill box.
     pub fn compute_substance_with_skip(
         &mut self,
         context: &mut SamplerContext,
@@ -1594,9 +1588,7 @@ mod tests {
     #[test]
     fn reconfigured_shared_aquifer_separates_bulk_and_scalar_surface_caches_across_adjacent_groups()
     {
-        /// Sampler whose `sample_volume` and `sample_value` return distinct heights
-        /// at the same coordinates, modeling graphs where bulk and scalar evaluation
-        /// diverge (e.g. interpolated preliminary surface or top-surface upper bound).
+        /// Sampler with distinct `sample_volume` and `sample_value` outputs to test bulk/scalar separation.
         #[derive(Debug)]
         struct SplitPathSurface;
         impl SplitPathSurface {
@@ -1666,6 +1658,10 @@ mod tests {
             sunrise_core::density::InterpolatedSampler::new(Arc::new(SplitPathSurface), 4, 8)
                 .unwrap(),
         );
+        let cached_interpolated_graph: Arc<dyn DensitySampler> = Arc::new(
+            sunrise_core::density::CachingDensitySampler::new(0, interpolated_graph.clone())
+                .unwrap(),
+        );
 
         let registry = registry(&STATES);
         let air = registry.default_state("minecraft:air").unwrap();
@@ -1677,6 +1673,7 @@ mod tests {
         for (label, surface_sampler) in [
             ("find_top_surface", top_surface_graph),
             ("interpolated", interpolated_graph),
+            ("cached_interpolated", cached_interpolated_graph),
         ] {
             let pattern = |salt, base, span| {
                 Arc::new(Pattern { salt, base, span }) as Arc<dyn DensitySampler>
@@ -1703,10 +1700,7 @@ mod tests {
             )
             .unwrap();
 
-            // Visit adjacent chunks and revisit the first chunk so:
-            // (a) earlier group scalar misses fall inside later groups' bulk prefill boxes,
-            // (b) earlier group bulk prefills fall outside later groups' standalone prefill boxes,
-            // (c) columns across all 4 quadrants of a chunk (e.g. dx = 0, 4 vs 5, 15) share cells.
+            // Visit adjacent chunks and revisit the first to exercise scalar/bulk overlaps and all 4 quadrants.
             for origin in [
                 [-16, -64, -16],
                 [0, -64, 0],
@@ -1761,8 +1755,7 @@ mod tests {
                 }
             }
 
-            // Prove the test actually exercised keys present in both bulk and scalar
-            // caches with distinct values.
+            // Confirm overlapping keys exist in both bulk and scalar caches with distinct values.
             let overlap_diff = shared
                 .surfaces
                 .iter()

@@ -395,8 +395,7 @@ pub struct ClimateSearch<'a, T> {
     last: Option<usize>,
 }
 impl<'a, T> ClimateSearch<'a, T> {
-    /// Clears the previous-leaf cache so the next lookup breaks exact ties in
-    /// tree preorder, matching a fresh searcher.
+    /// Clears the previous-leaf cache so exact ties break in tree preorder like a fresh searcher.
     pub fn reset(&mut self) {
         self.last = None;
     }

@@ -582,6 +582,11 @@ impl DensitySampler for InterpolatedSampler {
         if context.sparse
             || context.capture.is_some()
             || volume.steps() != [1; 3]
+            || (0..3).any(|i| {
+                volume.minimum()[i]
+                    .checked_add(volume.sizes()[i] as i32 - 1)
+                    .is_none()
+            })
             || (0..3).all(|i| {
                 (volume.steps()[i] == self.cell_size[i] || volume.sizes()[i] == 1)
                     && volume.minimum()[i].rem_euclid(self.cell_size[i]) == 0

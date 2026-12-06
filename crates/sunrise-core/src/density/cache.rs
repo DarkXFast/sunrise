@@ -143,6 +143,10 @@ impl DensitySampler for CachingDensitySampler {
         volume: DensityVolume,
         needed: &[u64],
     ) -> Result<(), SampleError> {
+        check_buffer(buffer, volume)?;
+        if !context.prepare_cache(self.id)? {
+            return self.input.sample_needed(context, buffer, volume, needed);
+        }
         check_exact_buffer(buffer, volume)?;
         if let Some(needed) = usable_mask(needed, volume) {
             let columns = volume.sizes()[0] * volume.sizes()[2];

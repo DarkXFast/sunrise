@@ -2440,8 +2440,7 @@ where
             None => None,
         };
 
-        // Deduplicate repeated coordinates within this batch while preserving
-        // the exact caller ordering.
+        // Deduplicate repeated coordinates within this batch while preserving caller ordering.
         let mut unique: Vec<(i32, i32)> = Vec::with_capacity(columns.len());
         let mut slots: Vec<usize> = Vec::with_capacity(columns.len());
         if columns.len() == 1 {
@@ -2476,12 +2475,12 @@ where
         }
         grouped.sort_unstable();
 
-        // Batch-local state (never retained across calls except the worker's
-        // already-existing compiled surface rule, matching chunk surface fill).
+        // Batch-local state (never retained across calls except the worker's compiled surface rule).
         let default_block = self.settings.default_block;
         let default_props = self.data.states.get(default_block);
         let default_solid = !default_props.is_air() && !default_props.has_fluid();
-        let air_is_air = self.data.states.get(air).is_air();
+        let air_props = self.data.states.get(air);
+        let air_is_air = air_props.is_air() && !air_props.has_fluid();
         let aquifer_random = self.aquifer.as_ref().map(|_| {
             self.root
                 .from_hash_of("minecraft:aquifer")
@@ -2511,9 +2510,7 @@ where
             .and_then(|cache| cache.downcast::<CompiledSurfaceRule<R>>().ok())
             .map(|cache| *cache);
 
-        // Evaluate vertical bands top-down so columns stop as soon as they pass
-        // their surface ceiling depth (skipping deep cave layers and letting
-        // `sample_needed` masks skip cave branches within 64-block bands).
+        // Sweep vertical bands top-down so columns stop after their ceiling depth and `sample_needed` skips deep caves.
         const TARGET_BAND_HEIGHT: i32 = 48;
         let align_y = sunrise_core::density::vertical_cell_alignment(final_density);
         let band_plan = align_y.and_then(|align| {
@@ -2677,8 +2674,7 @@ where
                         done: false,
                     });
                 }
-                // Keep columns sharing an aquifer quadrant consecutive so the shared
-                // aquifer's quadrant-scoped cell statuses are reused across the whole quadrant.
+                // Group columns by aquifer quadrant so quadrant-scoped cell statuses stay warm.
                 sweeps.sort_unstable_by_key(|col| {
                     (
                         col.z.wrapping_sub(5) >> 4,
@@ -2941,9 +2937,9 @@ where
                         None => {
                             resolver.reset();
                             let block = quart.map(|v| v.wrapping_shl(2));
-                            let packable = (-33_554_432..=33_554_431).contains(&block[0])
-                                && (-2048..=2047).contains(&block[1])
-                                && (-33_554_432..=33_554_431).contains(&block[2]);
+                            let packable = (-33_554_400..=33_554_400).contains(&block[0])
+                                && (-2000..=2000).contains(&block[1])
+                                && (-33_554_400..=33_554_400).contains(&block[2]);
                             let resolved = if packable {
                                 biome_context.clear_caches();
                                 resolver.sample(&mut biome_context, quart)
@@ -3370,9 +3366,7 @@ impl GeneratorWorker {
     pub fn surface_sample(&mut self, x: i32, z: i32) -> Option<SurfaceSample> {
         self.pipeline.surface_sample(&mut self.state, x, z, None)
     }
-    /// Batch [`Self::surface_sample`]: shares batch-local density lattices, aquifer setup,
-    /// biome resolution and material rule state across `columns`, preserving bit-identical
-    /// output and ordering.
+    /// Batched [`Self::surface_sample`] sharing batch-local density, aquifer, biome, and material setup across `columns`.
     pub fn surface_samples(&mut self, columns: &[(i32, i32)]) -> Vec<Option<SurfaceSample>> {
         self.pipeline.surface_samples(&mut self.state, columns)
     }
@@ -4186,8 +4180,7 @@ mod tests {
             );
         }
 
-        // Dense 32x32 grid crossing 0 (4 chunks, negative and positive coords)
-        // plus a 32x32 patch near spawn to span both dry land and water/aquifers.
+        // Dense 32x32 grid crossing 0 plus a 32x32 patch near spawn covering land and water/aquifers.
         let spawn = overworld.spawn_position().expect("spawn");
         let sx = (spawn[0] >> 4) * 16 - 16;
         let sz = (spawn[1] >> 4) * 16 - 16;
@@ -4247,9 +4240,7 @@ mod tests {
                 sparse.push((gx * 173 + 5, gz * 197 - 9));
             }
         }
-        // Interleave repeated coordinates in non-contiguous positions, plus
-        // extreme coordinates that exercise the scalar wrapping guard and
-        // unpackable biome-cache fallback.
+        // Interleave non-contiguous repeats and extreme coordinates exercising wrapping and unpackable fallbacks.
         sparse.push((0, 0));
         sparse.push((-173 + 5, 197 - 9));
         sparse.push((5, -9));

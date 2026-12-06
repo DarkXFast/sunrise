@@ -882,8 +882,7 @@ impl VanillaTerrain {
         }
         Some(self.client_surface(worker.surface_sample(x, z)?))
     }
-    /// Batched [`Self::detached_surface`] sharing batch-local density, aquifer, biome and
-    /// material setup across `columns` while preserving exact scalar output and ordering.
+    /// Batched [`Self::detached_surface`] sharing batch-local noise, aquifer, biome, and material setup across `columns`.
     pub fn detached_surfaces(
         &self,
         worker: &mut GeneratorWorker,
