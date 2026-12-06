@@ -12,12 +12,15 @@ use sunrise_game_data::Result;
 use sunrise_items::items::Items;
 use sunrise_level::biome::Biomes;
 
+/// Bind the world-owned registries' tags. `structure_holders` is the world's structure registry
+/// (the frozen one on `/reload`); without it, the export's and the packs' structures.
 pub fn bind_world_registry_tags(
     items: &mut Items,
     root: &std::path::Path,
     tag_files: &sunrise_world::loot::PackOverlay<'_>,
     overlay: &sunrise_world::loot::PackOverlay<'_>,
     biomes: &Biomes,
+    structure_holders: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<()> {
     items.bind_enchantment_tags(root, tag_files)?;
     items.bind_registry_tags(
@@ -27,15 +30,20 @@ pub fn bind_world_registry_tags(
         "worldgen/biome",
         |id| biomes.contains(id),
     )?;
-    let mut structures: std::collections::HashSet<String> = items
-        .component_registry
-        .ids("minecraft:worldgen/structure")
-        .iter()
-        .cloned()
-        .collect();
-    for (id, _) in overlay.kind("worldgen/structure") {
-        structures.insert(id.to_owned());
-    }
+    let structures: std::collections::HashSet<String> = match structure_holders {
+        Some(holders) => holders.iter().cloned().collect(),
+        None => items
+            .component_registry
+            .ids("minecraft:worldgen/structure")
+            .iter()
+            .cloned()
+            .chain(
+                overlay
+                    .kind("worldgen/structure")
+                    .map(|(id, _)| id.to_owned()),
+            )
+            .collect(),
+    };
     items.bind_registry_tags(
         root,
         tag_files,
