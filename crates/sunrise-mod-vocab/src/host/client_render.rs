@@ -102,9 +102,10 @@ pub trait ClientRenderClientHost {
     /// manifest namespaces or a content package it serves via `served_by`), `BadSize` for a side
     /// of 0 or pixels that are not `width * height * 4` bytes, `TooLarge` for a side past the
     /// device's largest 2D texture, `BadMipLevels` for `mip_levels` of 0 or past the full
-    /// chain, and `NameTaken` for an id that already names a dynamic texture. Running out of
-    /// GPU memory is not seen here: the frame that makes the texture logs it, and the id draws
-    /// vanilla's missing texture.
+    /// chain, `NameTaken` for an id that already names a dynamic texture, and `DeviceRefused`
+    /// when the graphics device refuses the texture: allocation and level-0 upload run
+    /// synchronously within the call (blocking on the device error scope), so running out of
+    /// GPU memory is this call's answer and the id stays free to create again.
     fn create_dynamic_texture(
         &mut self,
         id: &Identifier,
@@ -229,6 +230,10 @@ pub trait ClientRenderClientHost {
     /// mod's sprite source made in it, though no model names it; a sprite only the items atlas lists is not
     /// in it. API 380.
     fn texture_sprites(&self, textures: &[&str]) -> Vec<Option<SpriteRef>>;
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
+    /// Reads each item's default GUI model quad sprite names, tint indices, and first-layer particle sprite (ownerless, levelless; `None` for unknown items).
+    fn item_sprites(&self, items: &[ItemKey]) -> Vec<Option<ItemSprites>>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
     /// For a client mod: where GUI sprite `sprite` lies in the GUI atlas and its size, none for one the atlas lacks
