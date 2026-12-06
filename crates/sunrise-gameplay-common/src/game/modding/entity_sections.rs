@@ -198,13 +198,15 @@ pub struct PlayerMoveState {
 /// retain their typed refusal.
 pub struct LiveSectionHost {
     writer: Option<SectionWriter>,
+    client_side: bool,
     config_root: std::sync::Arc<std::path::Path>,
 }
 
 impl LiveSectionHost {
-    pub fn new(writer: Option<SectionWriter>) -> Self {
+    pub fn new(writer: Option<SectionWriter>, client_side: bool) -> Self {
         Self {
             writer,
+            client_side,
             config_root: mod_api::__private::RegistrationData::resolved_config_dir(),
         }
     }
@@ -386,6 +388,10 @@ impl mod_api::Host for LiveSectionHost {
     fn backend(&self) -> Option<mod_api::BackendRef<'_>> {
         Some(mod_api::BackendRef::of(self))
     }
+
+    fn is_client_side(&self) -> bool {
+        self.client_side
+    }
 }
 
 impl mod_api::ServerHost for LiveSectionHost {}
@@ -415,7 +421,7 @@ pub fn tell_live(
                 }
             }
         };
-        let mut host = LiveSectionHost::new(Some(at));
+        let mut host = LiveSectionHost::new(Some(at), !server);
         let host = if server {
             mod_api::HostSide::Server(&mut host)
         } else {
