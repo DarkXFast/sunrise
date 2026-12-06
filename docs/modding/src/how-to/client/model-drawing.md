@@ -510,6 +510,24 @@ draw.fluid_box(&tank.stack, [0.125, 0.0625, 0.125, 0.875, level, 0.875], options
   Valid quads are submitted individually up to the device's vertex and index buffer capacity for
   the combined entity batch without artificial coordinate or quad caps.
 
+To read the sprite, tint and block light level `fluid_box` uses without drawing a box — for
+example to scale a fluid's own tint alpha before passing it to `FluidBoxOptions::with_argb`, or
+to build custom blocks-atlas geometry — call `host.fluid_look(&stack)` on `ClientRenderClientHost`
+(and `ClientReloadHost` during `client_setup` or `client_resources_reloaded`). It returns
+`Option<FluidLook>` (`sprite`, `tint` as `0xAARRGGBB`, and `light` in `0..=15`) from the same
+per-resource-load table (mapping flowing fluid IDs such as `minecraft:flowing_water`,
+`minecraft:flowing_lava` and a mod fluid's flowing form to their source fluid's still appearance,
+and ignoring stack components), or `None` for an empty (`amount == 0` or `minecraft:empty`) or
+unresolved fluid, before the blocks atlas is loaded, or on restricted client hosts without
+fluid-render state (such as client-side `entity_entering_section`). `look.sprite` is the stitched
+**blocks-atlas** key (`block/water_still`, a mod look's stitched `sprite` — including checkerboard
+fallback entries stitched under that ID when the texture failed to load — `sunrise:flat_color`, or
+`missingno` when no look or blocks-atlas entry exists), usable directly with
+`host.texture_sprites(&[&look.sprite])` (to obtain a `SpriteRef` for `WorldDrawn::block_sprites`),
+not with `quad` or `cube` (which look up the 2D GUI/HUD atlas). `fluid_look` clones the cached
+sprite name on each call, so callers that draw per frame should cache the look and invalidate it
+when `host.block_sprites_version()` changes.
+
 ## Carried block entities
 
 A mod that moves blocks (a contraption drawn from an entity renderer) draws the block entities
