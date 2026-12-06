@@ -50,6 +50,8 @@ pub mod engine_platform;
 mod journal;
 #[path = "testing/level.rs"]
 mod level;
+#[path = "testing/menus.rs"]
+mod menus;
 #[path = "testing/payloads.rs"]
 mod payloads;
 #[path = "testing/players.rs"]
@@ -68,6 +70,7 @@ pub use level::{
     FakeBattery, FakeBlockEntity, FakeContainer, FakeEntity, FakeGameEvent, FakeLevel, FakeSound,
     FakeTank,
 };
+pub use menus::{FakeMenus, FakeModMenu};
 pub use payloads::FakePayload;
 pub use players::{FakePlayer, FakePlayers, GameProfileFixture};
 pub use registries::FakeRegistries;
@@ -260,7 +263,7 @@ impl Drop for RestoreControllers {
 }
 
 // no wire: in-process testing harness state, not a mod boundary payload.
-/// A server and client host for tests, composed of one fake per service: registries, players, one level, commands, messages, and a transaction journal over players, level, payload sends and attachments.
+/// A server and client test host composed of per-service fakes (including menus and payload sends) and a journal.
 ///
 /// Set a test's world up through the fakes' fields, run the code under test with
 /// `&mut host` as its `&mut dyn ServerHost`, then read the fakes back. A host method no fake
@@ -276,14 +279,17 @@ pub struct FakeHost {
     pub players: FakePlayers,
     /// The one level.
     pub level: FakeLevel,
+    /// The blockless mod menus opened, and their live data.
+    pub menus: FakeMenus,
     /// The command service.
     pub commands: FakeCommands,
     /// The message service.
     pub messages: FakeMessages,
-    /// Transaction journal over players, level, payload sends and attachments.
+    /// The transaction journal over players, level, opened menus, payload sends, and attachments.
     pub journal: FakeJournal<(
         FakePlayers,
         FakeLevel,
+        FakeMenus,
         Vec<FakePayload>,
         sunrise_mod_runtime::attachments::Attachments,
     )>,
@@ -450,21 +456,26 @@ impl FakeHost {
                 (
                     host.players.clone(),
                     host.level.clone(),
+                    host.menus.clone(),
                     host.payloads.clone(),
                     host.attachments.clone(),
                 )
             },
-            |host, (players, level, payloads, attachments)| {
+            |host, (players, level, menus, payloads, attachments)| {
                 host.players = players;
                 host.level.restore_snapshot(level);
+                host.menus = menus;
                 host.payloads = payloads;
                 host.attachments = attachments;
             },
             |host, tx| run(host, tx, slot),
         )?;
         let published = guard.finish(committed);
-        // The outermost commit plays what waited for it; an abort already restored `level`.
+        // Settle staged menu actions and queued fluid effects at the outermost commit.
         if self.journal.depth() == 0 {
+            if committed {
+                self.menus.commit_staged(&self.players);
+            }
             for queued in std::mem::take(&mut self.level.fluid_effects) {
                 self.play_fluid_effects(queued);
             }
@@ -599,6 +610,12 @@ impl crate::prelude::LevelsHost for FakeHost {
         self.registries.is_loaded(id)
     }
 }
+impl crate::prelude::KeysHost for FakeHost {
+    /// The menu types this fake declared, in declaration order; other reads fail by name.
+    fn menu_keys(&self) -> Vec<crate::MenuKey> {
+        self.registries.menu_keys()
+    }
+}
 crate::impl_host_areas!(
     FakeHost,
     except(
@@ -606,6 +623,7 @@ crate::impl_host_areas!(
         block_states,
         entities,
         items,
+        keys,
         levels,
         mod_state,
         payload_tokens,
@@ -1017,6 +1035,10 @@ impl crate::prelude::KeysBackend for FakeHost {
     fn item_key_id(&self, key: crate::ItemKey) -> Option<&str> {
         crate::content::registry_keys::item_id(key)
     }
+
+    fn menu_key_id(&self, key: crate::MenuKey) -> Option<crate::RegistryName> {
+        crate::content::registry_keys::menu_key_id(key)
+    }
 }
 impl crate::prelude::PlayerInventoryBackend for FakeHost {
     fn player_selected_slot(&self, player: PlayerRef) -> Option<usize> {
@@ -1116,6 +1138,7 @@ crate::impl_backend_areas!(
         level_blocks,
         level_ticking,
         player_inventory,
+        player_menus,
         player_modes,
         player_session,
         player_world
@@ -1495,7 +1518,9 @@ crate::impl_backend_mut_areas!(
         items,
         level_effects,
         level_ticking,
+        menus,
         payloads,
+        player_menus,
         player_messages
     )
 );

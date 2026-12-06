@@ -9,12 +9,14 @@ because dispatch exposes a static slice. Call `dispatch_<hook>(&mut host, argsâ€
 the event as the game does.
 
 `testing::FakeHost` is a server and client host built from one small fake per service, so you can test without
-the game: `registries` (item reports, items with slots of their own, the loaded mods), `players` (who is online,
+the game: `registries` (item reports, items with slots of their own, content menu types and their declared data
+slots, the loaded mods), `players` (who is online,
 their inventories by slot, what you give to them and show on their action bar), `level` (blocks, block entities
-with item slots, fluid tanks and energy storage as the game answers them, and entities), `commands` and
-`messages` (what ran and what was said), `world_dir` (answered by `ServerHost::world_dir`), and `journal`, which keeps the players, the level and the
-payload sends on each transaction and puts them back when it aborts. The fake has no client backend,
-so client handle writes refuse.
+with item slots, fluid tanks and energy storage as the game answers them, and entities), `menus` (the blockless mod
+menus opened, the request each was opened with and its live data), `commands` and
+`messages` (what ran and what was said), `world_dir` (answered by `ServerHost::world_dir`), and `journal`, which keeps
+the players, the level, the opened menus and the payload sends on each transaction and puts them back when it aborts.
+The fake has no client backend, so client handle writes refuse.
 
 Set up the world through those fields, run your code with `&mut host`, then inspect
 the fakes. This example moves three items between two containers:
@@ -52,10 +54,22 @@ player handle before and after the change.
 Payload sends (`ToClient::send`, `ToClient::send_to_all`, `PayloadBundle::send`, `PayloadBundle::send_to_all`,
 and explicit-recipient `players_send_payload` / `send_bundled_payloads`; level, near, chunk and entity discovery
 defaults still panic) are kept in `host.payloads`: one `FakePayload` (`player`, `id`, `bytes`) per entry, in
-bundle order, published at root commit, so an aborted transaction takes its sends back. Register your channels
+bundle order, recorded as sent and restored if the enclosing transaction aborts. Register your channels
 through `testing::with_registered_mods` so their tokens match the installed load; a token this load's registrar
 did not hand out is `StaleToken` and records nothing, and a player the fake no longer has answers `StaleEpoch`.
 The bytes are the exact application body: decode them with the same `Wire` type the token's handler takes.
+
+To test the code that opens a blockless mod menu and keeps its data fresh, declare your content menu
+type on the fake with `host.registries.menu_type("mymod:status", data_slots)`, which interns the
+key without altering shared menu enumeration order and returns the `MenuKey` for `ModMenuOpen`;
+`host.menu_keys()` lists that fake's declared types in declaration order and `key.id(host)` names
+one. `player.open_mod_menu(host, request)` checks the fixture subset (declared type, data count,
+opening bytes up to 32 KiB, and an online player) and keeps the open menu in `host.menus`; read it
+with `host.menus.get(menu)` for the type, title, extra, data, position and hand.
+`menu.set_data_slot(host, index, value)` writes the live data, and `menu.close_container(host)`
+closes it. Opens and closes requested inside a transaction defer in order until the outermost
+commit, while in-transaction reads and data writes continue against the live menu; an abort keeps
+the old menu and restores its data.
 
 Sounds and game events a hook plays in the level are kept in `host.sounds` and `host.game_events`, in order and
 outside the journal, as the game sends them at once. Fluids a test uses are resolved with
