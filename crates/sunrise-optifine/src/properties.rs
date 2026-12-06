@@ -40,8 +40,7 @@ impl Properties {
                 continue;
             }
             let mut line = String::from(first);
-            // The run is updated as lines are appended, so a file of continuation lines reads in
-            // linear time instead of rescanning the whole joined run on every join.
+            // Update the trailing run per appended line so continuation joins stay linear.
             let mut trailing = trailing_backslashes(&line);
             while trailing % 2 == 1 {
                 line.pop();
@@ -190,8 +189,7 @@ mod tests {
 
     #[test]
     fn continuation_run_parity_and_joining() {
-        // Expected entries and counts from java.util.Properties.load(Reader).
-        // An even trailing run is an escaped backslash, not a continuation.
+        // Matches java.util.Properties.load(Reader); an even run is an escaped backslash.
         let p = Properties::parse("a=1\\\\\nb=2\n");
         assert_eq!(p.get("a"), Some("1\\"));
         assert_eq!(p.get("b"), Some("2"));
