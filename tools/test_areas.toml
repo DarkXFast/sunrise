@@ -431,7 +431,7 @@ lan = [
 name = "render"
 about = "rendering, models, particles, HUD and screens, audio, resource packs, options"
 paths = [
-  "crates/sunrise-client-render/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
+  "crates/sunrise-client-render/*", "crates/sunrise-render-shaderpack/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
   "crates/sunrise-shader*", "crates/sunrise-hdr/*", "crates/sunrise-client-gameplay/src/game/world/packs/*",
   "crates/sunrise-client-gameplay/src/game/entities/pickups.rs", "crates/sunrise-client-gameplay/src/game/interface/item_draw.rs",
 ]
@@ -439,6 +439,8 @@ cargo = [
   { package = "sunrise-assets", target = "lib", filter = "" },
   { package = "sunrise-client-render", target = "lib", filter = "hud" },
   { package = "sunrise-client-render", target = "lib", filter = "extras" },
+  { package = "sunrise-client-render", target = "lib", filter = "clouds::tests::" },
+  { package = "sunrise-client-render", target = "lib", filter = "gfx::clouds_gpu::tests::" },
   { package = "sunrise-client-render", target = "test:vanilla_settings", filter = "" },
   { package = "sunrise-client-render", target = "test:own_store_files", filter = "" },
   { package = "sunrise-client-gameplay", target = "lib", filter = "native_shaders::tests::the_frame_and_pack_switches" },
