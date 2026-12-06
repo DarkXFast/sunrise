@@ -1,16 +1,20 @@
 # Testing a mod
 
-Enable the `testing` feature on your `sunrise-mod-api` test dependency. Then
-`testing::with_mods` takes an owned `Mods` list and runs a closure with it installed on the current thread.
-It restores the previous list even if the closure panics. The test allocation is retained because dispatch exposes
-a static slice. Call `dispatch_<hook>(&mut host, args…)` inside the closure to build the event as the game does.
+Enable the `testing` feature on your `sunrise-mod-api` test dependency. `testing::with_mods` takes an owned
+`Mods` list and runs a closure with dispatch, ticket controllers and arm poses installed on the current thread.
+When your test exercises registered Parts such as typed payloads, use `testing::with_registered_mods` instead:
+it runs `Hooks::register` once, installs the resulting Parts table for the closure, and restores the previous
+Parts, controller, pose and dispatch scopes on exit, refusal or panic unwind. The test allocation is retained
+because dispatch exposes a static slice. Call `dispatch_<hook>(&mut host, args…)` inside the closure to build
+the event as the game does.
 
 `testing::FakeHost` is a server and client host built from one small fake per service, so you can test without
 the game: `registries` (item reports, items with slots of their own, the loaded mods), `players` (who is online,
 their inventories by slot, what you give to them and show on their action bar), `level` (blocks, block entities
 with item slots, fluid tanks and energy storage as the game answers them, and entities), `commands` and
-`messages` (what ran and what was said), `world_dir` (answered by `ServerHost::world_dir`), and `journal`, which keeps the players and the level on each transaction
-and puts them back when it aborts. The fake has no client backend, so client handle writes refuse.
+`messages` (what ran and what was said), `world_dir` (answered by `ServerHost::world_dir`), and `journal`, which keeps the players, the level and the
+payload sends on each transaction and puts them back when it aborts. The fake has no client backend,
+so client handle writes refuse.
 
 Set up the world through those fields, run your code with `&mut host`, then inspect
 the fakes. This example moves three items between two containers:
@@ -44,6 +48,14 @@ To exercise code that checks player authority, configure the `FakePlayer` return
 `host.join`: call `set_game_mode`, set `permission_level`, and override `infinite_materials`
 if needed. Use `host.players.get_mut(uuid)` to change those facts later and test the same
 player handle before and after the change.
+
+Payload sends (`ToClient::send`, `ToClient::send_to_all`, `PayloadBundle::send`, `PayloadBundle::send_to_all`,
+and explicit-recipient `players_send_payload` / `send_bundled_payloads`; level, near, chunk and entity discovery
+defaults still panic) are kept in `host.payloads`: one `FakePayload` (`player`, `id`, `bytes`) per entry, in
+bundle order, published at root commit, so an aborted transaction takes its sends back. Register your channels
+through `testing::with_registered_mods` so their tokens match the installed load; a token this load's registrar
+did not hand out is `StaleToken` and records nothing, and a player the fake no longer has answers `StaleEpoch`.
+The bytes are the exact application body: decode them with the same `Wire` type the token's handler takes.
 
 Sounds and game events a hook plays in the level are kept in `host.sounds` and `host.game_events`, in order and
 outside the journal, as the game sends them at once. Fluids a test uses are resolved with

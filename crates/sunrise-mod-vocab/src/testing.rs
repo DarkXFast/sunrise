@@ -50,6 +50,8 @@ pub mod engine_platform;
 mod journal;
 #[path = "testing/level.rs"]
 mod level;
+#[path = "testing/payloads.rs"]
+mod payloads;
 #[path = "testing/players.rs"]
 mod players;
 #[path = "testing/registries.rs"]
@@ -66,6 +68,7 @@ pub use level::{
     FakeBattery, FakeBlockEntity, FakeContainer, FakeEntity, FakeGameEvent, FakeLevel, FakeSound,
     FakeTank,
 };
+pub use payloads::FakePayload;
 pub use players::{FakePlayer, FakePlayers, GameProfileFixture};
 pub use registries::FakeRegistries;
 pub use services::{FakeCommands, FakeMessages};
@@ -141,6 +144,23 @@ impl Drop for RestoreParts {
             crate::parts::TEST_PARTS.set(self.previous);
         }
     }
+}
+
+/// Run `f` with `mods` and their installed Parts on this thread, restoring prior scopes on exit, refusal or unwind.
+// hidden: the API-owned `with_registered_mods` uses this boundary; not API for mod authors.
+#[doc(hidden)]
+pub fn with_registered_parts<R>(
+    mods: Mods,
+    install: impl FnOnce(&[crate::ModEntry]) -> Result<(), Vec<String>>,
+    f: impl FnOnce() -> R,
+) -> Result<R, Vec<String>> {
+    let _restore_parts = RestoreParts::fresh();
+    let _restore_controllers = RestoreControllers(TEST_CONTROLLERS.replace(None));
+    let _restore_poses = crate::content::arm_pose::clear_test_table();
+    with_dispatch(mods.clone(), || {
+        install(&mods)?;
+        Ok(f())
+    })
 }
 
 /// Probe registrations with no frozen test Parts, then run with the caller's lookup snapshot.
@@ -240,9 +260,7 @@ impl Drop for RestoreControllers {
 }
 
 // no wire: in-process testing harness state, not a mod boundary payload.
-/// A server and client host for tests, composed of one fake per service: the registries, the
-/// players, one level, the commands and messages services, and the transaction journal, which
-/// keeps the players and the level on each transaction and puts them back when it aborts.
+/// A server and client host for tests, composed of one fake per service: registries, players, one level, commands, messages, and a transaction journal over players, level, payload sends and attachments.
 ///
 /// Set a test's world up through the fakes' fields, run the code under test with
 /// `&mut host` as its `&mut dyn ServerHost`, then read the fakes back. A host method no fake
@@ -262,10 +280,11 @@ pub struct FakeHost {
     pub commands: FakeCommands,
     /// The message service.
     pub messages: FakeMessages,
-    /// The transaction journal over the players, the level and the holders' attachments.
+    /// Transaction journal over players, level, payload sends and attachments.
     pub journal: FakeJournal<(
         FakePlayers,
         FakeLevel,
+        Vec<FakePayload>,
         sunrise_mod_runtime::attachments::Attachments,
     )>,
     /// The sounds played in the level, in order. Like the game's, they are sent as they are
@@ -273,6 +292,8 @@ pub struct FakeHost {
     pub sounds: Vec<FakeSound>,
     /// The game events sent in the level, in order, kept as the sounds are.
     pub game_events: Vec<FakeGameEvent>,
+    /// Queued payload sends in order (one per bundle entry), rolled back on transaction abort.
+    pub payloads: Vec<FakePayload>,
     /// The holders' attachments: a lone map answers for any holder.
     pub attachments: sunrise_mod_runtime::attachments::Attachments,
     /// Whether this fake is the client's host (`Host::is_client_side`); a server's by default.
@@ -429,12 +450,14 @@ impl FakeHost {
                 (
                     host.players.clone(),
                     host.level.clone(),
+                    host.payloads.clone(),
                     host.attachments.clone(),
                 )
             },
-            |host, (players, level, attachments)| {
+            |host, (players, level, payloads, attachments)| {
                 host.players = players;
                 host.level.restore_snapshot(level);
+                host.payloads = payloads;
                 host.attachments = attachments;
             },
             |host, tx| run(host, tx, slot),
@@ -585,6 +608,7 @@ crate::impl_host_areas!(
         items,
         levels,
         mod_state,
+        payload_tokens,
         players,
         tags
     )
@@ -696,7 +720,7 @@ impl crate::prelude::ConfigServerHost for FakeHost {
         self.world_dir.clone()
     }
 }
-crate::impl_server_host_areas!(FakeHost, except(config, mod_state, services));
+crate::impl_server_host_areas!(FakeHost, except(config, mod_state, payloads, services));
 impl ClientHost for FakeHost {}
 crate::impl_client_host_areas!(FakeHost);
 
@@ -1471,6 +1495,7 @@ crate::impl_backend_mut_areas!(
         items,
         level_effects,
         level_ticking,
+        payloads,
         player_messages
     )
 );
