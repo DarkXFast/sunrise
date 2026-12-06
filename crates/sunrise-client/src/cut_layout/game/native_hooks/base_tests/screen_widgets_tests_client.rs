@@ -5543,9 +5543,7 @@ fn a_text_field_formatter_draws_in_place_of_the_value() {
     );
 }
 
-/// #7364: `screen_focus` names the focused child by the id `screen_widgets().children()` lists.
-/// Two mounted buttons at the same rectangle are told apart, by click focus and by Tab, and Tab
-/// onto one of the pause screen's own buttons names that listed child.
+/// #7364: `screen_focus` names the focused child by live id (initial focus, Tab, removal, moved/hidden overrides, and rows).
 #[test]
 #[ignore = "daily"]
 fn screen_focus_names_the_focused_child() {
@@ -5635,6 +5633,62 @@ fn screen_focus_names_the_focused_child() {
                 }
                 assert_eq!(twins.len(), 2, "Tab names each twin by its own id");
                 assert!(own, "Tab names the pause screen's own buttons");
+
+                // Removing the focused mounted widget clears `screen_focus().widget` immediately before any redraw.
+                game.client.menu_focus.focus = Some(sunrise_client::widgets::Target {
+                    rect: [10.0, 10.0, 80.0, 20.0],
+                    kind: sunrise_client::widgets::Kind::Mounted {
+                        id: ids[1].raw(),
+                        field: false,
+                    },
+                });
+                assert_eq!(
+                    ScreensClientHost::screen_focus(&*game).and_then(|f| f.widget),
+                    Some(ids[1])
+                );
+                assert!(game.screen_widgets().unwrap().remove(ids[1]));
+                assert_eq!(
+                    ScreensClientHost::screen_focus(&*game).and_then(|f| f.widget),
+                    None,
+                    "removed mounted widget must not report its id"
+                );
+
+                // Verify moved engine button resolves without refreshing `children_cache` and a `Kind::Row` never matches a hidden button.
+                let own_id = game
+                    .screen_widgets()
+                    .unwrap()
+                    .children()
+                    .iter()
+                    .find(|child| !ids.contains(&child.id))
+                    .expect("an engine child")
+                    .id;
+                let moved_rect = [220.0, 40.0, 90.0, 20.0];
+                assert!(
+                    game.screen_widgets()
+                        .unwrap()
+                        .set_bounds(own_id, moved_rect)
+                );
+                let _ = game.hud_layers([640, 480]);
+                sunrise_client::widgets::end_frame(43);
+                game.client.menu_focus.focus = Some(sunrise_client::widgets::Target {
+                    rect: moved_rect,
+                    kind: sunrise_client::widgets::Kind::Button,
+                });
+                assert_eq!(
+                    ScreensClientHost::screen_focus(&*game).and_then(|f| f.widget),
+                    Some(own_id),
+                    "moved engine button resolves without refreshing children_cache"
+                );
+                assert!(game.screen_widgets().unwrap().set_visible(own_id, false));
+                game.client.menu_focus.focus = Some(sunrise_client::widgets::Target {
+                    rect: moved_rect,
+                    kind: sunrise_client::widgets::Kind::Row,
+                });
+                assert_eq!(
+                    ScreensClientHost::screen_focus(&*game).and_then(|f| f.widget),
+                    None,
+                    "list row coinciding with a hidden engine button must not name that button"
+                );
             });
         },
     );

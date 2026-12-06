@@ -5,7 +5,7 @@
 //! writes applied in order, and released with the call that made them or with the mod.
 use mod_api::{DynamicTextureError, GuiBlitRegion, Hooks, Identifier, ModEntry};
 use mod_platform::testing::with_mods;
-use sunrise_client::{gfx::entity_pixel_test::render_hud_frames, hud::HudBatch};
+use sunrise_client::{gfx::entity_pixel_test::render_hud_frames_on_renderer, hud::HudBatch};
 use sunrise_client_gameplay::game::ClientGame;
 use sunrise_level::crash::{ModCall, enter_native_mod};
 
@@ -98,8 +98,14 @@ fn a_dynamic_texture_draws_through_the_gui_texture_path_and_takes_a_region_updat
             })
             .unwrap();
             let second = frame(game, &[(&id, dst, [4, 4])]);
-            let frames = render_hud_frames(&[&first, &second], &game.client.gui.atlas, SIZE)
-                .expect("software Vulkan draw");
+            let renderer = game.client.renderer.0.as_ref().unwrap();
+            let frames = render_hud_frames_on_renderer(
+                renderer,
+                &[&first, &second],
+                &game.client.gui.atlas,
+                SIZE,
+            )
+            .expect("software Vulkan draw");
             // Texel (x, y) of the 4 x 4 image covers 8 x 8 pixels from (16, 16).
             let texel = |x: u32, y: u32| (16 + x * 8 + 4, 16 + y * 8 + 4);
             for (frame, red) in [(&frames[0], false), (&frames[1], true)] {
@@ -145,8 +151,14 @@ fn a_texture_released_after_its_draw_was_submitted_draws_the_missing_texture() {
             let mut submitted = frame(game, &[(&id, [16.0, 16.0, 32.0, 32.0], [4, 4])]);
             as_mod("api-only", || game.release_dynamic_texture(&id)).unwrap();
             game.dynamic_texture_commands(&mut submitted.dynamic_commands);
-            let frames = render_hud_frames(&[&created, &submitted], &game.client.gui.atlas, SIZE)
-                .expect("software Vulkan draw");
+            let renderer = game.client.renderer.0.as_ref().unwrap();
+            let frames = render_hud_frames_on_renderer(
+                renderer,
+                &[&created, &submitted],
+                &game.client.gui.atlas,
+                SIZE,
+            )
+            .expect("software Vulkan draw");
             // `generateMissingImage`: black top left, magenta top right.
             assert_eq!(pixel(&frames[1], 20, 20), BLACK);
             assert_eq!(pixel(&frames[1], 44, 20), [248, 0, 248, 255]);
@@ -217,8 +229,10 @@ fn a_create_the_device_refuses_is_its_error_and_leaves_the_id_free() {
             })
             .unwrap();
             let made = frame(game, &[(&id, [16.0, 16.0, 32.0, 32.0], [4, 4])]);
-            let frames = render_hud_frames(&[&made], &game.client.gui.atlas, SIZE)
-                .expect("software Vulkan draw");
+            let renderer = game.client.renderer.0.as_ref().unwrap();
+            let frames =
+                render_hud_frames_on_renderer(renderer, &[&made], &game.client.gui.atlas, SIZE)
+                    .expect("software Vulkan draw");
             assert_eq!(pixel(&frames[0], 20, 20), GREEN);
         });
     });

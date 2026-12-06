@@ -1239,11 +1239,12 @@ pub fn resolved_resources_with(
         );
     }
     let assets = merge_assets(assets_base, layer_sources)?;
+    let base_data = base_source.restricted_to_prefix("data/");
     let data_source = if changes.is_empty() {
-        base_source
+        base_data
     } else {
         ResourceSource::overlay_with_layers(
-            base_source,
+            base_data,
             changes.clone(),
             std::collections::BTreeSet::new(),
             BTreeMap::new(),
@@ -1413,11 +1414,7 @@ pub fn check_jars(root: &Path, jar_store: &Path) -> std::result::Result<(), JarI
     Ok(())
 }
 
-/// Lightweight stamp for code-only / assets-only mod sets (`has_content == false`): the overlay
-/// links `base` untouched and writes only `sunrise-enabled-mods.json` and an empty
-/// `GENERATED_FILES` list, so it needs neither a full executable hash nor hashing mod `assets/`.
-/// When `SUNRISE_COMMIT` is unset (dev/local builds), keys the overlay to the executable's size
-/// and mtime (one `stat` call) so a new local build never serves a stale overlay.
+/// Stamp for code-only / assets-only overlays: hashes inventory, build/exe metadata, base path, manifest, and base table metadata.
 fn code_only_stamp(
     base: &Path,
     inventory: &sunrise_mod_package::enabled::EnabledMods,
@@ -1438,13 +1435,29 @@ fn code_only_stamp(
     };
     let resources =
         String::from_utf8_lossy(&fs::read(base.join("sunrise-resources.json"))?).into_owned();
-    let parts = [
-        "sunrise mod content code-only 1".to_owned(),
+    let mut parts = vec![
+        "sunrise mod content code-only 2".to_owned(),
         serde_json::to_string(inventory)?,
         build,
         base.display().to_string(),
         resources,
     ];
+    for name in JSON_TABLES.iter().chain(&NBT_TABLES).chain(&TAG_BUNDLES) {
+        let path = base.join(name);
+        if path.exists() {
+            let m = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let modified = m
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            parts.push(format!(
+                "{} {} {}",
+                path.display(),
+                m.len(),
+                modified.as_nanos()
+            ));
+        }
+    }
     let mut hasher = Sha256::new();
     for part in &parts {
         hasher.update((part.len() as u64).to_le_bytes());

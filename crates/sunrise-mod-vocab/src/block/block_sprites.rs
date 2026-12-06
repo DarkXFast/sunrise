@@ -167,17 +167,12 @@ pub struct BlockSprites {
     pub cube: bool,
 }
 
-/// The textures an item's default model draws with, as `item_sprites` reads them: the item
-/// model resolved for a default stack of the item (`ItemModelResolver`) in the GUI.
+/// Textures drawn by an item's default ownerless, levelless GUI model (`item_sprites`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 // exhaustive: the game builds it with a literal; mods only read it
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct ItemSprites {
-    /// The sprites its layers' quads draw, in draw order, each with the tint index its quads read:
-    /// a generated item's `layer0`, `layer1` and so on with their layer number
-    /// (`ItemModelGenerator`), a block item's face textures with their faces' `tintindex` (`-1`
-    /// for none). The item's tint sources decide whether an index colours anything. A texture is listed once per tint index. A layer a special model draws (a shield,
-    /// a bed) has no quads here and adds nothing.
+    /// Distinct quad `(texture, tint_index)` pairs in draw order; built-in special models emit no quads here.
     pub layers: Vec<ItemSprite>,
     /// The first layer's particle sprite (`particleMaterial`), if the model has a layer.
     pub particle: Option<String>,
@@ -188,11 +183,9 @@ pub struct ItemSprites {
 // exhaustive: the game builds it with a literal; mods only read it
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct ItemSprite {
-    /// The sprite's name (`minecraft:item/apple`): with `textures/` and `.png` around its path, the
-    /// texture a resource read finds.
+    /// Sprite identifier (`minecraft:item/apple`), corresponding to `textures/<path>.png` for pack-backed sprites.
     pub texture: String,
-    /// The tint index its quads read: the item's `ItemTintSource` at that index colours it, if
-    /// the item has one there. `-1` for a face with none.
+    /// Quad tint index (`-1` when untinted), resolved against the item's `ItemTintSource` table.
     pub tint_index: i32,
 }
 

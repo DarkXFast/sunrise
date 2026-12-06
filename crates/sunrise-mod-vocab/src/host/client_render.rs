@@ -103,8 +103,9 @@ pub trait ClientRenderClientHost {
     /// of 0 or pixels that are not `width * height * 4` bytes, `TooLarge` for a side past the
     /// device's largest 2D texture, `BadMipLevels` for `mip_levels` of 0 or past the full
     /// chain, `NameTaken` for an id that already names a dynamic texture, and `DeviceRefused`
-    /// when the graphics device refuses the texture: it is made within the call, so running out
-    /// of GPU memory is this call's answer, and the id stays free to create again.
+    /// when the graphics device refuses the texture: allocation and level-0 upload run
+    /// synchronously within the call (blocking on the device error scope), so running out of
+    /// GPU memory is this call's answer and the id stays free to create again.
     fn create_dynamic_texture(
         &mut self,
         id: &Identifier,
@@ -231,13 +232,7 @@ pub trait ClientRenderClientHost {
     fn texture_sprites(&self, textures: &[&str]) -> Vec<Option<SpriteRef>>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
-    /// For a client mod: the textures each item's default model draws with, the item mapped to its
-    /// sprites as `block_sprites` maps a block (a recipe viewer's colour search, a minimap grouping
-    /// items by colour). The model is resolved for a default stack of the item in the GUI
-    /// (`ItemModelResolver`), resource packs included: each layer's sprite name and tint index in
-    /// draw order, and its particle sprite. None for an item the game does not know. Read the
-    /// pixels of a sprite by its name's texture (`textures/<path>.png`). Read again after a resource
-    /// reload.
+    /// Reads each item's default GUI model quad sprite names, tint indices, and first-layer particle sprite (ownerless, levelless; `None` for unknown items).
     fn item_sprites(&self, items: &[ItemKey]) -> Vec<Option<ItemSprites>>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.

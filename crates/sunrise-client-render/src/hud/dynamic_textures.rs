@@ -502,10 +502,7 @@ impl Store {
         Ok(written)
     }
 
-    /// Make texture `handle` of `size` and `mip_levels` levels now, on the calling thread, with
-    /// level 0 written from `rgba` through `queue`: what `create_dynamic_texture` does within
-    /// the call. A device refusal (out of video memory, or a limit it reported wrongly) is
-    /// returned and leaves no GPU texture.
+    /// Synchronously allocates `handle` (`size`, `mip_levels`), uploads level 0, and creates its view inside error scopes.
     pub fn create_now(
         &self,
         device: &wgpu::Device,
@@ -515,7 +512,24 @@ impl Store {
         mip_levels: u32,
         rgba: &[u8],
     ) -> Result<(), wgpu::Error> {
-        let texture = make_texture(device, size, mip_levels)?;
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let out_of_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dynamic texture"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
         queue.write_texture(
             texture.as_image_copy(),
             rgba,
@@ -531,6 +545,11 @@ impl Store {
             },
         );
         let view = texture.create_view(&Default::default());
+        if let Some(error) =
+            pollster::block_on(out_of_memory.pop()).or(pollster::block_on(validation.pop()))
+        {
+            return Err(error);
+        }
         self.lock().insert(
             handle,
             Gpu {

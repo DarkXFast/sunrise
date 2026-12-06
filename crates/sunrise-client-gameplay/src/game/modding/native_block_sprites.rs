@@ -49,26 +49,42 @@ impl ClientGame<'_> {
         (atlas, split)
     }
 
-    /// For a client mod: the textures each item's default model draws with (`item_sprites`): the
-    /// model resolved for a default stack in the GUI, its quads' sprites and tint indices in draw
-    /// order (each pair once) and the first layer's particle sprite. None for an unknown item.
+    /// Default GUI model quad sprites, tint indices, and first-layer particle sprite per item (`None` for unknown or re-entered items).
     pub(in crate::game) fn item_sprites(
         &self,
         items: &[mod_api::ItemKey],
     ) -> Vec<Option<mod_api::ItemSprites>> {
+        thread_local! {
+            static ACTIVE: std::cell::RefCell<Vec<std::sync::Arc<str>>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        struct ActiveGuard;
+        impl Drop for ActiveGuard {
+            fn drop(&mut self) {
+                ACTIVE.with_borrow_mut(|stack| {
+                    stack.pop();
+                });
+            }
+        }
         items
             .iter()
             .map(|&key| {
                 let (item, true) = self.lookup_gui_item_id(key)? else {
                     return None;
                 };
+                // Guard against a registered model/select/range/special callback querying its own item recursively.
+                let entered = ACTIVE.with_borrow_mut(|active| {
+                    if active.iter().any(|seen| seen == &item) {
+                        return false;
+                    }
+                    active.push(item.clone());
+                    true
+                });
+                if !entered {
+                    return None;
+                }
+                let _guard = ActiveGuard;
                 let stack = sunrise_items::items::ItemStack::new(&item, 1);
-                let state = self.resolve_item(
-                    &stack,
-                    sunrise_assets::item_model::DisplayContext::Gui,
-                    None,
-                    0,
-                );
+                let state = self.resolve_item_for_sprites(&stack);
                 let mut layers: Vec<mod_api::ItemSprite> = Vec::new();
                 for layer in &state.layers {
                     let sunrise_client::item_render::LayerGeometry::Quads(model) = &layer.geometry
@@ -778,9 +794,6 @@ fn sprite_name(sprite: &str) -> String {
 mod item_sprites_tests {
     use mod_api::{ItemSprite, ItemSprites};
 
-    /// #7179: an item's sprites are its default model's: a generated item's layers with the tint
-    /// index each reads in draw order, a block item's face textures, its particle sprite, and none
-    /// for an unknown item.
     #[test]
     #[ignore = "daily"]
     fn an_item_reads_the_sprites_its_default_model_draws() {
@@ -790,8 +803,10 @@ mod item_sprites_tests {
                 texture: texture.into(),
                 tint_index,
             };
+            let unknown = mod_api::__private::parts_installation::item_key(u32::MAX);
             let read = game.item_sprites(&[
                 key("minecraft:apple"),
+                unknown,
                 key("minecraft:leather_helmet"),
                 key("minecraft:stone"),
             ]);
@@ -802,23 +817,22 @@ mod item_sprites_tests {
                     particle: Some("minecraft:item/apple".into()),
                 })
             );
-            // A generated layer's quads read its layer number (`ItemModelGenerator`), in draw
-            // order: the dyed layer 0, the overlay 1.
+            assert_eq!(read[1], None);
             assert_eq!(
-                read[1].as_ref().unwrap().layers,
+                read[2].as_ref().unwrap().layers,
                 [
                     sprite("minecraft:item/leather_helmet", 0),
                     sprite("minecraft:item/leather_helmet_overlay", 1),
                 ]
             );
-            // A block item gives its block model's face textures.
-            let stone = read[2].as_ref().unwrap();
+            let stone = read[3].as_ref().unwrap();
             assert_eq!(stone.layers, [sprite("minecraft:block/stone", -1)]);
             assert_eq!(stone.particle.as_deref(), Some("minecraft:block/stone"));
-            // An id the game does not know.
-            if let Some(unknown) = mod_api::__private::item_key("mymod:not_an_item") {
-                assert_eq!(game.item_sprites(&[unknown]), [None]);
-            }
+
+            // Resolution is ownerless and levelless, so changing the current dimension leaves sprites unchanged.
+            let before_dim = game.item_sprites(&[key("minecraft:apple")]);
+            game.common.level.dimension = "minecraft:the_nether".into();
+            assert_eq!(game.item_sprites(&[key("minecraft:apple")]), before_dim);
         });
     }
 }

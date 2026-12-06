@@ -968,8 +968,7 @@ pub fn accept_mod(
     Ok(())
 }
 
-/// Whether `content` declares any item or item-bearing block whose components
-/// must be validated against vanilla's `items.json` (`known_components`).
+/// Whether `content` declares any item or item-bearing block requiring `items.json` component validation.
 pub fn needs_known_components(content: &sunrise_mod_package::Content) -> bool {
     !content.items.is_empty() || content.blocks.iter().any(|b| b.item)
 }

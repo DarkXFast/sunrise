@@ -79,9 +79,7 @@ enum Storage {
         Arc<[(String, ResourceSource)]>,
         Option<ResourceSource>,
     ),
-    /// Sparse overlay over `base`: holds only overriding/merged files, hidden
-    /// names, and stacked layers without walking or cloning `base` (matching
-    /// vanilla `MultiPackResourceManager` / `FallbackResourceManager`).
+    /// Sparse overlay over `base` holding overrides, hidden names, and stacked layers without walking `base`.
     Overlay {
         base: ResourceSource,
         overrides: BTreeMap<String, Resource>,
@@ -89,6 +87,11 @@ enum Storage {
         layers: BTreeMap<String, Vec<Resource>>,
         raw: Option<ResourceSource>,
         list_cache: std::sync::Mutex<HashMap<String, Vec<String>>>,
+    },
+    /// Lazy view restricting `source` to resource names starting with `prefix` (preserving `prefix`).
+    FilterPrefix {
+        source: ResourceSource,
+        prefix: String,
     },
 }
 
@@ -170,6 +173,7 @@ impl std::fmt::Debug for ResourceSource {
             Storage::Prefix { .. } => "Prefix",
             Storage::Index(..) => "Index",
             Storage::Overlay { .. } => "Overlay",
+            Storage::FilterPrefix { .. } => "FilterPrefix",
             Storage::Fixed { .. } => "Fixed",
         };
         f.debug_tuple("ResourceSource").field(&kind).finish()
@@ -315,6 +319,19 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, active: &mut BTreeSet<Pa
     active.remove(&canonical);
 }
 
+fn dir_has_file(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() || (path.is_dir() && dir_has_file(&path)) {
+            return true;
+        }
+    }
+    false
+}
+
 impl ResourceSource {
     /// Observe whether any reader still owns this resource generation, without retaining it.
     pub fn liveness(&self) -> impl Fn() -> bool + Send + Sync + use<> {
@@ -367,9 +384,23 @@ impl ResourceSource {
                 hidden,
                 ..
             } if hidden.is_empty() => {
-                let mut names: BTreeSet<String> = base.namespaces(top).into_iter().collect();
+                let mut names: BTreeSet<String> = match base.0.as_ref() {
+                    Storage::Directory(root) => base
+                        .namespaces(top)
+                        .into_iter()
+                        .filter(|ns| dir_has_file(&root.join(top).join(ns)))
+                        .collect(),
+                    _ => base.namespaces(top).into_iter().collect(),
+                };
                 names.extend(collect(overrides.keys().map(String::as_str), top));
                 names.into_iter().collect()
+            }
+            Storage::FilterPrefix { source, prefix } => {
+                if prefix.as_str() == format!("{top}/") {
+                    source.namespaces(top)
+                } else {
+                    Vec::new()
+                }
             }
             _ => collect(
                 self.list(&format!("{top}/")).iter().map(String::as_str),
@@ -407,8 +438,7 @@ impl ResourceSource {
     ) -> Self {
         Self::from(Storage::Index(files, layers, Arc::from([]), raw))
     }
-    /// A sparse overlay over `base` holding only overriding files, hidden names,
-    /// and stacked layers without walking or cloning `base`.
+    /// Sparse overlay over `base` holding overrides, hidden names, and layers without walking `base`.
     pub fn overlay_with_layers(
         base: Self,
         overrides: BTreeMap<String, Resource>,
@@ -453,6 +483,10 @@ impl ResourceSource {
     pub fn stack(&self, name: &str) -> Vec<Resource> {
         match self.0.as_ref() {
             Storage::ServerProfile(source) if server_resource(name) => source.stack(name),
+            Storage::FilterPrefix { source, prefix } if name.starts_with(prefix.as_str()) => {
+                source.stack(name)
+            }
+            Storage::FilterPrefix { .. } => Vec::new(),
             Storage::Index(files, layers, ..) => match layers.get(name) {
                 Some(layers) => layers.clone(),
                 None => files.get(name).cloned().into_iter().collect(),
@@ -543,6 +577,13 @@ impl ResourceSource {
     pub fn restricted_to_server(self) -> Self {
         Self::from(Storage::ServerProfile(self))
     }
+    /// Lazily restrict this source to resource names starting with `prefix`, retaining `prefix`.
+    pub fn restricted_to_prefix(self, prefix: impl Into<String>) -> Self {
+        Self::from(Storage::FilterPrefix {
+            source: self,
+            prefix: prefix.into(),
+        })
+    }
     pub fn archive(path: &Path) -> io::Result<Self> {
         Ok(Self::opened_archive(Zip::open(path)?))
     }
@@ -585,6 +626,13 @@ impl ResourceSource {
             }
             Storage::Archive(archive) => archive.read(name),
             Storage::Prefix { source, prefix } => source.read(&format!("{prefix}{name}")),
+            Storage::FilterPrefix { source, prefix } => {
+                if name.starts_with(prefix.as_str()) {
+                    source.read(name)
+                } else {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                }
+            }
             Storage::Fixed { names, read, .. } => read_fixed(names, read.as_ref(), name, None),
             Storage::Index(files, ..) => files
                 .get(name)
@@ -670,6 +718,13 @@ impl ResourceSource {
                 None if hidden.contains(name) => Ok(None),
                 None => base.open_resource(ResourcePath(name)),
             },
+            Storage::FilterPrefix { source, prefix } => {
+                if name.starts_with(prefix.as_str()) {
+                    source.open_resource(ResourcePath(name))
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
     /// The folder that supplies `name`, following an index to the layer its
@@ -685,6 +740,10 @@ impl ResourceSource {
                 .flatten(),
             Storage::Archive(_) | Storage::Fixed { .. } => None,
             Storage::Prefix { source, prefix } => source.folder_of(&format!("{prefix}{name}")),
+            Storage::FilterPrefix { source, prefix } => name
+                .starts_with(prefix.as_str())
+                .then(|| source.folder_of(name))
+                .flatten(),
             Storage::Index(files, ..) => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.folder_of(name),
                 ResourceStorage::Bytes(_) => None,
@@ -723,6 +782,13 @@ impl ResourceSource {
             Storage::Archive(archive) => archive.copy_to(name, out, budget).map(|_| ()),
             Storage::Prefix { source, prefix } => {
                 source.copy_to(&format!("{prefix}{name}"), out, budget)
+            }
+            Storage::FilterPrefix { source, prefix } => {
+                if name.starts_with(prefix.as_str()) {
+                    source.copy_to(name, out, budget)
+                } else {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                }
             }
             Storage::Index(files, ..) => match &files
                 .get(name)
@@ -781,6 +847,13 @@ impl ResourceSource {
             }
             Storage::Archive(archive) => archive.read_head(name, max),
             Storage::Prefix { source, prefix } => source.read_head(&format!("{prefix}{name}"), max),
+            Storage::FilterPrefix { source, prefix } => {
+                if name.starts_with(prefix.as_str()) {
+                    source.read_head(name, max)
+                } else {
+                    Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()))
+                }
+            }
             Storage::Fixed { names, read, .. } => read_fixed(names, read.as_ref(), name, Some(max)),
             Storage::Index(files, ..) => match &files
                 .get(name)
@@ -828,6 +901,9 @@ impl ResourceSource {
             Storage::ServerProfile(source) => server_resource(name) && source.contains(name),
             Storage::Archive(archive) => archive.contains(name),
             Storage::Prefix { source, prefix } => source.contains(&format!("{prefix}{name}")),
+            Storage::FilterPrefix { source, prefix } => {
+                name.starts_with(prefix.as_str()) && source.contains(name)
+            }
             Storage::Index(files, ..) => files.contains_key(name),
             Storage::Overlay {
                 base,
@@ -860,6 +936,12 @@ impl ResourceSource {
             Storage::Archive(archive) => return archive.read_limited(name, max),
             Storage::Prefix { source, prefix } => {
                 return source.read_limited(&format!("{prefix}{name}"), max);
+            }
+            Storage::FilterPrefix { source, prefix } => {
+                if name.starts_with(prefix.as_str()) {
+                    return source.read_limited(name, max);
+                }
+                return Err(io::Error::new(io::ErrorKind::NotFound, name.to_owned()));
             }
             Storage::Fixed { names, read, .. } => {
                 read_fixed(names, read.as_ref(), name, Some(max.saturating_add(1)))?
@@ -930,6 +1012,18 @@ impl ResourceSource {
                 .into_iter()
                 .filter_map(|name| name.strip_prefix(base).map(str::to_owned))
                 .collect(),
+            Storage::FilterPrefix {
+                source,
+                prefix: filter,
+            } => {
+                if prefix.starts_with(filter.as_str()) {
+                    source.list(prefix)
+                } else if filter.starts_with(prefix) {
+                    source.list(filter)
+                } else {
+                    Vec::new()
+                }
+            }
             Storage::Fixed { names, .. } => names[names.partition_point(|n| n.as_str() < prefix)..]
                 .iter()
                 .take_while(|name| name.starts_with(prefix))
@@ -1029,6 +1123,13 @@ impl ResourceSource {
                 }
                 out.into_iter().collect()
             }
+            Storage::FilterPrefix { source, prefix } => {
+                if prefix.as_str() == format!("{top}/") {
+                    source.list_under(top, kinds)
+                } else {
+                    Vec::new()
+                }
+            }
             _ => self
                 .list(&format!("{top}/"))
                 .into_iter()
@@ -1080,6 +1181,10 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => {
                 source.file_fingerprint(&format!("{prefix}{name}"), archives)
             }
+            Storage::FilterPrefix { source, prefix } => name
+                .starts_with(prefix.as_str())
+                .then(|| source.file_fingerprint(name, archives))
+                .flatten(),
             Storage::Fixed { fingerprint, .. } => fingerprint(name),
             Storage::Index(files, ..) => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.file_fingerprint(name, archives),
@@ -1622,9 +1727,6 @@ mod tests {
             indexed.list_under("data", &["tags"])
         );
         assert_eq!(overlay.namespaces("assets"), indexed.namespaces("assets"));
-        // Also exercise the empty-`hidden` fast path of `namespaces`: it delegates to
-        // `base.namespaces` (which reports namespace directories, including empty ones,
-        // matching `Storage::Directory`) while `list` still omits empty directories.
         let empty_dir = fixture.0.join("base/assets/empty_ns");
         fs::create_dir_all(&empty_dir).unwrap();
         let overlay_no_hidden = ResourceSource::overlay_with_layers(
@@ -1639,7 +1741,7 @@ mod tests {
         );
         assert_eq!(
             overlay_no_hidden.namespaces("assets"),
-            ["empty_ns", "minecraft", "mod_a"]
+            ["minecraft", "mod_a"]
         );
         assert!(
             overlay_no_hidden
@@ -1647,6 +1749,40 @@ mod tests {
                 .iter()
                 .all(|name| !name.contains("empty_ns")),
             "list() must not emit empty directories"
+        );
+        fs::write(
+            fixture.0.join("base/pack.mcmeta"),
+            r#"{"pack":{"pack_format":61}}"#,
+        )
+        .unwrap();
+        let data_only =
+            ResourceSource::directory(fixture.0.join("base")).restricted_to_prefix("data/");
+        assert!(!data_only.contains("pack.mcmeta"));
+        assert!(!data_only.contains("assets/minecraft/lang/en_us.json"));
+        assert!(data_only.contains("data/minecraft/tags/block/base.json"));
+        assert!(data_only.read("pack.mcmeta").is_err());
+        assert!(data_only.read("assets/minecraft/lang/en_us.json").is_err());
+        assert!(data_only.namespaces("assets").is_empty());
+        assert_eq!(data_only.namespaces("data"), ["minecraft"]);
+        assert_eq!(data_only.list(""), ["data/minecraft/tags/block/base.json"]);
+        let data_overlay = ResourceSource::overlay_with_layers(
+            data_only,
+            BTreeMap::from([(
+                "data/mod_a/tags/block/extra.json".to_owned(),
+                Resource::bytes(b"{}".to_vec()),
+            )]),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            None,
+        );
+        assert!(!data_overlay.contains("pack.mcmeta"));
+        assert!(!data_overlay.contains("assets/minecraft/lang/en_us.json"));
+        assert_eq!(
+            data_overlay.list(""),
+            [
+                "data/minecraft/tags/block/base.json",
+                "data/mod_a/tags/block/extra.json",
+            ]
         );
         for name in [
             "assets/minecraft/lang/en_us.json",
