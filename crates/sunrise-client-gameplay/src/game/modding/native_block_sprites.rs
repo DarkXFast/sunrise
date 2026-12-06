@@ -92,19 +92,19 @@ impl ClientGame<'_> {
                         continue;
                     };
                     for quad in &model.quads {
-                        let sprite = mod_api::ItemSprite {
-                            texture: sprite_name(&quad.material.sprite),
-                            tint_index: quad.tint_index,
-                        };
+                        let sprite = mod_api::ItemSprite::new(
+                            sprite_name(&quad.material.sprite),
+                            quad.tint_index,
+                        );
                         if !layers.contains(&sprite) {
                             layers.push(sprite);
                         }
                     }
                 }
-                Some(mod_api::ItemSprites {
+                Some(mod_api::ItemSprites::new(
                     layers,
-                    particle: state.layers.first().map(|l| sprite_name(&l.particle)),
-                })
+                    state.layers.first().map(|l| sprite_name(&l.particle)),
+                ))
             })
             .collect()
     }
@@ -799,10 +799,7 @@ mod item_sprites_tests {
     fn an_item_reads_the_sprites_its_default_model_draws() {
         super::super::native_entity_refs::tests::with_client_game(|game| {
             let key = |id: &str| mod_api::__private::item_key(id).unwrap();
-            let sprite = |texture: &str, tint_index| ItemSprite {
-                texture: texture.into(),
-                tint_index,
-            };
+            let sprite = |texture: &str, tint_index| ItemSprite::new(texture.into(), tint_index);
             let unknown = mod_api::__private::parts_installation::item_key(u32::MAX);
             let read = game.item_sprites(&[
                 key("minecraft:apple"),
@@ -812,10 +809,10 @@ mod item_sprites_tests {
             ]);
             assert_eq!(
                 read[0],
-                Some(ItemSprites {
-                    layers: vec![sprite("minecraft:item/apple", 0)],
-                    particle: Some("minecraft:item/apple".into()),
-                })
+                Some(ItemSprites::new(
+                    vec![sprite("minecraft:item/apple", 0)],
+                    Some("minecraft:item/apple".into()),
+                ))
             );
             assert_eq!(read[1], None);
             assert_eq!(
