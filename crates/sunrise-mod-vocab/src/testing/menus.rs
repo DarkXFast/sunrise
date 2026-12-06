@@ -1,9 +1,7 @@
 //! The menus fake: blockless mod menus opened on a test host, their live data, and closes.
 use super::{FakeHost, FakePlayers};
 use crate::prelude::{MenusBackendMut, PlayerMenusBackend, PlayerMenusBackendMut};
-use crate::{
-    Hand, MenuDataRefusal, MenuKey, MenuRef, ModMenuOpen, OpenMenuError, PlayerRef, Text,
-};
+use crate::{Hand, MenuDataRefusal, MenuKey, MenuRef, ModMenuOpen, OpenMenuError, PlayerRef, Text};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -496,7 +494,7 @@ mod tests {
 
     #[test]
     fn an_open_inside_a_transaction_installs_at_the_outermost_commit_and_an_abort_keeps_the_old_menu()
-    {
+     {
         let (mut host, player) = joined();
         let kind = status_kind(&mut host);
         let first = player
@@ -706,7 +704,7 @@ mod tests {
 
     #[test]
     fn setting_a_data_slot_writes_the_live_value_and_refuses_stale_undeclared_and_the_inventory_menu()
-    {
+     {
         let (mut host, player) = joined();
         let kind = status_kind(&mut host);
         let menu = player

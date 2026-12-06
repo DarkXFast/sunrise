@@ -18,17 +18,13 @@ where
 /// An entity capability provider, as the registrar keeps it.
 pub type EntityProvider<T, C = ()> = dyn EntityCapabilityProvider<T, C>;
 
-/// The entity types one registration answers for, named by a reserved family id in place of one
-/// entity type id: what NeoForge 26.3 reaches by registering the same provider for every type in
-/// `BuiltInRegistries.ENTITY_TYPE`.
+/// Entity type family selected by a reserved family id in place of one entity type id.
 // hidden: the registrar's reading of a reserved id; mods name a family by its id const
 // exhaustive: the closed set of families the game classifies entity types into
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityCapabilityFamily {
-    /// Every living entity type (`LivingEntity`), vanilla's and the mods' alike: the
-    /// classification is the entity-type table's, the one `LevelHost::entity_type_is_living`
-    /// reads.
+    /// Every living entity type (`LivingEntity`) as classified by the resolved entity-type table.
     Living,
     /// Every entity type, living or not.
     All,
@@ -190,9 +186,7 @@ impl<T: ?Sized + 'static, C: Copy + 'static> EntityProviders<T, C> {
         )
     }
 
-    /// A mod's handler where the game would answer with its own unless a mod comes first:
-    /// `before_game` (exact, then living, then all), else the game's own (`game`), else
-    /// ordinary providers (exact, then living, then all), in registration order per tier.
+    /// Runs `before_game`, game default, then ordinary providers (exact -> living -> all per tier).
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
         answered(self.answer(host, |_| game), None)
     }
@@ -227,23 +221,7 @@ impl dyn Registrar + '_ {
         self.entity_part(entity, part);
         Ok(())
     }
-    /// Answer entity capability `key` for entity type `kind` (`mymod:robot`,
-    /// `minecraft:player`) with `provider`, which gives a handler for one entity, or none:
-    /// `r.entity_capability(&ENTITY_ITEMS, "mymod:robot", |_, robot, ()| Some(Box::new(Cargo(robot))))`.
-    /// Asked as `block_entity_capability`'s are. The capability name and entity type id must be
-    /// fully qualified resource identifiers. The entity type can be declared later in
-    /// registration; an unknown type refuses load. A key with a different handler type `T` or
-    /// context type `C` from the canonical binding refuses registration.
-    ///
-    /// `kind` may also be a family's reserved id, answering for every type in it in one
-    /// registration: [`LIVING_ENTITY_FAMILY`](crate::LIVING_ENTITY_FAMILY) (`minecraft:living_entity`)
-    /// for every living entity type and [`ALL_ENTITY_FAMILY`](crate::ALL_ENTITY_FAMILY)
-    /// (`minecraft:entity`) for every entity type, living or not. Families are stored disjointly
-    /// from concrete entity types and request no registry key, so they cannot be refused as an
-    /// unknown type or collide with a declared entity id. Lookup runs `before_game` providers,
-    /// then the game's own provider, then ordinary providers; within each phase, exact-type
-    /// providers run first, then `LIVING_ENTITY_FAMILY`, then `ALL_ENTITY_FAMILY` (registration
-    /// order within each tier), so family providers run only after more specific providers decline.
+    /// Answer entity capability `key` for concrete `kind` or reserved family id ([`LIVING_ENTITY_FAMILY`](crate::LIVING_ENTITY_FAMILY), [`ALL_ENTITY_FAMILY`](crate::ALL_ENTITY_FAMILY)), running exact -> living -> all per phase.
     pub fn entity_capability<T: ?Sized + 'static, C: 'static>(
         &mut self,
         key: &EntityCapabilityKey<T, C>,
@@ -258,12 +236,7 @@ impl dyn Registrar + '_ {
             NativeCapabilityProvider::of::<T, _>(provider),
         );
     }
-    /// `entity_capability` for every entity type the game has, living or not: one registration
-    /// where NeoForge 26.3 registers the same provider for every entry of
-    /// `BuiltInRegistries.ENTITY_TYPE`.
-    /// `r.entity_capability_all(&RADIATION, |_, entity, ()| Some(Box::new(Exposure(entity))))`.
-    /// To answer ahead of the game's own provider, register `ALL_ENTITY_FAMILY`
-    /// (`minecraft:entity`) with `entity_capability_before_game`.
+    /// Registers an ordinary entity capability provider for every entity type (`ALL_ENTITY_FAMILY`).
     pub fn entity_capability_all<T: ?Sized + 'static, C: 'static>(
         &mut self,
         key: &EntityCapabilityKey<T, C>,
@@ -277,9 +250,7 @@ impl dyn Registrar + '_ {
             NativeCapabilityProvider::of::<T, _>(provider),
         );
     }
-    /// `entity_capability`, asked ahead of the game's own provider,
-    /// as a mod that replaces how a player's inventory is reached. Takes a family's reserved id
-    /// as `entity_capability` does.
+    /// Registers an entity capability provider ahead of the game's default for concrete `kind` or a family id.
     pub fn entity_capability_before_game<T: ?Sized + 'static, C: 'static>(
         &mut self,
         key: &EntityCapabilityKey<T, C>,

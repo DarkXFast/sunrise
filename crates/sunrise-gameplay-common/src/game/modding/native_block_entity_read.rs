@@ -307,8 +307,7 @@ mod part_holder_tests {
             Ok(Holder::BlockEntity([1, 64, 1]))
         );
 
-        // Stale handles from a prior open of the same dimension report `OtherLevel` on both
-        // occupied and empty cells.
+        // Stale handles from a prior open of the same dimension report `OtherLevel` on both occupied and empty cells.
         let prior_epoch = LevelRef::with_generation(WorldEpoch::new(9), DimensionKey::OVERWORLD, 1);
         let prior_open = LevelRef::with_generation(WorldEpoch::new(10), DimensionKey::OVERWORLD, 0);
         for old_level in [prior_epoch, prior_open] {
@@ -324,8 +323,7 @@ mod part_holder_tests {
             );
         }
 
-        // A temporarily loaned live block entity is absent from `world_block_entity` yet
-        // preserves its live identity and attachment store.
+        // A temporarily loaned live block entity is absent from `world_block_entity` yet keeps its live identity and attachments.
         let (lease, taken) = world.block_entities.take(&pos).unwrap();
         assert_eq!(world_block_entity(&world, level, [1, 64, 1]), None);
         assert_eq!(

@@ -747,7 +747,7 @@ mod tests {
 
     #[test]
     fn live_section_host_fluid_look_returns_none_without_panicking() {
-        let host = LiveSectionHost::new(None);
+        let host = LiveSectionHost::new(None, true);
         let stack =
             mod_api::FluidStack::new(mod_api::__private::parts_installation::fluid_key(0), 1000);
         assert_eq!(host.fluid_look(&stack), None);

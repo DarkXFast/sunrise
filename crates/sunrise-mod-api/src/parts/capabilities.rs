@@ -610,133 +610,130 @@ pub mod tests {
         #[mod_api::__subscriptions]
         impl Hooks for Empty {}
 
-        crate::testing::with_mods(
-            vec![ModEntry::new("tiers", Box::new(Empty))].into(),
-            || {
-                let exact_answers = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let living_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                let before_exact_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                let before_living_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                let before_all_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                let exact_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                let living_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                let all_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        crate::testing::with_mods(vec![ModEntry::new("tiers", Box::new(Empty))].into(), || {
+            let exact_answers = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let living_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let before_exact_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let before_living_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let before_all_answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let exact_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let living_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let all_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-                let mut registrar = PartRegistrar::new("tiers");
-                let registration = &mut registrar as &mut dyn Registrar;
-                // Register all -> living -> exact so registration order opposes tier precedence.
-                {
-                    let calls = Arc::clone(&all_calls);
-                    registration.entity_capability_all(&EXPOSURE, move |_, _, ()| {
-                        calls.fetch_add(1, Ordering::Relaxed);
-                        Some(Box::new(Marked(3)))
-                    });
-                }
-                {
-                    let flag = Arc::clone(&living_answers);
-                    let calls = Arc::clone(&living_calls);
-                    registration.entity_capability(
-                        &EXPOSURE,
-                        crate::LIVING_ENTITY_FAMILY,
-                        move |_, _, ()| {
-                            calls.fetch_add(1, Ordering::Relaxed);
-                            flag.load(Ordering::Relaxed)
-                                .then(|| Box::new(Marked(2)) as Box<dyn ResourceHandler<ItemResource>>)
-                        },
-                    );
-                }
-                {
-                    let flag = Arc::clone(&exact_answers);
-                    let calls = Arc::clone(&exact_calls);
-                    registration.entity_capability(&EXPOSURE, "minecraft:pig", move |_, _, ()| {
+            let mut registrar = PartRegistrar::new("tiers");
+            let registration = &mut registrar as &mut dyn Registrar;
+            // Register all -> living -> exact so registration order opposes tier precedence.
+            {
+                let calls = Arc::clone(&all_calls);
+                registration.entity_capability_all(&EXPOSURE, move |_, _, ()| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Some(Box::new(Marked(3)))
+                });
+            }
+            {
+                let flag = Arc::clone(&living_answers);
+                let calls = Arc::clone(&living_calls);
+                registration.entity_capability(
+                    &EXPOSURE,
+                    crate::LIVING_ENTITY_FAMILY,
+                    move |_, _, ()| {
                         calls.fetch_add(1, Ordering::Relaxed);
                         flag.load(Ordering::Relaxed)
-                            .then(|| Box::new(Marked(1)) as Box<dyn ResourceHandler<ItemResource>>)
-                    });
-                }
-                // Register before_game all -> living -> exact on ENTITY_ITEMS against game default.
-                {
-                    let flag = Arc::clone(&before_all_answers);
-                    registration.entity_capability_before_game(
-                        &ENTITY_ITEMS,
-                        crate::ALL_ENTITY_FAMILY,
-                        move |_, _, ()| {
-                            flag.load(Ordering::Relaxed)
-                                .then(|| Box::new(Marked(13)) as Box<dyn ResourceHandler<ItemResource>>)
-                        },
-                    );
-                }
-                {
-                    let flag = Arc::clone(&before_living_answers);
-                    registration.entity_capability_before_game(
-                        &ENTITY_ITEMS,
-                        crate::LIVING_ENTITY_FAMILY,
-                        move |_, _, ()| {
-                            flag.load(Ordering::Relaxed)
-                                .then(|| Box::new(Marked(12)) as Box<dyn ResourceHandler<ItemResource>>)
-                        },
-                    );
-                }
-                {
-                    let flag = Arc::clone(&before_exact_answers);
-                    registration.entity_capability_before_game(
-                        &ENTITY_ITEMS,
-                        "minecraft:player",
-                        move |_, _, ()| {
-                            flag.load(Ordering::Relaxed)
-                                .then(|| Box::new(Marked(11)) as Box<dyn ResourceHandler<ItemResource>>)
-                        },
-                    );
-                }
-                registration.entity_capability(&ENTITY_ITEMS, "minecraft:player", |_, _, ()| {
-                    Some(Box::new(Marked(21)))
+                            .then(|| Box::new(Marked(2)) as Box<dyn ResourceHandler<ItemResource>>)
+                    },
+                );
+            }
+            {
+                let flag = Arc::clone(&exact_answers);
+                let calls = Arc::clone(&exact_calls);
+                registration.entity_capability(&EXPOSURE, "minecraft:pig", move |_, _, ()| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    flag.load(Ordering::Relaxed)
+                        .then(|| Box::new(Marked(1)) as Box<dyn ResourceHandler<ItemResource>>)
                 });
-                assert!(registrar.refused.is_empty(), "{:?}", registrar.refused);
-                install_registrar(registrar, &rule_schema()).unwrap();
-                mod_vocab::__private::resolve_entity_types(
-                    ["minecraft:oak_boat", "minecraft:pig", "minecraft:player"],
-                    |id| Some(id != "minecraft:oak_boat"),
-                )
-                .unwrap();
+            }
+            // Register before_game all -> living -> exact on ENTITY_ITEMS against game default.
+            {
+                let flag = Arc::clone(&before_all_answers);
+                registration.entity_capability_before_game(
+                    &ENTITY_ITEMS,
+                    crate::ALL_ENTITY_FAMILY,
+                    move |_, _, ()| {
+                        flag.load(Ordering::Relaxed)
+                            .then(|| Box::new(Marked(13)) as Box<dyn ResourceHandler<ItemResource>>)
+                    },
+                );
+            }
+            {
+                let flag = Arc::clone(&before_living_answers);
+                registration.entity_capability_before_game(
+                    &ENTITY_ITEMS,
+                    crate::LIVING_ENTITY_FAMILY,
+                    move |_, _, ()| {
+                        flag.load(Ordering::Relaxed)
+                            .then(|| Box::new(Marked(12)) as Box<dyn ResourceHandler<ItemResource>>)
+                    },
+                );
+            }
+            {
+                let flag = Arc::clone(&before_exact_answers);
+                registration.entity_capability_before_game(
+                    &ENTITY_ITEMS,
+                    "minecraft:player",
+                    move |_, _, ()| {
+                        flag.load(Ordering::Relaxed)
+                            .then(|| Box::new(Marked(11)) as Box<dyn ResourceHandler<ItemResource>>)
+                    },
+                );
+            }
+            registration.entity_capability(&ENTITY_ITEMS, "minecraft:player", |_, _, ()| {
+                Some(Box::new(Marked(21)))
+            });
+            assert!(registrar.refused.is_empty(), "{:?}", registrar.refused);
+            install_registrar(registrar, &rule_schema()).unwrap();
+            mod_vocab::__private::resolve_entity_types(
+                ["minecraft:oak_boat", "minecraft:pig", "minecraft:player"],
+                |id| Some(id != "minecraft:oak_boat"),
+            )
+            .unwrap();
 
-                let mut host = FakeHost::new();
-                host.join(1, 1);
-                host.level.entity(2, "minecraft:pig");
-                host.level.entity(3, "minecraft:oak_boat");
-                let exposure = |host: &mut dyn ServerHost, id| {
-                    EntityRef::new(WorldEpoch::new(1), id)
-                        .capability(host, &EXPOSURE, ())
-                        .map(|found| found.size(host))
-                };
-                // Exact declines -> living family answers; all-entity family is not called.
-                assert_eq!(exposure(&mut host, 2), Some(2));
-                assert_eq!(exact_calls.load(Ordering::Relaxed), 1);
-                assert_eq!(living_calls.load(Ordering::Relaxed), 1);
-                assert_eq!(all_calls.load(Ordering::Relaxed), 0);
-                // Exact and living both decline -> all-entity family answers.
-                living_answers.store(false, Ordering::Relaxed);
-                assert_eq!(exposure(&mut host, 2), Some(3));
-                assert_eq!(all_calls.load(Ordering::Relaxed), 1);
-                // Exact answers -> neither family provider runs.
-                exact_answers.store(true, Ordering::Relaxed);
-                assert_eq!(exposure(&mut host, 2), Some(1));
-                assert_eq!(all_calls.load(Ordering::Relaxed), 1);
+            let mut host = FakeHost::new();
+            host.join(1, 1);
+            host.level.entity(2, "minecraft:pig");
+            host.level.entity(3, "minecraft:oak_boat");
+            let exposure = |host: &mut dyn ServerHost, id| {
+                EntityRef::new(WorldEpoch::new(1), id)
+                    .capability(host, &EXPOSURE, ())
+                    .map(|found| found.size(host))
+            };
+            // Exact declines -> living family answers; all-entity family is not called.
+            assert_eq!(exposure(&mut host, 2), Some(2));
+            assert_eq!(exact_calls.load(Ordering::Relaxed), 1);
+            assert_eq!(living_calls.load(Ordering::Relaxed), 1);
+            assert_eq!(all_calls.load(Ordering::Relaxed), 0);
+            // Exact and living both decline -> all-entity family answers.
+            living_answers.store(false, Ordering::Relaxed);
+            assert_eq!(exposure(&mut host, 2), Some(3));
+            assert_eq!(all_calls.load(Ordering::Relaxed), 1);
+            // Exact answers -> neither family provider runs.
+            exact_answers.store(true, Ordering::Relaxed);
+            assert_eq!(exposure(&mut host, 2), Some(1));
+            assert_eq!(all_calls.load(Ordering::Relaxed), 1);
 
-                let items = |host: &mut dyn ServerHost, id| {
-                    EntityRef::new(WorldEpoch::new(1), id)
-                        .capability(host, &ENTITY_ITEMS, ())
-                        .map(|found| (found.owner(), found.size(host)))
-                };
-                // before_game exact > before_game living > before_game all > game default.
-                assert_eq!(items(&mut host, 1), Some(("tiers".into(), 11)));
-                before_exact_answers.store(false, Ordering::Relaxed);
-                assert_eq!(items(&mut host, 1), Some(("tiers".into(), 12)));
-                before_living_answers.store(false, Ordering::Relaxed);
-                assert_eq!(items(&mut host, 1), Some(("tiers".into(), 13)));
-                before_all_answers.store(false, Ordering::Relaxed);
-                assert_eq!(items(&mut host, 1), Some(("the game".into(), 41)));
-            },
-        );
+            let items = |host: &mut dyn ServerHost, id| {
+                EntityRef::new(WorldEpoch::new(1), id)
+                    .capability(host, &ENTITY_ITEMS, ())
+                    .map(|found| (found.owner(), found.size(host)))
+            };
+            // before_game exact > before_game living > before_game all > game default.
+            assert_eq!(items(&mut host, 1), Some(("tiers".into(), 11)));
+            before_exact_answers.store(false, Ordering::Relaxed);
+            assert_eq!(items(&mut host, 1), Some(("tiers".into(), 12)));
+            before_living_answers.store(false, Ordering::Relaxed);
+            assert_eq!(items(&mut host, 1), Some(("tiers".into(), 13)));
+            before_all_answers.store(false, Ordering::Relaxed);
+            assert_eq!(items(&mut host, 1), Some(("the game".into(), 41)));
+        });
     }
 
     /// Concrete entity ids matching family selector strings stay disjoint from family storage.

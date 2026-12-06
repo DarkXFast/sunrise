@@ -122,8 +122,7 @@ impl DatapackRegistriesRegistrar for PartRegistrar {
 }
 
 impl PartRegistrar {
-    /// Resolve each declaration's registry-backed dispatch variant sets now that custom registries
-    /// are frozen, so the installed schema holds its variants and a peer receives them.
+    /// Resolve registry-backed dispatch variant sets once custom registries freeze so installed schemas hold them.
     pub(crate) fn resolve_datapack_dispatch_variants(
         &mut self,
         registries: &mod_vocab::__private::FrozenCustomRegistries,
@@ -517,9 +516,7 @@ mod variant_registry_tests {
         }
     }
 
-    /// `#7677`: the declaring mod's dispatch reads a variant registry, and a JSON file names the
-    /// variant a dependent mod registered there, as NeoForge's dispatch over a
-    /// `Registry<MapCodec<? extends T>>` does.
+    /// `#7677`: a dependent mod registers a dispatch variant through a shared custom registry.
     #[test]
     pub(crate) fn a_dependent_mod_adds_a_dispatch_variant_through_the_registry() {
         crate::parts::install_parts(

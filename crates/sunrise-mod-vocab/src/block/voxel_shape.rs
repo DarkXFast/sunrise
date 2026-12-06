@@ -237,9 +237,7 @@ mod tests {
         assert!(holds(&batch, [0.75, 0.5, 0.75]));
         assert!(!holds(&batch, [0.1, 0.5, 0.5]));
         assert_eq!(
-            block
-                .join(&half, ShapeOp::from_truth_table(1))
-                .unwrap_err(),
+            block.join(&half, ShapeOp::from_truth_table(1)).unwrap_err(),
             VoxelShapeError::UnboundedVolume
         );
     }
@@ -250,12 +248,14 @@ mod tests {
         // New x is -z, y is y, z is x: a quarter turn that carries the corner to +x.
         let rotation = ShapeRotation::try_new([Axis::Z, Axis::Y, Axis::X], [true, false, false])
             .expect("a permutation");
-        assert_eq!(boxes_of(&corner.rotate(rotation)), [[
-            0.5, 0.0, 0.0, 1.0, 0.5, 0.5
-        ]]);
-        assert_eq!(boxes_of(&corner.rotate(ShapeRotation::IDENTITY)), [[
-            0.0, 0.0, 0.0, 0.5, 0.5, 0.5
-        ]]);
+        assert_eq!(
+            boxes_of(&corner.rotate(rotation)),
+            [[0.5, 0.0, 0.0, 1.0, 0.5, 0.5]]
+        );
+        assert_eq!(
+            boxes_of(&corner.rotate(ShapeRotation::IDENTITY)),
+            [[0.0, 0.0, 0.0, 0.5, 0.5, 0.5]]
+        );
         let edge = VoxelShape::try_from_boxes(&[[
             -9007199254740992.0,
             0.0,
@@ -268,14 +268,10 @@ mod tests {
         let flip_x = ShapeRotation::try_new([Axis::X, Axis::Y, Axis::Z], [true, false, false])
             .expect("a permutation");
         let flipped = edge.rotate(flip_x);
-        assert_eq!(boxes_of(&flipped), [[
-            9007199254740992.0,
-            0.0,
-            0.0,
-            9007199254740992.0,
-            1.0,
-            1.0
-        ]]);
+        assert_eq!(
+            boxes_of(&flipped),
+            [[9007199254740992.0, 0.0, 0.0, 9007199254740992.0, 1.0, 1.0]]
+        );
         assert!(flipped.optimize().unwrap().is_empty());
     }
 
@@ -294,6 +290,9 @@ mod tests {
         assert_eq!(inside.point, [0.25125, 0.25, 0.25]);
         assert_eq!(inside.face, [-1, 0, 0]);
         assert!(inside.inside);
-        assert_eq!(block.clip([2.5, 0.5, 0.5], [2.0, 0.5, 0.5], [0, 0, 0]), None);
+        assert_eq!(
+            block.clip([2.5, 0.5, 0.5], [2.0, 0.5, 0.5], [0, 0, 0]),
+            None
+        );
     }
 }

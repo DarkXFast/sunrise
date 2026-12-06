@@ -15,5 +15,5 @@ shared vocabulary validator and record each entry in `FakeHost::payloads` as a `
 
 A `PlayerRef` the fake no longer has online answers `StaleEpoch` and records nothing, a bundle
 records its entries in bundle order, and `FakeHost::payloads` joins `FakeHost::journal` (changing
-the test-only field type to `FakeJournal<(FakePlayers, FakeLevel, Vec<FakePayload>, Attachments)>`)
+the test-only field type to `FakeJournal<(FakePlayers, FakeLevel, FakeMenus, Vec<FakePayload>, Attachments)>`)
 so an aborted transaction leaves no send behind.

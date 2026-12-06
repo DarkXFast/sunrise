@@ -1097,13 +1097,7 @@ pub struct DataStore {
     /// Functions that failed to parse (id, message), for logging.
     pub errors: Vec<(String, String)>,
 }
-/// `<kind-dir>/<ns>:<path>` for a pack file the content tables read:
-/// `recipe/`, `recipe_filter/`, `loot_table/`, `advancement/`, `trade_set/`,
-/// `villager_trade/`, `dialog/`, `damage_type/`, `dimension_type/`, `chat_type/`, `data_maps/`,
-/// `test_environment/`, `test_instance/`, enchantments, enchantment providers, songs,
-/// instruments, painting variants, banner patterns, predicates, item modifiers, `world_clock/`,
-/// `worldgen/biome/`, `worldgen/structure/` or `tags/<sub>/`, where the id keeps the subpath for
-/// nested tag kinds.
+/// Maps a data pack path under `data/<ns>/` to its content-store key (`<kind-dir>/<ns>:<path>`).
 fn content_id(file: &str) -> Option<String> {
     let rest = file.strip_prefix("data/")?;
     let (ns, rest) = rest.split_once('/')?;

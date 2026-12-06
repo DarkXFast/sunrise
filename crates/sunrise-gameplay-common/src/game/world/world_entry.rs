@@ -12,8 +12,7 @@ use sunrise_game_data::Result;
 use sunrise_items::items::Items;
 use sunrise_level::biome::Biomes;
 
-/// Bind the world-owned registries' tags. `structure_holders` is the world's structure registry
-/// (the frozen one on `/reload`); without it, the export's and the packs' structures.
+/// Bind world-owned registry tags, using `structure_holders` when the generator owns them.
 pub fn bind_world_registry_tags(
     items: &mut Items,
     root: &std::path::Path,

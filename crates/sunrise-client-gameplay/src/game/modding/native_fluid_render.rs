@@ -588,8 +588,7 @@ mod tests {
         let absent = fluid_box_look("test:absent_honey", Some(&absent_look), 4, lookup).unwrap();
         let flat = fluid_box_look("test:flat_honey", Some(&flat_look), 4, lookup).unwrap();
 
-        // A failed blocks-atlas insert stitches a checkerboard under the requested ID, so
-        // `fluid_look` returns that stitched key and `texture_sprites` resolves that exact layer.
+        // A failed blocks-atlas insert stitches a checkerboard under the requested ID, so `fluid_look` returns that key.
         assert_eq!(broken.sprite, "test:block/broken_honey");
         assert_eq!(broken.box_look.layer, broken_layer);
         // Only a sprite absent from `sprite_layers` falls back to `missingno`.
@@ -622,59 +621,63 @@ mod tests {
         sunrise_gameplay_common::game::in_own_process(
             "game::client_side::native_fluid_render::tests::host_fluid_look_matches_fluid_box_for_vanilla_and_empty_stacks",
             || {
-                crate::game::native_entity_refs::tests::with_client_game(|game| {
-                    let water_key = mod_api::__private::fluid_key("minecraft:water").unwrap();
-                    let flowing_water_key =
-                        mod_api::__private::fluid_key("minecraft:flowing_water").unwrap();
-                    let lava_key = mod_api::__private::fluid_key("minecraft:lava").unwrap();
-                    let flowing_lava_key =
-                        mod_api::__private::fluid_key("minecraft:flowing_lava").unwrap();
-                    let empty_key = mod_api::__private::fluid_key("minecraft:empty").unwrap();
+                crate::game::native_entity_refs::tests::with_game_role_client(
+                    crate::prepared_test_root::prepared_root(&[]),
+                    sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
+                    |game| {
+                        let water_key = mod_api::__private::fluid_key("minecraft:water").unwrap();
+                        let flowing_water_key =
+                            mod_api::__private::fluid_key("minecraft:flowing_water").unwrap();
+                        let lava_key = mod_api::__private::fluid_key("minecraft:lava").unwrap();
+                        let flowing_lava_key =
+                            mod_api::__private::fluid_key("minecraft:flowing_lava").unwrap();
+                        let empty_key = mod_api::__private::fluid_key("minecraft:empty").unwrap();
 
-                    let water = FluidStack::new(water_key, 1000);
-                    let flowing_water = FluidStack::new(flowing_water_key, 1000);
-                    let lava = FluidStack::new(lava_key, 250);
-                    let flowing_lava = FluidStack::new(flowing_lava_key, 250);
-                    let zero_water = FluidStack::new(water_key, 0);
-                    let empty = FluidStack::new(empty_key, 1000);
-                    let unresolved = FluidStack {
-                        fluid: FluidIdentity::of_name("test:no_such_fluid").unwrap(),
-                        amount: 1000,
-                        components: None,
-                    };
+                        let water = FluidStack::new(water_key, 1000);
+                        let flowing_water = FluidStack::new(flowing_water_key, 1000);
+                        let lava = FluidStack::new(lava_key, 250);
+                        let flowing_lava = FluidStack::new(flowing_lava_key, 250);
+                        let zero_water = FluidStack::new(water_key, 0);
+                        let empty = FluidStack::new(empty_key, 1000);
+                        let unresolved = FluidStack {
+                            fluid: FluidIdentity::of_name("test:no_such_fluid").unwrap(),
+                            amount: 1000,
+                            components: None,
+                        };
 
-                    let water_look = ClientRenderClientHost::fluid_look(game, &water)
-                        .expect("water look resolves");
-                    assert_eq!(
-                        water_look,
-                        FluidLook::new("block/water_still".into(), 0xFF3F_76E4, 0)
-                    );
-                    assert_eq!(
-                        ClientRenderClientHost::fluid_look(game, &flowing_water),
-                        Some(water_look.clone())
-                    );
-                    assert!(
-                        ClientRenderClientHost::texture_sprites(game, &[&water_look.sprite])[0]
-                            .is_some(),
-                        "returned sprite must be present in the blocks atlas"
-                    );
+                        let water_look = ClientRenderClientHost::fluid_look(game, &water)
+                            .expect("water look resolves");
+                        assert_eq!(
+                            water_look,
+                            FluidLook::new("block/water_still".into(), 0xFF3F_76E4, 0)
+                        );
+                        assert_eq!(
+                            ClientRenderClientHost::fluid_look(game, &flowing_water),
+                            Some(water_look.clone())
+                        );
+                        assert!(
+                            ClientRenderClientHost::texture_sprites(game, &[&water_look.sprite])[0]
+                                .is_some(),
+                            "returned sprite must be present in the blocks atlas"
+                        );
 
-                    let lava_look = ClientRenderClientHost::fluid_look(game, &lava)
-                        .expect("lava look resolves");
-                    assert_eq!(
-                        lava_look,
-                        FluidLook::new("block/lava_still".into(), 0xFFFF_FFFF, 15)
-                    );
-                    assert_eq!(
-                        ClientRenderClientHost::fluid_look(game, &flowing_lava),
-                        Some(lava_look.clone())
-                    );
-                    assert_eq!(ClientReloadHost::fluid_look(game, &lava), Some(lava_look));
+                        let lava_look = ClientRenderClientHost::fluid_look(game, &lava)
+                            .expect("lava look resolves");
+                        assert_eq!(
+                            lava_look,
+                            FluidLook::new("block/lava_still".into(), 0xFFFF_FFFF, 15)
+                        );
+                        assert_eq!(
+                            ClientRenderClientHost::fluid_look(game, &flowing_lava),
+                            Some(lava_look.clone())
+                        );
+                        assert_eq!(ClientReloadHost::fluid_look(game, &lava), Some(lava_look));
 
-                    assert_eq!(ClientRenderClientHost::fluid_look(game, &zero_water), None);
-                    assert_eq!(ClientRenderClientHost::fluid_look(game, &empty), None);
-                    assert_eq!(ClientRenderClientHost::fluid_look(game, &unresolved), None);
-                });
+                        assert_eq!(ClientRenderClientHost::fluid_look(game, &zero_water), None);
+                        assert_eq!(ClientRenderClientHost::fluid_look(game, &empty), None);
+                        assert_eq!(ClientRenderClientHost::fluid_look(game, &unresolved), None);
+                    },
+                );
             },
         );
     }

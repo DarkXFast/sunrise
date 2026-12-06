@@ -89,14 +89,9 @@ pub const ENTITY_FLUIDS: EntityCapabilityKey<
     Option<Direction>,
 > = EntityCapabilityKey::new("sunrise:entity_fluids");
 
-/// Every living entity type (`LivingEntity`): the family id `Registrar::entity_capability`
-/// takes where a per-type registration takes one entity type id, so one registration answers
-/// for every mob, player and armor stand, vanilla's and the mods' alike. NeoForge 26.3 has no
-/// families: a mod giving every entity a capability loops `BuiltInRegistries.ENTITY_TYPE`.
+/// Every living entity type (`LivingEntity`): family id for `Registrar::entity_capability` covering mobs, players, and armor stands.
 pub const LIVING_ENTITY_FAMILY: &str = "minecraft:living_entity";
-/// Every entity type, living or not: the family id `Registrar::entity_capability` takes where a
-/// per-type registration takes one entity type id, and what `Registrar::entity_capability_all`
-/// registers in one call.
+/// Every entity type, living or not: family id for `Registrar::entity_capability` and `Registrar::entity_capability_all`.
 pub const ALL_ENTITY_FAMILY: &str = "minecraft:entity";
 
 /// The player inventory default's type domain, shared with registration-time coverage.
@@ -105,15 +100,7 @@ pub(crate) fn builtin_player_inventory_type(kind: &str) -> bool {
 }
 
 impl EntityRef {
-    /// `key`'s handler for this entity (`Entity.getCapability`), its providers given `context`
-    /// (`()` for [`ENTITY_ITEMS`], the side asked about for [`ENTITY_AUTOMATION`],
-    /// [`ENTITY_ENERGY`] and [`ENTITY_FLUIDS`]): the first provider to answer among `before_game`
-    /// providers (exact type, then [`LIVING_ENTITY_FAMILY`], then [`ALL_ENTITY_FAMILY`]), then
-    /// the game's own provider, then ordinary providers (exact type, then
-    /// [`LIVING_ENTITY_FAMILY`], then [`ALL_ENTITY_FAMILY`]), in registration order within each
-    /// tier. Family providers run only after more specific providers decline. None for a stale
-    /// handle and for an entity outside the level in place: no provider is asked for one.
-    /// Disabled mods' providers are skipped until their mod is re-enabled.
+    /// `key`'s handler for this entity (`Entity.getCapability`): runs `before_game`, game default, then ordinary providers (exact -> living -> all per tier); `None` if stale or outside the in-place level.
     pub fn capability<T: ?Sized + 'static, C: Copy + 'static>(
         self,
         host: &mut dyn ServerHost,

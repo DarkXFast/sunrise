@@ -688,8 +688,7 @@ fn a_level_writer_validates_level_identity_and_loaned_block_entities() {
             Ok(())
         );
 
-        // Temporarily loan the block entity out of the resident map; `edit_state_in` still accepts
-        // its live identity and journals the edit.
+        // Loan the block entity out of the resident map; `edit_state_in` still accepts its live identity and journals the edit.
         let (lease, taken) = game.world.block_entities.take(&(1, 64, 1)).unwrap();
         game.storage_scope(|game, _| {
             game.with_level(|_, level, ticks| {
@@ -707,14 +706,18 @@ fn a_level_writer_validates_level_identity_and_loaned_block_entities() {
         assert!(game.world.block_entities.put(lease, taken));
         assert_eq!(stored(press_part, game, entity), Some(11));
 
-        // Reopen the same dimension; handles from the prior open report `OtherLevel` on both an
-        // occupied cell and an empty cell.
+        // Reopen the world with a fresh epoch; handles from the prior open report `OtherLevel` on both occupied and empty cells.
+        use mod_api::__private::game::Fields as _;
+        use sunrise_gameplay_common::game::native_lifecycle_common::NativeLifecycleCommonGameExt1 as _;
         let stale_occupied = entity;
         let stale_empty = press(game, (2, 64, 1));
         game.world.block_entities.remove(&(2, 64, 1));
         game.native_level_closed(Dim::Overworld);
+        game.native_lifecycle_world_closed();
+        game.native_lifecycle_open_started();
         game.native_level_opened(Dim::Overworld);
-        let _fresh = press(game, (1, 64, 1));
+        let fresh = press(game, (1, 64, 1));
+        assert_ne!(stale_occupied.fields().level, fresh.fields().level);
         game.with_level(|_, level, ticks| {
             let mut writer =
                 sunrise_gameplay_common::game::mod_api_host::LevelTicks::new(level, ticks);

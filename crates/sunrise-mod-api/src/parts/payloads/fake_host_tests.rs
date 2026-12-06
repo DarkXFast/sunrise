@@ -187,10 +187,7 @@ fn a_bundle_records_its_entries_in_bundle_order() {
             .unwrap()
             .push(&tokens.second, &Counter { counter: 2 })
             .unwrap();
-        assert_eq!(
-            bundle.send(&mut host, first),
-            Ok(PayloadAccepted::Queued)
-        );
+        assert_eq!(bundle.send(&mut host, first), Ok(PayloadAccepted::Queued));
         assert_eq!(
             recorded(&host),
             [

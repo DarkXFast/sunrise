@@ -205,10 +205,11 @@ impl<M: DataMap> ExactSizeIterator for DataMapEntries<'_, M> {}
 type NetworkValueFn = Box<dyn Fn(&Tag) -> Option<Tag> + Send + Sync>;
 type MergeFn =
     Box<dyn Fn(&dyn DataMapContext, &Identifier, &Tag, &Tag) -> Result<Tag, String> + Send + Sync>;
-type RemovePartialFn =
-    Box<dyn Fn(&dyn DataMapContext, &Identifier, &Tag, &Tag) -> Result<Option<Tag>, String>
+type RemovePartialFn = Box<
+    dyn Fn(&dyn DataMapContext, &Identifier, &Tag, &Tag) -> Result<Option<Tag>, String>
         + Send
-        + Sync>;
+        + Sync,
+>;
 
 /// Descriptor for a by-name data map on a registry that has no typed key
 /// (such as a datapack registry), paired with [`data_map_value`] and [`data_map_entries`].
@@ -1452,7 +1453,11 @@ mod tests {
             .merge(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2))
             .unwrap_err();
         assert!(merge_err.contains("minecraft:item") && merge_err.contains("poison_test:shared"));
-        assert!(item_map.merge(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2)).is_err());
+        assert!(
+            item_map
+                .merge(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2))
+                .is_err()
+        );
 
         // Same owner and map id on another registry stays enabled.
         assert_eq!(
@@ -1526,7 +1531,9 @@ mod tests {
 
         // Off: callbacks do not run, projection omits, and nothing is poisoned.
         assert!(crate::runtime::set_mod_enabled("toggle_mod", false));
-        let merge_err = map.merge(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2)).unwrap_err();
+        let merge_err = map
+            .merge(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2))
+            .unwrap_err();
         assert!(merge_err.contains("disabled"), "got {merge_err}");
         let remove_err = map
             .remove_partial(&NoTags, &entry, &Tag::Int(1), &Tag::Int(2))

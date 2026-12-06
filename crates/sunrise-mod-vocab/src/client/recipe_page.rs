@@ -1,12 +1,4 @@
-//! A page of recipes a client mod shows in its item panel's place
-//! ([`RecipesClientHost::panel_recipes`](crate::RecipesClientHost::panel_recipes)), described as
-//! data and drawn by the game with its own slots, arrows, fluid wells, extra wells and buttons.
-//!
-//! The renderer has limits, and anything past them is cut, never refused: at most
-//! [`RecipePage::MAX_RECIPES`] recipes and [`RecipePage::MAX_TABS`] tabs a page,
-//! [`RecipeView::MAX_SLOTS`] slots, [`RecipeView::MAX_RESULTS`] results,
-//! [`RecipeView::MAX_FLUIDS`] fluids each way and [`RecipeView::MAX_WELLS`] extra wells each way a
-//! recipe, and [`RecipeView::MAX_STACKS`] stacks a slot or result cycles through.
+//! Data-described recipe pages drawn by the game (`RecipesClientHost::panel_recipes`) with slots, fluids, extra wells, and buttons.
 use crate::{FluidStack, Stack, Text};
 
 /// What the panel shows instead of a mod's items

@@ -1274,12 +1274,12 @@ pub const CHEMICAL_SERIALIZERS: mod_api::RegistryKey<mod_api::DatapackVariantSch
     mod_api::RegistryKey::new("chem:chemical_serializers");
 
 // In the base mod's Hooks::register, beside `declare_registry(CHEMICAL_SERIALIZERS, ..)` and its own entries:
-let _ = r.declare_datapack_registry("chemical", DatapackRegistrySync::Required, vec![
-    DatapackField::required("type", DatapackFieldKind::Dispatch {
+r.declare_datapack_registry("chemical", DatapackRegistrySync::Required, vec![
+    DatapackField::required("chemical", DatapackFieldKind::Dispatch {
         key: "type".into(),
         variants: DatapackVariants::Registry(CHEMICAL_SERIALIZERS),
     }),
-]);
+]).expect("valid chemical registry declaration");
 
 // In any dependent mod's Hooks::register: `data/<ns>/chem/chemical/slurry.json` now names `addon:slurry`.
 r.register_entry(CHEMICAL_SERIALIZERS, "addon:slurry", mod_api::DatapackVariantSchema::new(vec![
@@ -1289,7 +1289,7 @@ r.register_entry(CHEMICAL_SERIALIZERS, "addon:slurry", mod_api::DatapackVariantS
 
 A key no mod declared as a `DatapackVariantSchema` registry in this startup fails installation, naming the mod and
 the registry; cycles, nesting past the Wire depth limit, excessive materialized expansion, and registries with no
-entries are refused the same way.
+entries are refused the same way. Peers must resolve the same variant sets and order for synced datapack registries.
 
 Each field, at any depth, is required (`DatapackField::required`), given a default (`with_default`) or optional with
 no default (`DatapackField::optional`, `optionalFieldOf`), which reads as `None` when left out. An optional kind

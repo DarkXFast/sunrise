@@ -21,7 +21,11 @@ pub struct FakePayload {
 
 impl FakeHost {
     /// Append `entries` for `player`; returns `false` without recording if `player` is no longer online.
-    fn record_payload_entries(&mut self, player: PlayerRef, entries: &[(&PayloadId, &[u8])]) -> bool {
+    fn record_payload_entries(
+        &mut self,
+        player: PlayerRef,
+        entries: &[(&PayloadId, &[u8])],
+    ) -> bool {
         if self.players.resolve(player).is_none() {
             return false;
         }
@@ -83,7 +87,10 @@ impl PayloadsServerHost for FakeHost {
     ) -> u32 {
         players
             .iter()
-            .filter(|player| self.player_send_payload(**player, id, bytes.clone()).is_ok())
+            .filter(|player| {
+                self.player_send_payload(**player, id, bytes.clone())
+                    .is_ok()
+            })
             .count() as u32
     }
     /// Validated once, then the one-player write per player, skipping and not counting a refusal.

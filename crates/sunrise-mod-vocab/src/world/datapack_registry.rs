@@ -100,12 +100,7 @@ pub enum DatapackFieldKind {
         /// What the field holds when it is present.
         of: Box<DatapackFieldKind>,
     },
-    /// A JSON object whose `key` field names one of `variants`, with that variant's fields beside
-    /// it (vanilla's `Codec.dispatch`, `KeyDispatchCodec`). The id reads as `byNameCodec` reads
-    /// one (`growing` is `minecraft:growing`); an id no variant declares, or an absent key, fails
-    /// the entry. [`DatapackVariants`] says where the set comes from: the declaring mod's own list,
-    /// or a custom registry of variant types that any mod adds to, as vanilla's
-    /// `BLOCK_PREDICATE_TYPE` is.
+    /// A JSON object whose `key` field selects a variant from [`DatapackVariants`] (declared list or custom variant registry).
     Dispatch {
         /// The key naming the variant (`type`).
         key: String,
@@ -391,30 +386,18 @@ impl DatapackVariant {
     }
 }
 
-/// Where a [`DatapackFieldKind::Dispatch`]'s variants come from.
-///
-/// A dispatch over a [custom registry](crate::RegistryKey) is vanilla's dispatch over a
-/// `Registry<MapCodec<? extends T>>`: the registry holds a [`DatapackVariantSchema`] per variant
-/// type, so a dependent mod adds a serializer the declaring mod never named. Registration resolves
-/// such a set into [`Self::Declared`] once custom registries freeze
-/// ([`resolve_dispatch_variants`]), so an installed schema, the snapshot a client receives and
-/// every decode hold the variants themselves. A variant's id is its registry entry's id, so ids,
-/// ordering, duplicates and namespace ownership are the custom registry's own rules.
+/// Source of a [`DatapackFieldKind::Dispatch`]'s variants; registry sets resolve into [`Self::Declared`] when custom registries freeze.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum DatapackVariants {
     /// The declaring mod's own list, fixed in the schema.
     Declared(Vec<DatapackVariant>),
-    /// A custom registry of variant types ([`DatapackVariantSchema`] entries): the dispatch reads
-    /// its entries when registration ends. A registry-backed dispatch is required and has no
-    /// default, because the variants it could default to are not known when the schema is
-    /// validated; declare the field [`DatapackField::optional`] to let an entry leave it out.
+    /// Custom registry of [`DatapackVariantSchema`] entries resolved at registration (no default; use [`DatapackField::optional`] if omittable).
     Registry(RegistryKey<DatapackVariantSchema>),
 }
 
 impl DatapackVariants {
-    /// The variants the schema names now: its own list, or none while a registry set waits for
-    /// registration to resolve it.
+    /// Returns inline variants if already declared, or empty while a registry set awaits startup resolution.
     fn declared(&self) -> &[DatapackVariant] {
         match self {
             Self::Declared(variants) => variants,
@@ -453,12 +436,7 @@ impl Wire for DatapackVariants {
     }
 }
 
-/// One variant type a [`DatapackVariants::Registry`] set holds: the fields that follow the
-/// dispatch's key, as a [`DatapackVariant`]'s are. The variant's id is the registry entry's id.
-///
-/// A library mod declares the registry and publishes the [`RegistryKey`] and this type's
-/// [`DatapackField`] schemas; any mod adds a serializer with
-/// [`Registrar::register_entry`](crate::Registrar::register_entry).
+/// Fields for one [`DatapackVariants::Registry`] entry; the variant id comes from the custom registry entry id.
 #[derive(Clone, Debug, PartialEq)]
 // exhaustive: a variant schema is its fields; a mod builds it directly
 // no wire: a custom registry entry's value stays in the process that registered it
@@ -793,12 +771,7 @@ pub enum DatapackRegistrationError {
     /// A field name is empty or repeated, or a dispatch variant's field is named like the
     /// dispatch's key.
     InvalidFieldName,
-    /// A field's kind is unusable: bounds that are not finite or `min > max`,
-    /// a scalar text field's `max_len` of 0, a list's `min_len` over its `max_len`, an
-    /// optional kind nested in another, a reference to a malformed registry key, a dispatch
-    /// with an empty key, no variants, or a variant id that is malformed or repeated, a dispatch
-    /// over a variant registry with no entries, or a holder set for a registry other than
-    /// `minecraft:block`, at any depth.
+    /// A field's kind is unusable (invalid bounds, nested optional, malformed reference/dispatch, empty variant registry, or non-block holder set).
     InvalidFieldKind,
     /// A default is not a value of its field's kind, or is out of its bounds.
     InvalidDefault,
@@ -811,8 +784,7 @@ pub enum DatapackRegistrationError {
 // no wire: startup-only resolver failure formatted into installation refusals
 #[non_exhaustive]
 pub enum DispatchVariantResolveError {
-    /// A dispatch names a registry this startup did not declare as [`DatapackVariantSchema`]
-    /// entries (undeclared, or declared with another entry type).
+    /// A dispatch names a registry not declared as [`DatapackVariantSchema`] entries in this startup.
     UnknownVariantRegistry {
         /// The referenced custom registry key.
         registry: String,
@@ -1174,10 +1146,7 @@ impl DatapackFieldKind {
     }
 }
 
-/// Checks a dispatch's variant set at registration: a declared list's ids, its variants' fields
-/// and the key none of them may name, or the registry id a set resolves from once custom
-/// registries freeze ([`resolve_dispatch_variants`]). Returns whether the set can name a variant
-/// (`false` is a [`DatapackRegistrationError::InvalidFieldKind`]).
+/// Validates a dispatch's declared variants or variant-registry id at registration, returning whether it can match entries.
 fn check_dispatch_variants(
     key: &str,
     variants: &DatapackVariants,
@@ -1280,15 +1249,7 @@ pub(crate) fn check_schema(fields: &[DatapackField]) -> Result<(), DatapackRegis
     Ok(())
 }
 
-/// Resolves every [`DatapackVariants::Registry`] in `fields`, at any depth, into the variants its
-/// custom registry holds, then checks the schema again with them in place.
-///
-/// Registration calls this once, after custom registries freeze and before it publishes a
-/// declaration: an installed schema, the snapshot a peer receives and every decode then hold the
-/// variants themselves, so a dispatch over a registry costs no lookup. Unresolved variant schemas
-/// are validated before nested registry references expand, cycles on the active expansion path are
-/// refused with their registry chain, and nesting depth and total materialized size are bounded by
-/// [`MAX_DEPTH`] and [`PAYLOAD_DECODE_BUDGET`].
+/// Resolves every [`DatapackVariants::Registry`] in `fields` into inline variants under [`MAX_DEPTH`] and [`PAYLOAD_DECODE_BUDGET`], checking cycles and schemas.
 pub fn resolve_dispatch_variants(
     fields: &mut [DatapackField],
     registries: &FrozenCustomRegistries,
@@ -3506,10 +3467,7 @@ pub(crate) mod tests {
         dispatch_over(SERIALIZERS)
     }
 
-    /// `#7677`: a dispatch takes its variants from a custom registry of variant types, as NeoForge's
-    /// dispatch over a `Registry<MapCodec<? extends T>>` does, so a dependent mod adds a serializer
-    /// the declaring mod never named. Registration resolves the set once that registry freezes,
-    /// and the variant's id is its registry entry's id.
+    /// `#7677`: a registry-backed dispatch resolves to its custom registry entries once frozen.
     #[test]
     fn a_dispatch_over_a_variant_registry_resolves_to_its_entries() {
         let mut fields = registry_dispatch();
@@ -3995,8 +3953,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// An installed schema holds the variants themselves, so the process-local registry handle has
-    /// no wire form: a peer receives the resolved list and compares it as a declared one.
+    /// An unresolved registry set fails wire encoding; peers receive only the resolved declared list.
     #[test]
     fn a_variant_registry_set_does_not_cross_the_wire() {
         let mut out = Writer::new();

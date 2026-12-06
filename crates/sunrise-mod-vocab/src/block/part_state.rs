@@ -624,11 +624,7 @@ mod tests {
             }
         }
 
-        fn stored(
-            &mut self,
-            key: &AttachmentKey<i32>,
-            entity: BlockEntityRef,
-        ) -> Option<i32> {
+        fn stored(&mut self, key: &AttachmentKey<i32>, entity: BlockEntityRef) -> Option<i32> {
             key.live()
                 .unwrap()
                 .get_existing(
@@ -825,8 +821,7 @@ mod tests {
         );
         assert_eq!(level.stored(&answer, entity), Some(6));
 
-        // A stale handle from a prior open of the same dimension (different epoch or generation)
-        // reports `OtherLevel` on both an occupied cell and an empty cell.
+        // Stale handles from a prior open of the same dimension report `OtherLevel` on both occupied and empty cells.
         let prior_epoch = BlockEntityRef {
             level: crate::LevelRef::with_generation(
                 crate::WorldEpoch::new(entity.level.epoch().0 + 1),
@@ -858,8 +853,7 @@ mod tests {
             );
         }
 
-        // A temporarily loaned live block entity is absent from `block_entity(pos)` but keeps
-        // its live identity and accepts edits.
+        // A temporarily loaned live block entity is absent from `block_entity(pos)` but keeps its live identity and accepts edits.
         level.holder = Some(entity);
         level.loaned = true;
         assert_eq!(level.block_entity(entity.position), None);

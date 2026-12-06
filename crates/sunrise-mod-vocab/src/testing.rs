@@ -552,6 +552,9 @@ impl crate::prelude::BlockEntitiesHost for FakeHost {
             generation,
         })
     }
+    fn block_entity_identity(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockEntityRef> {
+        self.block_entity(level, pos)
+    }
 }
 impl crate::prelude::EntitiesHost for FakeHost {
     fn level(&self, dimension: &str) -> Option<LevelRef> {

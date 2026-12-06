@@ -2101,25 +2101,20 @@ mod tests {
     fn unresolved_item_well_does_not_emit_slot_clicked_and_truncated_lists_use_kept_indices() {
         mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
         mod_api::__private::resolve_items(["minecraft:stone", "missing:panel_item"]).unwrap();
-        let root = std::env::temp_dir().join(format!(
-            "sunrise-panel-extra-well-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         std::fs::write(
             root.join("items.json"),
             r#"{"minecraft:stone": {"minecraft:max_stack_size": 64}}"#,
         )
         .unwrap();
-        let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+        let defaults = sunrise_world::item_defaults::read(root).unwrap();
         let items = sunrise_items::items::Items::catalog(
-            &root,
+            root,
             &sunrise_world::loot::PackOverlay::NONE,
             &defaults,
         )
         .unwrap();
-        let _ = std::fs::remove_dir_all(&root);
         let known = BrowserStack {
             item: mod_api::__private::item_key("minecraft:stone").unwrap(),
             count: 1,
