@@ -1164,7 +1164,12 @@ impl crate::game::ServerGame<'_> {
         let (id, target, at) = subject;
         if !amount.is_finite()
             || amount < 0.0
-            || self.common.health_resources.damage.id(damage_type).is_none()
+            || self
+                .common
+                .health_resources
+                .damage
+                .id(damage_type)
+                .is_none()
         {
             return None;
         }
@@ -1262,7 +1267,6 @@ pub(in crate::game) fn apply_fire_effect(
 }
 
 impl crate::game::ServerGame<'_> {
-
     /// `EntityTickList.forEach` for boats: their joins now, in [`Self::reuse_boat_order`]'s buffer.
     pub(in crate::game) fn boat_tick_order(&self) -> Vec<sunrise_sim::join_seq::JoinSeq> {
         let mut buffers = self.server.vehicle_walk.take();
@@ -1336,9 +1340,7 @@ impl crate::game::ServerGame<'_> {
             return true;
         }
         self.on_ticked_cart_row(c, &mut |game, last| {
-            hurts
-                .by_ref()
-                .any(|hurt| game.run_vehicle_hurt(hurt, last))
+            hurts.by_ref().any(|hurt| game.run_vehicle_hurt(hurt, last))
         })
     }
 
@@ -1352,7 +1354,8 @@ impl crate::game::ServerGame<'_> {
         let mut went_through = false;
         let alive = self.on_ticked_cart_row(c, &mut |game, last| {
             *last = game.vehicle_sound_state(target);
-            let (gone, accepted) = game.vehicle_hurt_from(target, (damage_type, amount, source), None);
+            let (gone, accepted) =
+                game.vehicle_hurt_from(target, (damage_type, amount, source), None);
             went_through = accepted;
             gone
         });
@@ -1558,9 +1561,7 @@ impl crate::game::ServerGame<'_> {
                 .carts
                 .iter()
                 .position(|c| c.core.id == id)
-                .is_some_and(|i| {
-                    self.hurt_cart_result(i, amount, creative, ignites, hit)
-                }),
+                .is_some_and(|i| self.hurt_cart_result(i, amount, creative, ignites, hit)),
             _ => false,
         };
         // `lavaHurt` plays the sound where the vehicle was hurt, broken or not.

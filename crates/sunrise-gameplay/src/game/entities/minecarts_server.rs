@@ -298,9 +298,9 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
         ) else {
             return false;
         };
-        let (alive, went_through) =
-            self.game
-                .hurt_ticked_cart_from(self.c, (damage_type, amount, source));
+        let (alive, went_through) = self
+            .game
+            .hurt_ticked_cart_from(self.c, (damage_type, amount, source));
         self.alive = alive;
         went_through
     }

@@ -415,7 +415,10 @@ impl mod_api::Hooks for ToldInside {
 }
 
 /// The effects one walk of a half-block cube over `moves` queues, as its `applyAndClear` runs them, in order.
-fn walk_log(game: &mut ServerGame<'_>, moves: &[sunrise_sim::entities::Movement]) -> Vec<&'static str> {
+fn walk_log(
+    game: &mut ServerGame<'_>,
+    moves: &[sunrise_sim::entities::Movement],
+) -> Vec<&'static str> {
     let mut effects = game.block_effects_walk((0, "minecraft:oak_boat"), moves, half_block, 0.0);
     let mut log = WalkLog(Vec::new());
     effects.apply_and_clear(&mut log);
@@ -1220,7 +1223,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             }
             // `isInvulnerableToBase` refuses the lava's hurt: not marked hurt, but lit.
             "invulnerable_falling_block" => {
-                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
+                let nbt =
+                    r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
                 summon(game, "minecraft:falling_block", 64.5, nbt);
                 ordered_tick(game);
                 let block = &game.entities.falling[0];
@@ -1313,24 +1317,44 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     "{Value:1,Invulnerable:1b}",
                 );
                 let orb = game.entities.orbs[0].core.id as i32;
-                assert!(told(game, ordered_tick).contains(&(orb, "minecraft:experience_orb".into())));
-                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:experience_orb]")));
-                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
+                assert!(
+                    told(game, ordered_tick).contains(&(orb, "minecraft:experience_orb".into()))
+                );
+                assert!(
+                    game.as_console(|g| g.run_command("kill @e[type=minecraft:experience_orb]"))
+                );
+                let nbt =
+                    r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b,Invulnerable:1b}"#;
                 summon(game, "minecraft:falling_block", 64.5, nbt);
                 let block = game.entities.falling[0].core.id as i32;
-                assert_eq!(told(game, ordered_tick), [(block, "minecraft:falling_block".into())]);
-                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:falling_block]")));
+                assert_eq!(
+                    told(game, ordered_tick),
+                    [(block, "minecraft:falling_block".into())]
+                );
+                assert!(
+                    game.as_console(|g| g.run_command("kill @e[type=minecraft:falling_block]"))
+                );
                 summon(game, "minecraft:oak_boat", 64.25, "{Invulnerable:1b}");
                 let boat = game.entities.boats[0].core.id as i32;
                 let heard = told(game, |game| game.tick_boats());
                 assert!(!heard.is_empty());
-                assert!(heard.iter().all(|t| *t == (boat, "minecraft:oak_boat".into())), "{heard:?}");
+                assert!(
+                    heard
+                        .iter()
+                        .all(|t| *t == (boat, "minecraft:oak_boat".into())),
+                    "{heard:?}"
+                );
                 assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:oak_boat]")));
                 summon(game, "minecraft:minecart", 64.25, "{Invulnerable:1b}");
                 let cart = game.entities.carts[0].core.id as i32;
                 let heard = told(game, |game| game.tick_carts());
                 assert!(!heard.is_empty());
-                assert!(heard.iter().all(|t| *t == (cart, "minecraft:minecart".into())), "{heard:?}");
+                assert!(
+                    heard
+                        .iter()
+                        .all(|t| *t == (cart, "minecraft:minecart".into())),
+                    "{heard:?}"
+                );
             }
             case => panic!("unknown case {case:?}"),
         })

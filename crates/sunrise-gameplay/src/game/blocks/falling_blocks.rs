@@ -10,10 +10,24 @@ struct FallingInsideAccess<'a, 'g> {
 
 impl FallingInsideAccess<'_, '_> {
     /// `FallingBlockEntity.hurtServer`: marks it hurt (`markHurt`) unless `isInvulnerableToBase` refuses (a creative player behind the hurt gets past its `Invulnerable`), and answers false.
-    fn mark_hurt(&mut self, damage_type: &str, source: crate::game::entity_server::InsideHurtSource) {
+    fn mark_hurt(
+        &mut self,
+        damage_type: &str,
+        source: crate::game::entity_server::InsideHurtSource,
+    ) {
         let id = self.f.core.id;
         let creative = self.game.creative_source_of(source.causing);
-        let vanilla = self.game.saved_refuses_damage(id, damage_type, creative);
+        // A falling block keeps the compound it was loaded with on itself, not in `persist.raw`.
+        let flag = self.f.saved.as_ref().is_some_and(|saved| {
+            matches!(
+                &saved.1,
+                sunrise_core::nbt::Tag::Compound(map)
+                    if matches!(map.get(&"Invulnerable".into()), Some(sunrise_core::nbt::Tag::Byte(1)))
+            )
+        });
+        let vanilla = self
+            .game
+            .refuses_damage_with((flag, 0), damage_type, creative);
         let source = self.game.inside_hurt_source(damage_type, source);
         if !self
             .game
@@ -34,7 +48,9 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
     /// False once a hook in one of its writes took it out of the level.
     fn is_alive(&self) -> bool {
         let id = self.f.core.id;
-        !self.game.inside_removed(super::commands::Target::Falling(id))
+        !self
+            .game
+            .inside_removed(super::commands::Target::Falling(id))
     }
     fn position(&self) -> [f64; 3] {
         self.f.core.position.components()

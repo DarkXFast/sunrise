@@ -700,36 +700,6 @@ use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
-#[cfg(test)]
-mod tests {
-    use super::first_join;
-    use sunrise_sim::join_seq::{JoinList, JoinSeq, Joined as _};
-
-    #[test]
-    fn first_join_uses_join_sequence_when_storage_is_reordered() {
-        struct E {
-            join: JoinSeq,
-        }
-        impl sunrise_sim::join_seq::Joined for E {
-            fn join_seq(&self) -> JoinSeq {
-                self.join
-            }
-            fn set_join_seq(&mut self, join: JoinSeq) {
-                self.join = join;
-            }
-        }
-        let mut list: JoinList<E> = JoinList::default();
-        for _ in 0..3 {
-            list.push(E {
-                join: JoinSeq::UNJOINED,
-            });
-        }
-        let first = list[0].join_seq();
-        list.swap(0, 2);
-        assert_eq!(first_join(&list), Some(first));
-    }
-}
-
 const ORB: &str = "minecraft:experience_orb";
 
 /// An experience orb in the middle of its tick, as the shared walk's `applyAndClear` sees it ([`mod_api::InsideEffects::apply_and_clear`]). It is found again by `join` each time, as a mod's hook may move the rows.
@@ -904,9 +874,13 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
             Action::LavaHurt => {
                 let at = self.position();
                 if self.hurt("minecraft:lava", 4.0, Default::default())
-                    && !self.game.common.persist.raw.get(&self.id).is_some_and(|tag| {
-                        sunrise_sim::entity_nbt::flag(tag, "Silent")
-                    })
+                    && !self
+                        .game
+                        .common
+                        .persist
+                        .raw
+                        .get(&self.id)
+                        .is_some_and(|tag| sunrise_sim::entity_nbt::flag(tag, "Silent"))
                 {
                     let random = self
                         .game
@@ -938,5 +912,35 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_join;
+    use sunrise_sim::join_seq::{JoinList, JoinSeq, Joined as _};
+
+    #[test]
+    fn first_join_uses_join_sequence_when_storage_is_reordered() {
+        struct E {
+            join: JoinSeq,
+        }
+        impl sunrise_sim::join_seq::Joined for E {
+            fn join_seq(&self) -> JoinSeq {
+                self.join
+            }
+            fn set_join_seq(&mut self, join: JoinSeq) {
+                self.join = join;
+            }
+        }
+        let mut list: JoinList<E> = JoinList::default();
+        for _ in 0..3 {
+            list.push(E {
+                join: JoinSeq::UNJOINED,
+            });
+        }
+        let first = list[0].join_seq();
+        list.swap(0, 2);
+        assert_eq!(first_join(&list), Some(first));
     }
 }

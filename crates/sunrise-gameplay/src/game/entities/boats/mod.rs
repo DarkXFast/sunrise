@@ -645,7 +645,7 @@ impl crate::game::ServerGame<'_> {
                 game: self,
                 id,
                 join,
-                kind: &*kind,
+                kind: &kind,
                 broke: None,
             };
             effects.apply_and_clear(&mut access);
