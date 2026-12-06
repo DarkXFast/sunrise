@@ -1263,12 +1263,12 @@ pub const CHEMICAL_SERIALIZERS: mod_api::RegistryKey<mod_api::DatapackVariantSch
     mod_api::RegistryKey::new("chem:chemical_serializers");
 
 // In the base mod's Hooks::register, beside `declare_registry(CHEMICAL_SERIALIZERS, ..)` and its own entries:
-r.declare_datapack_registry("chemical", DatapackRegistrySync::Required, vec![
+let _ = r.declare_datapack_registry("chemical", DatapackRegistrySync::Required, vec![
     DatapackField::required("type", DatapackFieldKind::Dispatch {
         key: "type".into(),
         variants: DatapackVariants::Registry(CHEMICAL_SERIALIZERS),
     }),
-])?;
+]);
 
 // In any dependent mod's Hooks::register: `data/<ns>/chem/chemical/slurry.json` now names `addon:slurry`.
 r.register_entry(CHEMICAL_SERIALIZERS, "addon:slurry", mod_api::DatapackVariantSchema::new(vec![
@@ -1277,13 +1277,16 @@ r.register_entry(CHEMICAL_SERIALIZERS, "addon:slurry", mod_api::DatapackVariantS
 ```
 
 A key no mod declared as a `DatapackVariantSchema` registry in this startup fails installation, naming the mod and
-the registry, and a registry with no entries cannot name a variant.
+the registry; cycles, nesting past the Wire depth limit, excessive materialized expansion, and registries with no
+entries are refused the same way.
 
 Each field, at any depth, is required (`DatapackField::required`), given a default (`with_default`) or optional with
 no default (`DatapackField::optional`, `optionalFieldOf`), which reads as `None` when left out. An optional kind
 stands only for a whole field, never inside a list, a map or another optional. Defaults are checked against their
 kinds at every depth, and an id or reference default is normalised wherever it sits (`stone` is `minecraft:stone`,
-map keys included).A list has no per-list count limit unless its `max_len` sets one. Local loading does not impose network byte or
+map keys included).
+
+A list has no per-list count limit unless its `max_len` sets one. Local loading does not impose network byte or
 collection limits; the declared schema and the JSON parser's nesting limit still apply. Read nested values with `as_list`, `as_map`, `get` and the scalar accessors (`as_int`, `as_text`...):
 
 ```rust,ignore

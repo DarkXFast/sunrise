@@ -134,7 +134,7 @@ impl PartRegistrar {
                 mod_vocab::__private::resolve_dispatch_variants(&mut declaration.fields, registries)
             {
                 refused.push(format!(
-                    "mod {} datapack registry {:?}: {error:?}",
+                    "mod {} datapack registry {:?}: {error}",
                     declaration.mod_id, declaration.key
                 ));
             }
@@ -586,9 +586,166 @@ mod variant_registry_tests {
         )
         .unwrap_err();
         assert!(
-            refused.iter().any(|reason| reason.contains("chem:chemical")
-                && reason.contains("UnknownVariantRegistry")),
+            refused.iter().any(|reason| reason.contains("mod chem")
+                && reason.contains("chem:chemical")
+                && reason.contains("chem:undeclared")),
             "{refused:?}"
+        );
+    }
+
+    const OUTER_SERIALIZERS: RegistryKey<DatapackVariantSchema> = RegistryKey::new("chem:outer");
+    const INNER_SERIALIZERS: RegistryKey<DatapackVariantSchema> = RegistryKey::new("chem:inner");
+    const MISSING_SERIALIZERS: RegistryKey<DatapackVariantSchema> =
+        RegistryKey::new("chem:missing");
+    const CYCLIC_SERIALIZERS: RegistryKey<DatapackVariantSchema> = RegistryKey::new("chem:cyclic");
+
+    struct NestedDefaultMod;
+    #[crate::__subscriptions]
+    impl Hooks for NestedDefaultMod {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            r.declare_registry(OUTER_SERIALIZERS, RegistryOptions::new());
+            r.declare_registry(INNER_SERIALIZERS, RegistryOptions::new());
+            r.register_entry(
+                INNER_SERIALIZERS,
+                "chem:leaf",
+                DatapackVariantSchema::new(Vec::new()),
+            );
+            r.register_entry(
+                OUTER_SERIALIZERS,
+                "chem:bad",
+                DatapackVariantSchema::new(vec![DatapackField::with_default(
+                    "inner",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(INNER_SERIALIZERS),
+                    },
+                    DatapackValue::Variant {
+                        id: "chem:leaf".into(),
+                        fields: Vec::new(),
+                    },
+                )]),
+            );
+            r.declare_datapack_registry(
+                "chemical",
+                DatapackRegistrySync::ServerOnly,
+                vec![DatapackField::required(
+                    "chemical",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(OUTER_SERIALIZERS),
+                    },
+                )],
+            )
+            .unwrap();
+        }
+    }
+
+    struct NestedMissingMod;
+    #[crate::__subscriptions]
+    impl Hooks for NestedMissingMod {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            r.declare_registry(OUTER_SERIALIZERS, RegistryOptions::new());
+            r.register_entry(
+                OUTER_SERIALIZERS,
+                "chem:broken",
+                DatapackVariantSchema::new(vec![DatapackField::required(
+                    "inner",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(MISSING_SERIALIZERS),
+                    },
+                )]),
+            );
+            r.declare_datapack_registry(
+                "chemical",
+                DatapackRegistrySync::ServerOnly,
+                vec![DatapackField::required(
+                    "chemical",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(OUTER_SERIALIZERS),
+                    },
+                )],
+            )
+            .unwrap();
+        }
+    }
+
+    struct CyclicMod;
+    #[crate::__subscriptions]
+    impl Hooks for CyclicMod {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            r.declare_registry(CYCLIC_SERIALIZERS, RegistryOptions::new());
+            r.register_entry(
+                CYCLIC_SERIALIZERS,
+                "chem:loop",
+                DatapackVariantSchema::new(vec![DatapackField::required(
+                    "next",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(CYCLIC_SERIALIZERS),
+                    },
+                )]),
+            );
+            r.declare_datapack_registry(
+                "chemical",
+                DatapackRegistrySync::ServerOnly,
+                vec![DatapackField::required(
+                    "chemical",
+                    DatapackFieldKind::Dispatch {
+                        key: "type".into(),
+                        variants: DatapackVariants::Registry(CYCLIC_SERIALIZERS),
+                    },
+                )],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    pub(crate) fn nested_variant_defaults_missing_registries_and_cycles_refuse_installation() {
+        let default_refused = crate::parts::install_parts(
+            &[ModEntry::new("chem", Box::new(NestedDefaultMod))],
+            &crate::parts::tests::rule_schema(),
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(
+            default_refused
+                .iter()
+                .any(|reason| reason.contains("chem:chemical")
+                    && reason.contains("InvalidDefault")
+                    && reason.contains("chem:outer")),
+            "{default_refused:?}"
+        );
+
+        let missing_refused = crate::parts::install_parts(
+            &[ModEntry::new("chem", Box::new(NestedMissingMod))],
+            &crate::parts::tests::rule_schema(),
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(
+            missing_refused
+                .iter()
+                .any(|reason| reason.contains("chem:chemical")
+                    && reason.contains("chem:missing")
+                    && reason.contains("chem:outer")),
+            "{missing_refused:?}"
+        );
+
+        let cycle_refused = crate::parts::install_parts(
+            &[ModEntry::new("chem", Box::new(CyclicMod))],
+            &crate::parts::tests::rule_schema(),
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(
+            cycle_refused
+                .iter()
+                .any(|reason| reason.contains("chem:chemical")
+                    && reason.contains("chem:cyclic -> chem:cyclic")),
+            "{cycle_refused:?}"
         );
     }
 }

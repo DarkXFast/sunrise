@@ -26,7 +26,8 @@ mod __private {
         };
     }
     pub use crate::world::datapack_registry::{
-        NoVanillaValueDecoder, VanillaValueDecoder, resolve_dispatch_variants,
+        DispatchVariantResolveError, NoVanillaValueDecoder, VanillaValueDecoder,
+        resolve_dispatch_variants,
     };
     pub use crate::world::datapack_registry_set::{
         declarations_use_vanilla_values, queued_datapack_set_bytes, rebind_datapack_vanilla_values,
