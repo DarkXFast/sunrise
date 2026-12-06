@@ -123,8 +123,7 @@ pub enum WellIcon {
     },
 }
 
-/// An extra well in a [`RecipeView`], beside the item slots and fluid wells, for chemicals,
-/// pigments, slurries or any other mod resource.
+/// An extra well in a [`RecipeView`], beside item slots and fluid wells, for chemicals or other mod resources.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 // no wire: local client recipe-panel extra well display.
@@ -133,19 +132,14 @@ pub struct RecipeWell {
     pub icon: WellIcon,
     /// The amount, in the resource's own unit (mB for a fluid, the mod's unit otherwise).
     pub amount: i64,
-    /// Unit text drawn after [`amount`](Self::amount) under the well (such as `"mB"` or `"FE"`),
-    /// or `""` for `"mB"` on [`WellIcon::Fluid`] and bare digits otherwise (omitted when
-    /// `amount == 0`).
+    /// Unit text drawn after [`amount`](Self::amount) (`""` uses `"mB"` for fluids and bare digits otherwise); omitted when `amount == 0`, abbreviated on panel when wide.
     pub unit: String,
-    /// Tooltip lines shown when the pointer is over the well. Empty keeps the default tooltip:
-    /// the item's own for [`WellIcon::Item`], the fluid's own for [`WellIcon::Fluid`], and the
-    /// formatted amount text for [`WellIcon::Sprite`].
+    /// Hover tooltip lines; empty keeps the item's tooltip, the fluid's tooltip, or the exact formatted amount for [`WellIcon::Sprite`].
     pub tooltip: Vec<Text>,
 }
 
 impl RecipeWell {
-    /// An extra well showing `icon` with `amount` in its own unit, no custom unit and the default
-    /// tooltip.
+    /// An extra well showing `icon` with `amount`, no custom unit and the default tooltip.
     pub fn new(icon: WellIcon, amount: i64) -> Self {
         Self {
             icon,
@@ -218,14 +212,9 @@ pub struct RecipeView {
     /// The fluids the recipe gives, drawn as [`fluid_inputs`](Self::fluid_inputs) are; at most
     /// [`MAX_FLUIDS`](Self::MAX_FLUIDS).
     pub fluid_outputs: Vec<FluidStack>,
-    /// Extra input wells beside [`fluid_inputs`](Self::fluid_inputs) (chemicals, pigments,
-    /// slurries or other mod resources); at most [`MAX_WELLS`](Self::MAX_WELLS).
-    /// `PanelEvent::SlotClicked` numbers them after [`slots`](Self::slots) and
-    /// [`results`](Self::results).
+    /// Extra input wells beside [`fluid_inputs`](Self::fluid_inputs), cut to [`MAX_WELLS`](Self::MAX_WELLS); `PanelEvent::SlotClicked` numbers them after kept `slots` and `results`.
     pub extra_inputs: Vec<RecipeWell>,
-    /// Extra output wells beside [`fluid_outputs`](Self::fluid_outputs); at most
-    /// [`MAX_WELLS`](Self::MAX_WELLS). `PanelEvent::SlotClicked` numbers them after
-    /// [`extra_inputs`](Self::extra_inputs).
+    /// Extra output wells beside [`fluid_outputs`](Self::fluid_outputs), cut to [`MAX_WELLS`](Self::MAX_WELLS); `PanelEvent::SlotClicked` numbers them after kept `extra_inputs`.
     pub extra_outputs: Vec<RecipeWell>,
     /// A short line under the recipe (a cooking time), or "".
     pub note: String,
@@ -246,8 +235,7 @@ impl RecipeView {
     /// Stacks one slot or result cycles through.
     pub const MAX_STACKS: usize = 64;
 
-    /// An empty recipe laid out as `layout`: a 1 x 1 grid, no slots, results, fluids or extra
-    /// wells, no note and no action button.
+    /// An empty recipe laid out as `layout`: 1 x 1 grid with no slots, results, fluids, extra wells, note or action.
     pub fn new(layout: RecipeLayout) -> Self {
         Self {
             layout,

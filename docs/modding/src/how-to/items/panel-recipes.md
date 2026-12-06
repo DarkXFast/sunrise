@@ -26,9 +26,10 @@ again keeps the page the player turned to.
   under it ("25%").
 - `RecipeWell` and `WellIcon`: an extra well showing an item (`WellIcon::Item`), a fluid
   (`WellIcon::Fluid`) or a tinted GUI-atlas sprite (`WellIcon::Sprite { name, tint }`), with an
-  `i64` `amount`, an optional `unit` drawn under the slot (`with_unit`), and optional custom
-  `Text` `tooltip` lines (`with_tooltip`). Extra wells flow beside fluid wells (inputs before
-  outputs) and use the built-in GUI sprite path.
+  `i64` `amount` (omitted when `0`, compactly fitted on the panel with exact values on hover), an
+  optional `unit` drawn under the slot (`with_unit`), and optional custom `Text` `tooltip` lines
+  (`with_tooltip`). Extra wells flow beside fluid wells (inputs before outputs) and use the
+  built-in GUI sprite path.
 
 ## Limits
 
@@ -52,9 +53,10 @@ finite draws none. A stack of an item the game doesn't know is left out of its s
 The page's events come back through `panel_event`, as the items' do:
 
 - `PanelEvent::SlotClicked { recipe, slot, stack, right }`: a click on a slot or extra well.
-  `recipe` is the recipe's index in the page's `recipes`; `slot` numbers input slots, then results,
-  then `extra_inputs`, then `extra_outputs`. `stack` is `Some` for an item slot, result or
-  `WellIcon::Item` well, and `None` for a non-item extra well.
+  `recipe` is the recipe's index in the page's `recipes`; `slot` numbers the kept (post-truncation)
+  input slots, then kept results, then kept `extra_inputs`, then kept `extra_outputs`. `stack` is
+  `Some` for an item slot, result or resolved `WellIcon::Item` well, and `None` for a non-item
+  extra well; unresolved item slots and `WellIcon::Item` wells do not fire.
 - `PanelEvent::Action(recipe)`: the recipe's action button.
 - `PanelEvent::Page(first)`: the player turned the page; `first` is the first recipe now shown.
 - `PanelEvent::Back`: the back button. The mod chooses what follows, often `panel_recipes(mod_id,

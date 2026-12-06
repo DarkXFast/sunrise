@@ -450,6 +450,21 @@ impl Layout {
             (self.grid.0 + self.width() - 12.0, self.arrows_y),
         ]
     }
+    #[cfg(test)]
+    pub(in crate::game) fn test_layout(grid: (f32, f32), columns: usize, search_y: f32) -> Self {
+        let w = columns as f32 * SLOT;
+        Self {
+            area: [grid.0, 0.0, w, search_y + 20.0],
+            grid,
+            columns,
+            rows: 10,
+            arrows_y: 6.0,
+            search: [grid.0, search_y, w, 20.0],
+            settings: None,
+            classic: false,
+            nav: (grid.0, w),
+        }
+    }
 }
 
 /// The classic look's parts (`PanelStyle::Classic`, JEI 1.12's
@@ -638,9 +653,15 @@ impl crate::game::ClientGame<'_> {
             self.client.panel.stacks = stacks;
             // The same title again (the mod updating its buttons) keeps the page.
             let old = self.client.panel.recipes.take();
-            self.client.panel.recipes = shown
-                .as_ref()
-                .map(|shown| super::native_panel_recipes::Pages::new(items, shown, old));
+            self.client.panel.recipes = shown.as_ref().map(|shown| {
+                super::native_panel_recipes::Pages::new(
+                    items,
+                    &self.common.pack.names,
+                    &self.client.gui.atlas.font,
+                    shown,
+                    old,
+                )
+            });
             self.client.panel.of = Some(of.clone());
         }
         Some(of.0)
@@ -756,13 +777,7 @@ impl crate::game::ClientGame<'_> {
     /// as the mod sent it and as a stack.
     fn browser_pointed_stack(&self, layout: &Layout) -> Option<(BrowserStack, ItemStack)> {
         if self.client.panel.recipes.is_some() {
-            if let Some((_, sent, stack)) = self.recipe_tab_hovered(layout) {
-                return Some((sent, stack));
-            }
-            if let Some((_, _, sent, stack)) = self.recipe_slot_hovered(layout) {
-                return Some((sent, stack));
-            }
-            return self.recipe_extra_well_item_hovered(layout);
+            return self.recipe_pointed_stack(layout);
         }
         let (index, stack) = self.browser_hovered(layout)?;
         let items = &self.panel_shown()?.items;
@@ -1016,13 +1031,11 @@ impl crate::game::ClientGame<'_> {
         browser_overlay(dragged, settings_label, || {
             if self.common.carried.is_some() {
                 None
-            } else if let Some(tooltip) = self.recipe_extra_well_tooltip(&layout) {
-                Some(tooltip)
-            } else if let Some(stack) = self.browser_pointed_stack(&layout) {
-                Some(BrowserTooltip::Stack(stack.1))
+            } else if self.client.panel.recipes.is_some() {
+                self.recipe_hovered_tooltip(&layout)
             } else {
-                self.recipe_fluid_hovered(&layout)
-                    .map(BrowserTooltip::Fluid)
+                self.browser_pointed_stack(&layout)
+                    .map(|stack| BrowserTooltip::Stack(stack.1))
             }
         })
     }

@@ -130,8 +130,7 @@ pub struct NativeRecipeView {
     /// the fluid has none.
     pub fluid_inputs: Vec<FluidStack>,
     pub fluid_outputs: Vec<FluidStack>,
-    /// Extra wells taken in and given out (chemicals, pigments, slurries or
-    /// other mod resources); at most eight each.
+    /// Extra wells taken in and given out (chemicals, pigments, slurries or other mod resources), at most eight each.
     pub extra_inputs: Vec<NativeRecipeWell>,
     pub extra_outputs: Vec<NativeRecipeWell>,
     /// A short line under the recipe (a cooking time), or "".

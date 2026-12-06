@@ -1262,17 +1262,13 @@ pub enum PanelEvent {
         /// The item the pointer was on.
         stack: Stack,
     },
-    /// A click on a slot or extra well of a recipe the panel shows (`panel_recipes`): the
-    /// recipe's index in the page's `recipes`, the slot's index in it (input slots, then results,
-    /// then `extra_inputs`, then `extra_outputs`), and the item stack it showed then (`None` for a
-    /// non-item extra well).
+    /// Click on a recipe slot or extra well (`panel_recipes`), numbered over post-truncation lists; unresolved item slots and `WellIcon::Item` wells do not fire.
     SlotClicked {
         /// The recipe's index in the panel's list.
         recipe: u32,
-        /// The slot's index in the recipe: input slots, then results, then `extra_inputs`, then
-        /// `extra_outputs`.
+        /// Post-truncation index in the recipe: kept `slots`, then kept `results`, then kept `extra_inputs`, then kept `extra_outputs`.
         slot: u32,
-        /// The item stack the slot or well showed then, or `None` for a non-item extra well.
+        /// Shown item stack, or `None` for a non-item extra well; unresolved item slots and `WellIcon::Item` wells do not fire.
         stack: Option<Stack>,
         /// Whether it was a right click.
         right: bool,
