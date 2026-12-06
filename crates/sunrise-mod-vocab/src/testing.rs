@@ -243,10 +243,7 @@ impl Drop for RestoreControllers {
 }
 
 // no wire: in-process testing harness state, not a mod boundary payload.
-/// A server and client host for tests, composed of one fake per service: the registries, the
-/// players, one level, the blockless mod menus they open, the commands and messages services,
-/// and the transaction journal, which keeps the players, the level and the menus on each
-/// transaction and puts them back when it aborts.
+/// A server and client test host composed of per-service fakes (including menus) and a journal.
 ///
 /// Set a test's world up through the fakes' fields, run the code under test with
 /// `&mut host` as its `&mut dyn ServerHost`, then read the fakes back. A host method no fake
@@ -268,8 +265,7 @@ pub struct FakeHost {
     pub commands: FakeCommands,
     /// The message service.
     pub messages: FakeMessages,
-    /// The transaction journal over the players, the level, the opened menus and the holders'
-    /// attachments.
+    /// The transaction journal over players, level, opened menus, and attachments.
     pub journal: FakeJournal<(
         FakePlayers,
         FakeLevel,
@@ -446,11 +442,10 @@ impl FakeHost {
             |host, tx| run(host, tx, slot),
         )?;
         let published = guard.finish(committed);
-        // The outermost commit installs the menus opened inside the transaction and plays what
-        // waited for it; an abort already restored `menus` and `level`.
+        // Settle staged menu actions and queued fluid effects at the outermost commit.
         if self.journal.depth() == 0 {
             if committed {
-                self.menus.commit_staged();
+                self.menus.commit_staged(&self.players);
             }
             for queued in std::mem::take(&mut self.level.fluid_effects) {
                 self.play_fluid_effects(queued);
@@ -584,16 +579,9 @@ impl crate::prelude::LevelsHost for FakeHost {
     }
 }
 impl crate::prelude::KeysHost for FakeHost {
-    /// The menu types the fake declared, in declaration order. The other registry-wide reads
-    /// keep the generated default and fail by name.
+    /// The menu types this fake declared, in declaration order; other reads fail by name.
     fn menu_keys(&self) -> Vec<crate::MenuKey> {
-        crate::content::registry_keys::menu_keys()
-            .into_iter()
-            .filter(|key| {
-                crate::content::registry_keys::menu_key_id(*key)
-                    .is_some_and(|id| self.registries.menu_data_slots(&id).is_some())
-            })
-            .collect()
+        self.registries.menu_keys()
     }
 }
 crate::impl_host_areas!(

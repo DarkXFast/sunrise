@@ -48,14 +48,16 @@ if needed. Use `host.players.get_mut(uuid)` to change those facts later and test
 player handle before and after the change.
 
 To test the code that opens a blockless mod menu and keeps its data fresh, declare your content menu
-type on the fake with `host.registries.menu_type("mymod:status", data_slots)`, which resolves the menu
-registry and returns the `MenuKey` for `ModMenuOpen`; `host.menu_keys()` lists the declared types in
-declaration order and `key.id(host)` names one. `player.open_mod_menu(host, request)` then
-answers the game's checks (declared type, data count, opening bytes, an online player) and keeps the
-open menu in `host.menus`; read it with `host.menus.get(menu)` for the type, title, extra, data, position
-and hand. `menu.set_data_slot(host, index, value)` writes the live data, and `menu.close_container(host)`
-closes it. An open requested inside a transaction installs at the outermost commit; a data write inside
-one is visible to later writes there, and an abort keeps the old menu and restores its data.
+type on the fake with `host.registries.menu_type("mymod:status", data_slots)`, which interns the
+key without altering shared menu enumeration order and returns the `MenuKey` for `ModMenuOpen`;
+`host.menu_keys()` lists that fake's declared types in declaration order and `key.id(host)` names
+one. `player.open_mod_menu(host, request)` checks the fixture subset (declared type, data count,
+opening bytes up to 32 KiB, and an online player) and keeps the open menu in `host.menus`; read it
+with `host.menus.get(menu)` for the type, title, extra, data, position and hand.
+`menu.set_data_slot(host, index, value)` writes the live data, and `menu.close_container(host)`
+closes it. Opens and closes requested inside a transaction defer in order until the outermost
+commit, while in-transaction reads and data writes continue against the live menu; an abort keeps
+the old menu and restores its data.
 
 Sounds and game events a hook plays in the level are kept in `host.sounds` and `host.game_events`, in order and
 outside the journal, as the game sends them at once. Fluids a test uses are resolved with
