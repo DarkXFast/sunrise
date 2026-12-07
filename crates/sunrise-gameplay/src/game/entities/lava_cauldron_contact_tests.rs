@@ -259,6 +259,32 @@ impl mod_api::Hooks for RemoveHurtBoat {
     }
 }
 
+/// Whether [`KillFallingOnBlockChange`]'s next `block_change` game event kills every falling block.
+static KILL_FALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A mod that, while [`KILL_FALLING`] is set, kills every falling block at the first `block_change` game event it hears.
+struct KillFallingOnBlockChange;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for KillFallingOnBlockChange {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        let heard: &str = event.event;
+        if heard == "minecraft:block_change"
+            && KILL_FALLING.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            assert!(
+                host.commands()
+                    .run_command("kill @e[type=minecraft:falling_block]")
+            );
+        }
+        mod_api::Flow::Continue
+    }
+}
+
 /// A mod that cancels every `entity_move`, which skips the move.
 struct CancelEntityMoves;
 
@@ -660,6 +686,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "orb_falling_block_boat_and_minecart_told_to_a_part",
             "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback",
             "boat_removed_by_a_hook_in_its_first_pass",
+            "falling_block_killed_by_a_hook_as_it_lands",
         ],
     ) {
         return;
@@ -1475,6 +1502,27 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 game.native_removals_flush();
                 assert!(game.entities.boats.is_empty());
             }
+            // The cauldron's lowering in the pass runs a hook that kills the block, which lands in the same tick: `isAlive()` keeps it from dropping, though one left alive drops.
+            "falling_block_killed_by_a_hook_as_it_lands" => {
+                host_lan(game);
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,Fire:300s}"#;
+                let mut landings = Vec::new();
+                for kill in [false, true] {
+                    replace_cauldron(game, "minecraft:water_cauldron[level=3]");
+                    summon(game, "minecraft:falling_block", 64.26, nbt);
+                    KILL_FALLING.store(kill, std::sync::atomic::Ordering::SeqCst);
+                    ordered_tick(game);
+                    game.native_removals_flush();
+                    landings.push((
+                        game.entities.falling.len(),
+                        game.entities.dropped.len(),
+                        cauldron(game),
+                    ));
+                    let _ = game.as_console(|g| g.run_command("kill @e[type=minecraft:item]"));
+                }
+                let lowered = "minecraft:water_cauldron[level=2]".to_owned();
+                assert_eq!(landings, [(0, 1, lowered.clone()), (0, 0, lowered)]);
+            }
             case => panic!("unknown case {case:?}"),
         })
     };
@@ -1516,6 +1564,13 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
             run();
         });
+    } else if case == "falling_block_killed_by_a_hook_as_it_lands" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "kill_falling_on_block_change",
+            Box::new(KillFallingOnBlockChange),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, run);
     } else if case == "driven_boat_full_log_cancelled_move" {
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "cancel_entity_moves",
