@@ -616,7 +616,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.common.entities.boats.locate(join)
     }
-    /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves ([`Self::block_effects_walk`], which tells the mods' `entity_inside` parts on the way) and applies what it queued in the collector's order ([`BoatInsideAccess`]): each step in `InsideBlockEffectType` order, powder snow freezing the boat (FREEZE), lava and fire thawing it (CLEAR_FREEZE), fire lighting it (`BaseFireBlock.fireIgnite`, a cooldown tick at a time) and each fire block burning it, lava lighting and hurting it ([`Self::boat_lava_hurt`]), and a burning boat melting the powder snow (with `mob_griefing`) and lowering a water or powder snow cauldron before water, powder snow and those cauldrons put it out (EXTINGUISH), with the parts' callbacks beside their effects. A hurt that breaks it ends the pass's steps. Then rain puts it out, and a boat neither burning nor lit has its cooldown cleared. A pass that put the boat out or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the boat's own random). Rain and the sound come after `applyAndClear`, so they follow a pass that broke the boat too. The boat this game's own player rides meets lava like any other. Returns where the boat is in the list afterwards (a hook in a hurt may have removed others), or `None` when the lava or the fire broke it, or a hook took it out of the list.
+    /// The two `applyEffectsFromBlocks` in `AbstractBoat.tick`, over the `moves` of [`Self::boat_pass_moves`]. Each pass walks its moves ([`Self::block_effects_walk`], which tells the mods' `entity_inside` parts on the way) and applies what it queued in the collector's order ([`BoatInsideAccess`]): each step in `InsideBlockEffectType` order, powder snow freezing the boat (FREEZE), lava and fire thawing it (CLEAR_FREEZE), fire lighting it (`BaseFireBlock.fireIgnite`, a cooldown tick at a time) and each fire block burning it, lava lighting and hurting it ([`Self::boat_lava_hurt`]), and a burning boat melting the powder snow (with `mob_griefing`) and lowering a water or powder snow cauldron before water, powder snow and those cauldrons put it out (EXTINGUISH), with the parts' callbacks beside their effects. A hurt that breaks it ends the pass's steps. Then rain puts it out, and a boat neither burning nor lit has its cooldown cleared. A pass that put the boat out or thawed it ends with the extinguish sound (`wasOnFire && !isOnFire() || wasFreezing && !isFreezing()`, no `Silent` check, its pitch from the boat's own random). Rain and the sound come after `applyAndClear`, so they follow a pass that broke the boat too. The boat this game's own player rides meets lava like any other. A boat a hook took out of the level (`persist.removals`) runs no further pass (`isAffectedByBlocks`). Returns where the boat is in the list afterwards (a hook in a hurt may have removed others), or `None` when the lava or the fire broke it, or a hook took it out of the list or the level.
     pub(in crate::game::server_side) fn boat_fire_passes(
         &mut self,
         mut i: usize,
@@ -632,6 +632,10 @@ impl crate::game::ServerGame<'_> {
         // `isInRain`, asked once a pass ends with the boat burning: putting out one that isn't changes nothing.
         let mut rain = None;
         for movement in [&recorded[..], std::slice::from_ref(&straight)] {
+            // `isAffectedByBlocks`: a boat a hook took out of the level runs no further pass.
+            if self.inside_removed(super::commands::Target::Boat(id)) {
+                return None;
+            }
             let b = &self.common.entities.boats[i];
             let (before, was_freezing) = (b.fire_ticks, b.ticks_frozen > 0);
             let (answer, fall_distance) = (b.size_answer(), b.fall_distance);
@@ -696,6 +700,10 @@ impl crate::game::ServerGame<'_> {
                     .update(i, |b| extinguish_pitch(&mut b.random));
                 self.extinguish_sound_at([at.x, at.y, at.z], pitch);
             }
+        }
+        // A hook in the second pass took it out of the level: the rest of its tick stops, as for a cart.
+        if self.inside_removed(super::commands::Target::Boat(id)) {
+            return None;
         }
         // The log's buffer goes back to the boat, emptied, for its next moves.
         recorded.clear();

@@ -529,6 +529,10 @@ impl crate::game::ServerGame<'_> {
                         let Some(current) = self.common.entities.orbs.locate(join) else {
                             continue 'entity;
                         };
+                        // A hook took it out of the level: its tick stops here and the removal sweep takes the row.
+                        if self.inside_removed(super::commands::Target::Orb(orb_id)) {
+                            continue 'entity;
+                        }
                         i = current;
                     }
                     let side = server_game_side!(self);

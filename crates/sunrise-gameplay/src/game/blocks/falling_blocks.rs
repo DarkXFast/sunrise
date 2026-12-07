@@ -18,13 +18,11 @@ impl FallingInsideAccess<'_, '_> {
         let id = self.f.core.id;
         let creative = self.game.creative_source_of(source.causing);
         // A falling block keeps the compound it was loaded with on itself, not in `persist.raw`.
-        let flag = self.f.saved.as_ref().is_some_and(|saved| {
-            matches!(
-                &saved.1,
-                sunrise_core::nbt::Tag::Compound(map)
-                    if matches!(map.get(&"Invulnerable".into()), Some(sunrise_core::nbt::Tag::Byte(1)))
-            )
-        });
+        let flag = self
+            .f
+            .saved
+            .as_ref()
+            .is_some_and(|saved| sunrise_sim::entity_nbt::flag(&saved.1, "Invulnerable"));
         let vanilla = self
             .game
             .refuses_damage_with((flag, 0), damage_type, creative);

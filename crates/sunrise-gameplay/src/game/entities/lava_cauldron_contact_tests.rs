@@ -229,6 +229,36 @@ impl mod_api::Hooks for KillBirchBoats {
     }
 }
 
+/// Whether [`RemoveHurtBoat`]'s next `vehicle_damage` removes the entities at the cauldron.
+static REMOVE_HURT_BOAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A mod that cancels every vehicle's damage; while [`REMOVE_HURT_BOAT`] is set, the first one also removes (`entity_remove`) what is at the cauldron.
+struct RemoveHurtBoat;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for RemoveHurtBoat {
+    fn vehicle_damage(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        _: &mut mod_api::VehicleDamageEvent<'_>,
+    ) -> mod_api::Flow {
+        if REMOVE_HURT_BOAT.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let level = host.level("minecraft:overworld").unwrap();
+            let [x, y, z] = CAULDRON.map(f64::from);
+            let mut found = Vec::new();
+            let _ = level
+                .visit_entities_in(host, [x, y, z], [x + 1.0, y + 1.0, z + 1.0], &mut |e| {
+                    found.push(e);
+                    std::ops::ControlFlow::Continue(())
+                })
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert!(found[0].remove(host, mod_api::RemovalReason::Discarded));
+        }
+        mod_api::Flow::Cancel
+    }
+}
+
 /// A mod that cancels every `entity_move`, which skips the move.
 struct CancelEntityMoves;
 
@@ -629,6 +659,7 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "unlit_boat_in_a_water_cauldron",
             "orb_falling_block_boat_and_minecart_told_to_a_part",
             "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback",
+            "boat_removed_by_a_hook_in_its_first_pass",
         ],
     ) {
         return;
@@ -1429,6 +1460,21 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     ["minecraft:minecart hurt true, alive false"]
                 );
             }
+            // The lava's hurt in the first pass runs a hook that removes the boat: `isAffectedByBlocks` skips the second pass, whose walk tells the part nothing.
+            "boat_removed_by_a_hook_in_its_first_pass" => {
+                host_lan(game);
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                let both = told(game, |game| game.tick_boats()).len();
+                assert!(game.as_console(|g| g.run_command("kill @e[type=minecraft:oak_boat]")));
+                game.native_removals_flush();
+                summon(game, "minecraft:oak_boat", 64.25, "{}");
+                REMOVE_HURT_BOAT.store(true, std::sync::atomic::Ordering::SeqCst);
+                let first = told(game, |game| game.tick_boats()).len();
+                assert!(!REMOVE_HURT_BOAT.load(std::sync::atomic::Ordering::SeqCst));
+                assert_eq!((both, first), (2, 1));
+                game.native_removals_flush();
+                assert!(game.entities.boats.is_empty());
+            }
             case => panic!("unknown case {case:?}"),
         })
     };
@@ -1459,6 +1505,17 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);
+    } else if case == "boat_removed_by_a_hook_in_its_first_pass" {
+        let mods: mod_api::Mods = vec![
+            mod_api::ModEntry::new("remove_hurt_boat", Box::new(RemoveHurtBoat)),
+            mod_api::ModEntry::new("told_inside", Box::new(ToldInside)),
+        ]
+        .into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+            sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
+            run();
+        });
     } else if case == "driven_boat_full_log_cancelled_move" {
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "cancel_entity_moves",
