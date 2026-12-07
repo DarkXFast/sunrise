@@ -43,12 +43,11 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
     fn kind(&self) -> &str {
         "minecraft:falling_block"
     }
-    /// False once a hook in one of its writes took it out of the level.
+    /// False once a hook in one of its writes killed it (its row gone) or took it out of the level.
     fn is_alive(&self) -> bool {
-        let id = self.f.core.id;
-        !self
-            .game
-            .inside_removed(super::commands::Target::Falling(id))
+        let (id, join) = (self.f.core.id, self.f.core.join);
+        self.game
+            .inside_live(super::commands::Target::Falling(id), join)
     }
     fn position(&self) -> [f64; 3] {
         self.f.core.position.components()
@@ -514,10 +513,12 @@ impl crate::game::ServerGame<'_> {
             sunrise_sim::falling_block::bounds,
             f.fall_distance,
         );
-        effects.apply_and_clear(&mut FallingInsideAccess {
+        let mut access = FallingInsideAccess {
             game: self,
             f: &mut *f,
-        });
+        };
+        effects.apply_and_clear(&mut access);
+        let alive = mod_api::InsideEntityAccess::is_alive(&access);
         // isInRain clears the fire; then the extinguish sound, and an unlit block settles at 0.
         let at = f.core.position;
         if f.fire_ticks > 0 && self.in_rain(at, f.bounds().max_position().y) {
@@ -539,6 +540,10 @@ impl crate::game::ServerGame<'_> {
             f.core.velocity,
             false,
         );
+        // A hook in its block effects killed it: `canUsePortal` and the landing's `isAlive()` let nothing more happen.
+        if !alive {
+            return Ok(FallStep::Falling);
+        }
         // FallingBlockEntity.tick handles its portal after the move's block
         // effects, before placing/dropping on the floor under an End portal.
         let teleported = self.falling_through_portal(f);

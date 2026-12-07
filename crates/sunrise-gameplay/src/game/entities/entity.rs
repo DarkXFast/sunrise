@@ -1194,6 +1194,23 @@ impl crate::game::ServerGame<'_> {
         self.common.persist.removals.contains(&target)
     }
 
+    /// `isAlive` of a boat, cart, falling block or orb in the middle of its tick: its row (`join`) still listed, which `/kill` takes at once, and not queued out of the level ([`Self::inside_removed`]).
+    pub(in crate::game) fn inside_live(
+        &self,
+        target: Target,
+        join: sunrise_sim::join_seq::JoinSeq,
+    ) -> bool {
+        let entities = &self.common.entities;
+        let listed = match target {
+            Target::Boat(_) => entities.boats.locate(join).is_some(),
+            Target::Cart(_) => entities.carts.locate(join).is_some(),
+            Target::Falling(_) => entities.falling.locate(join).is_some(),
+            Target::Orb(_) => entities.orbs.locate(join).is_some(),
+            _ => unreachable!("only ticked boats, carts, falling blocks and orbs use this"),
+        };
+        listed && !self.inside_removed(target)
+    }
+
     /// The `DamageSource` of a hurt from `source`: its entities' network ids and the direct entity's position.
     pub(in crate::game) fn inside_hurt_source<'a>(
         &self,

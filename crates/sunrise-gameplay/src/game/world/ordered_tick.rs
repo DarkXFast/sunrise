@@ -774,10 +774,9 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
     }
     fn is_alive(&self) -> bool {
         !self.discarded
-            && self.row().is_some()
-            && !self
+            && self
                 .game
-                .inside_removed(super::commands::Target::Orb(self.id))
+                .inside_live(super::commands::Target::Orb(self.id), self.join)
     }
     fn position(&self) -> [f64; 3] {
         self.read(|o| o.core.position.components())

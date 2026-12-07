@@ -259,14 +259,14 @@ impl mod_api::Hooks for RemoveHurtBoat {
     }
 }
 
-/// Whether [`KillFallingOnBlockChange`]'s next `block_change` game event kills every falling block.
-static KILL_FALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The entity type whose every entity [`KillOnBlockChange`]'s next `block_change` game event kills.
+static KILL_ON_BLOCK_CHANGE: std::sync::Mutex<Option<&str>> = std::sync::Mutex::new(None);
 
-/// A mod that, while [`KILL_FALLING`] is set, kills every falling block at the first `block_change` game event it hears.
-struct KillFallingOnBlockChange;
+/// A mod that, while [`KILL_ON_BLOCK_CHANGE`] names a type, kills its entities at the first `block_change` game event it hears.
+struct KillOnBlockChange;
 
 #[mod_api::__subscriptions]
-impl mod_api::Hooks for KillFallingOnBlockChange {
+impl mod_api::Hooks for KillOnBlockChange {
     fn vanilla_game_event(
         &self,
         host: &mut dyn mod_api::ServerHost,
@@ -274,11 +274,11 @@ impl mod_api::Hooks for KillFallingOnBlockChange {
     ) -> mod_api::Flow {
         let heard: &str = event.event;
         if heard == "minecraft:block_change"
-            && KILL_FALLING.swap(false, std::sync::atomic::Ordering::SeqCst)
+            && let Some(kind) = KILL_ON_BLOCK_CHANGE.lock().unwrap().take()
         {
             assert!(
                 host.commands()
-                    .run_command("kill @e[type=minecraft:falling_block]")
+                    .run_command(&format!("kill @e[type={kind}]"))
             );
         }
         mod_api::Flow::Continue
@@ -409,6 +409,11 @@ impl mod_api::Hooks for ToldPost {
     ) {
         TOLD_POST.lock().unwrap().push(event.entity);
     }
+}
+
+/// Put `block` at `at`, which may hold it already (`/setblock` then fails).
+fn reset_block(game: &mut ServerGame<'_>, [x, y, z]: [i32; 3], block: &str) {
+    let _ = game.as_console(|g| g.run_command(&format!("setblock {x} {y} {z} {block}")));
 }
 
 /// Put `block` at `at`.
@@ -687,6 +692,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback",
             "boat_removed_by_a_hook_in_its_first_pass",
             "falling_block_killed_by_a_hook_as_it_lands",
+            "falling_block_and_minecart_killed_by_a_hook_between_two_cauldrons",
+            "falling_block_killed_by_a_hook_before_its_portal",
         ],
     ) {
         return;
@@ -1510,7 +1517,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 for kill in [false, true] {
                     replace_cauldron(game, "minecraft:water_cauldron[level=3]");
                     summon(game, "minecraft:falling_block", 64.26, nbt);
-                    KILL_FALLING.store(kill, std::sync::atomic::Ordering::SeqCst);
+                    *KILL_ON_BLOCK_CHANGE.lock().unwrap() =
+                        kill.then_some("minecraft:falling_block");
                     ordered_tick(game);
                     game.native_removals_flush();
                     landings.push((
@@ -1522,6 +1530,90 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                 }
                 let lowered = "minecraft:water_cauldron[level=2]".to_owned();
                 assert_eq!(landings, [(0, 1, lowered.clone()), (0, 0, lowered)]);
+            }
+            // A burning block or cart across two full water cauldrons lowers both; one a hook kills at the first lowering lowers no other (`applyAndClear` stops at a dead entity).
+            "falling_block_and_minecart_killed_by_a_hook_between_two_cauldrons" => {
+                host_lan(game);
+                let [x, y, z] = CAULDRON;
+                let both = [[x, y, z], [x + 1, y, z]];
+                let at = |y| [f64::from(x) + 1.0, y, f64::from(z) + 0.5];
+                let mut lowered = Vec::new();
+                for (kind, y, nbt) in [
+                    (
+                        "minecraft:falling_block",
+                        64.26,
+                        r#"{BlockState:{Name:"minecraft:sand"},Time:1,Fire:300s}"#,
+                    ),
+                    ("minecraft:minecart", 64.0, "{Fire:300s}"),
+                ] {
+                    for kill in [false, true] {
+                        for pos in both {
+                            reset_block(game, pos, "minecraft:water_cauldron[level=3]");
+                        }
+                        game.summon_with_nbt(kind, at(y), nbt)
+                            .unwrap()
+                            .expect("summon");
+                        *KILL_ON_BLOCK_CHANGE.lock().unwrap() = kill.then_some(kind);
+                        if kind == "minecraft:minecart" {
+                            game.tick_carts();
+                        } else {
+                            ordered_tick(game);
+                        }
+                        game.native_removals_flush();
+                        let registry = game.pack.assets.registry;
+                        let count = both
+                            .iter()
+                            .filter(|&&[x, y, z]| {
+                                let state = registry.state(game.world.block(x, y, z)).unwrap();
+                                state.properties.get("level").map(String::as_str) == Some("2")
+                            })
+                            .count();
+                        lowered.push((kind, kill, count));
+                        let _ =
+                            game.as_console(|g| g.run_command("kill @e[type=!minecraft:player]"));
+                        game.native_removals_flush();
+                    }
+                }
+                assert_eq!(
+                    lowered,
+                    [
+                        ("minecraft:falling_block", false, 2),
+                        ("minecraft:falling_block", true, 1),
+                        ("minecraft:minecart", false, 2),
+                        ("minecraft:minecart", true, 1),
+                    ]
+                );
+            }
+            // A burning block falls into a water cauldron beside a nether portal: alive it goes through, but one a hook kills at the cauldron's lowering does not (`canUsePortal`'s `isAlive()`).
+            "falling_block_killed_by_a_hook_before_its_portal" => {
+                host_lan(game);
+                let [x, y, z] = CAULDRON;
+                let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,Fire:300s}"#;
+                let mut travelled = Vec::new();
+                for kill in [false, true] {
+                    reset_block(game, [x + 1, y, z], "minecraft:nether_portal[axis=z]");
+                    reset_block(game, [x, y, z], "minecraft:water_cauldron[level=3]");
+                    game.server.portals.arrivals.clear();
+                    game.summon_with_nbt(
+                        "minecraft:falling_block",
+                        [f64::from(x) + 1.0, 64.26, f64::from(z) + 0.5],
+                        nbt,
+                    )
+                    .unwrap()
+                    .expect("summon");
+                    *KILL_ON_BLOCK_CHANGE.lock().unwrap() =
+                        kill.then_some("minecraft:falling_block");
+                    ordered_tick(game);
+                    game.native_removals_flush();
+                    travelled.push((
+                        game.server.portals.arrivals.len(),
+                        game.entities.falling.len(),
+                        cauldron(game),
+                    ));
+                    let _ = game.as_console(|g| g.run_command("kill @e[type=!minecraft:player]"));
+                }
+                let lowered = "minecraft:water_cauldron[level=2]".to_owned();
+                assert_eq!(travelled, [(1, 0, lowered.clone()), (0, 0, lowered)]);
             }
             case => panic!("unknown case {case:?}"),
         })
@@ -1564,10 +1656,12 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
             run();
         });
-    } else if case == "falling_block_killed_by_a_hook_as_it_lands" {
+    } else if case.starts_with("falling_block_killed_by_a_hook_")
+        || case == "falling_block_and_minecart_killed_by_a_hook_between_two_cauldrons"
+    {
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-            "kill_falling_on_block_change",
-            Box::new(KillFallingOnBlockChange),
+            "kill_on_block_change",
+            Box::new(KillOnBlockChange),
         )]
         .into();
         mod_platform::testing::with_mods(mods, run);

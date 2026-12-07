@@ -96,10 +96,9 @@ impl mod_api::InsideEntityAccess for BoatInsideAccess<'_, '_> {
     }
     fn is_alive(&self) -> bool {
         self.broke.is_none()
-            && self.row().is_some()
-            && !self
+            && self
                 .game
-                .inside_removed(super::commands::Target::Boat(self.id))
+                .inside_live(super::commands::Target::Boat(self.id), self.join)
     }
     fn position(&self) -> [f64; 3] {
         self.read(|b| b.core.position.components())

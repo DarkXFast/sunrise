@@ -218,9 +218,12 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
     fn kind(&self) -> &str {
         self.c.kind.id()
     }
-    /// Also false once a hook in one of its writes took the cart out of the level (`persist.removals`; its row may stay listed).
+    /// Also false once a hook in one of its writes killed the cart (its row gone) or took it out of the level (`persist.removals`; its row may stay listed).
     fn is_alive(&self) -> bool {
-        self.alive && !self.game.inside_removed(Target::Cart(self.c.core.id))
+        self.alive
+            && self
+                .game
+                .inside_live(Target::Cart(self.c.core.id), self.c.core.join)
     }
     fn position(&self) -> [f64; 3] {
         self.c.core.position.components()
