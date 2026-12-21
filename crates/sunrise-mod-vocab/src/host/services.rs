@@ -106,6 +106,13 @@ pub trait ClientSession {
         unimplemented!("ClientSession::client_fishing_hook")
     }
     /// Side: client.
+    /// The open menu's book and zero-based page, read only. None outside a logged-in
+    /// client world or when no book menu is open. A lectern's has_book is read from
+    /// its block state, not here. Sends nothing.
+    fn client_open_book_menu(&self) -> Option<ClientOpenBookMenu> {
+        unimplemented!("ClientSession::client_open_book_menu")
+    }
+    /// Side: client.
     /// Existing local frame counters; None outside a logged-in client world.
     /// This read collects no history and sends nothing anywhere.
     fn client_frame_stats(&self) -> Option<ClientFrameStats> {
