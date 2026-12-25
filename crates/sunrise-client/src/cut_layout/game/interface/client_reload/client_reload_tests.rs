@@ -1422,12 +1422,14 @@ fn client_completion_reads_published_resources_without_world_access() {
 #[ignore = "daily"]
 fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() {
     use crate::game::server_side::native_entity_refs::tests::with_client_game;
+    use mod_api::prelude::{BlockStatesHost, ClientRenderClientHost};
     use mod_api::{
         ClientHost, ClientReloadHost, ClientResourcesReloadedEvent, Hooks, ModEntry, TextureAtlas,
         TextureAtlasStitchedEvent,
     };
     use mod_platform::testing::with_mods;
     use std::sync::Mutex;
+    use sunrise_client_gameplay::game::world::packs::ReloadKind;
 
     struct Probe(Arc<Mutex<Vec<(&'static str, u64, Option<String>)>>>);
     #[mod_api::__subscriptions]
@@ -1504,7 +1506,7 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
 
                 observations.lock().unwrap().clear();
                 game.common.mods.dev.push(mod_dir.path().to_owned());
-                game.spawn_pack_reload(lp, super::super::packs::ReloadKind::Selection)
+                game.spawn_pack_reload(lp, ReloadKind::Selection)
                     .unwrap();
                 let started = std::time::Instant::now();
                 while game.client.pack_reload.0.is_some() {
