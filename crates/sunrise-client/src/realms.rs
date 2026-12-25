@@ -62,6 +62,7 @@ use page::pdp_row_narration;
 use page::realms_logo;
 use page::reset_content_y;
 use page::reset_tile;
+use page::RESET_TILES;
 use page::short_date_text;
 use page::start_date_text;
 use page::subscription_label;

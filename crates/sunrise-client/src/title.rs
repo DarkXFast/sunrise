@@ -706,9 +706,21 @@ impl Title {
         }
         self.buttons(w, h)
             .into_iter()
-            .find(|b| crate::ui::hovered(pos, b.x, b.y, b.w, 20.0))
+            .find(|b| {
+                let [x, y, width, height] = self.button_rect(b);
+                crate::ui::hovered(pos, x, y, width, height)
+            })
             .map(|b| NavFocus::Button(b.id))
     }
+
+    fn button_rect(&self, button: &Button) -> [f32; 4] {
+        let height = match &self.mode {
+            Mode::Realms(screen) if screen.reset_tile_image(button.id).is_some() => 69.0,
+            _ => 20.0,
+        };
+        [button.x, button.y, button.w, height]
+    }
+
     /// Which activation is shown, independent of the screen's layout or id.
     pub fn mode_activation(&self) -> u64 {
         self.mode_activation
@@ -2069,7 +2081,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// buttons' own message and tooltip, in the order the screen adds them.
     fn button_narration(&self, b: &Button) -> crate::widgets::Narratable {
         use crate::widgets::Narratable;
-        let rect = [b.x, b.y, b.w, 20.0];
+        let rect = self.button_rect(b);
         match &self.mode {
             Mode::Main => {}
             Mode::Create {
@@ -2334,7 +2346,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     Some(label.as_ref()),
                     None,
                     occ,
-                    [b.x, b.y, b.w, 20.0],
+                    self.button_rect(b),
                     b.enabled,
                 )
                 .is_some_and(|[bx, by, bw, bh]| x >= bx && x < bx + bw && y >= by && y < by + bh)
@@ -2450,7 +2462,22 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Action::None
             }
             (Mode::Realms(screen), hit) => {
+                let reset_tiles_open = matches!(
+                    screen.subscreen,
+                    crate::realms::SubScreen::ResetWorld { reset: None, .. }
+                );
                 let outcome = screen.click(hit, x, y, (w, h));
+                if reset_tiles_open
+                    && !matches!(
+                        screen.subscreen,
+                        crate::realms::SubScreen::ResetWorld { reset: None, .. }
+                    )
+                {
+                    // The reset screen closed; its old id must not remain the keyboard
+                    // focus on the next screen.
+                    self.focused_button = None;
+                    *handled = true;
+                }
                 // `AbstractSelectionList.mouseClicked`: a row takes the keyboard focus
                 // from the buttons.
                 if screen.take_list_click() {
@@ -2460,6 +2487,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 *handled |= !matches!(&outcome, crate::realms::Outcome::None);
                 match outcome {
                     crate::realms::Outcome::Back => {
+                        self.focused_button = None;
                         self.activate_mode(Mode::Main);
                         Action::None
                     }
@@ -2476,6 +2504,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         // upload into the Realm's slot instead of a local world.
                         self.realms_create = Some(request);
                         self.create_return_to_main = false;
+                        self.focused_button = None;
                         self.activate_mode(self.new_world());
                         Action::None
                     }
@@ -3111,7 +3140,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         Some(label.as_ref()),
                         None,
                         occ,
-                        [b.x, b.y, b.w, 20.0],
+                        self.button_rect(b),
                         b.enabled,
                     )
                     .is_some()

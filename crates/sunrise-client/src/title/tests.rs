@@ -3093,6 +3093,58 @@ fn a_realms_new_world_uploads_instead_of_creating_locally() {
     let _ = fs::remove_dir_all(&f.root);
 }
 
+#[test]
+fn reset_tiles_take_tab_focus_and_clear_it_on_activation() {
+    let mut f = Fixture::new();
+    let mut screen = crate::realms::Screen::new();
+    screen.subscreen = crate::realms::SubScreen::ResetWorld {
+        server: crate::realms::client::RealmServer::default(),
+        slot: 1,
+        kind: crate::realms::ResetKind::Empty,
+        creation: None,
+        templates: None,
+        job: None,
+        reset: None,
+        error: None,
+    };
+    f.title.mode = Mode::Realms(screen);
+
+    for id in 70..=76 {
+        f.title.tab_dir(false, (854.0, 480.0));
+        assert_eq!(f.title.focused_button, Some(id));
+    }
+
+    f.title.focused_button = Some(71);
+    let (action, sound) = f.title.confirm_key_size((854.0, 480.0));
+    assert!(matches!(action, Action::None));
+    assert!(sound);
+    assert_eq!(f.title.focused_button, None);
+    assert!(matches!(
+        &f.title.mode,
+        Mode::Realms(screen) if matches!(screen.subscreen, crate::realms::SubScreen::UploadSelect { .. })
+    ));
+
+    let mut screen = crate::realms::Screen::new();
+    screen.subscreen = crate::realms::SubScreen::ResetWorld {
+        server: crate::realms::client::RealmServer::default(),
+        slot: 1,
+        kind: crate::realms::ResetKind::Empty,
+        creation: None,
+        templates: None,
+        job: None,
+        reset: None,
+        error: None,
+    };
+    f.title.mode = Mode::Realms(screen);
+    f.title.focused_button = Some(70);
+    let (action, sound) = f.title.confirm_key_size((854.0, 480.0));
+    assert!(matches!(action, Action::None));
+    assert!(sound);
+    assert_eq!(f.title.focused_button, None);
+    assert!(matches!(f.title.mode, Mode::Create { .. }));
+    let _ = fs::remove_dir_all(&f.root);
+}
+
 /// `CreateWorldScreen.openFresh`'s cancel for the tile: the screen the reset screen was
 /// opened from (the configuration screen), not the world list.
 #[test]
