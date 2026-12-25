@@ -8,7 +8,7 @@ pub(crate) mod loot_mine_component_tests {
     use std::sync::Arc;
     use sunrise_core::nbt::Tag;
     use sunrise_gameplay::game::server_side::commands::terrain_cmds::loot_mine_component_tests::slot;
-    use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt1 as _;
+    use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
     use sunrise_level::chunk::Chunk;
     use {
         crate::game::load_resources, crate::settings::Settings,
