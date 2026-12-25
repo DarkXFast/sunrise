@@ -20,6 +20,7 @@ use sunrise_sim::mobs::Mob;
 #[derive(Default)]
 struct Heard {
     events: Vec<String>,
+    own_humanoid_ids: Vec<u32>,
     /// Entity ids whose `render_living_pre` it cancels.
     cancel_living: Vec<u32>,
     /// Whether it cancels `render_player_pre` of this window's own player (`true`) or another.
@@ -45,6 +46,20 @@ fn marker(draw: &mut dyn BlockEntityDrawContext) {
 #[cfg(test)]
 #[mod_api::__subscriptions]
 impl Hooks for Pair {
+    fn humanoid_setup_anim(
+        &self,
+        _: &dyn mod_api::ClientHost,
+        event: &mut mod_api::HumanoidSetupAnimEvent<'_>,
+    ) {
+        if event.entity_type == "minecraft:player" {
+            self.0
+                .lock()
+                .unwrap()
+                .own_humanoid_ids
+                .push(event.entity_id);
+        }
+    }
+
     fn render_player_pre(
         &self,
         _: &dyn mod_api::ClientHost,
@@ -896,6 +911,11 @@ fn the_player_pair_wraps_the_living_pair() {
             ],
             "Living Pre and the final Player Post model both see the Player Pre edit"
         );
+        assert_eq!(
+            heard.lock().unwrap().own_humanoid_ids,
+            [4321],
+            "humanoid setup reports the same id as this window's local player render"
+        );
         heard.lock().unwrap().cancel_living.push(4321);
         let out = own_player_frame(game, lp, false);
         assert_eq!(
@@ -918,6 +938,50 @@ fn the_player_pair_wraps_the_living_pair() {
         );
         assert!(out.is_empty());
         assert!(game.own_render_canceled(lp));
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "daily"]
+fn synthetic_local_player_model_setup_uses_the_local_player_id() {
+    let heard: Arc<Mutex<Heard>> = Arc::default();
+    with_player_pair(&heard, |game, lp| {
+        admit_own_player(game, lp, false);
+        let mob = game.client.player_model.as_ref().unwrap();
+        let base = sunrise_sim::store::base::EntityBase::new(
+            mod_api::EntityId::new(73).unwrap(),
+            mob.kind.type_key,
+            [0; 4],
+            sunrise_core::geometry::Vec3::ZERO,
+            sunrise_sim::store::base::DEFAULT_MAX_AIR,
+        );
+        let old = game.client.player_model_old.unwrap();
+        let synced = game.client.player_model_synced.as_ref().unwrap().read();
+        let atlas = &game.client.gui.atlas;
+        let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
+        let source = crate::game::client_side::ClientAtRef { g: game, lp };
+        let mut frame_draw = sunrise_client::mobs::render::FrameDraw::default();
+        let mut out = Vec::new();
+        sunrise_client::mobs::render::render_with_frame(
+            mob,
+            &base,
+            old,
+            synced,
+            0.5,
+            CAMERA,
+            &lookup,
+            0xf0f0,
+            &source,
+            &[],
+            &mut frame_draw,
+            &mut out,
+        );
+        assert_eq!(
+            heard.lock().unwrap().own_humanoid_ids,
+            [4321],
+            "the synthetic player's base id must not replace its live player identity"
+        );
     });
 }
 

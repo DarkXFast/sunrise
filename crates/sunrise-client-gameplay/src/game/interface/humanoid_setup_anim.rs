@@ -241,9 +241,17 @@ impl anim::HumanoidSetup for crate::game::client_side::ClientAtRef<'_, '_> {
             main_arm_pose: main.try_into_api().unwrap(),
             off_arm_pose: off.try_into_api().unwrap(),
         };
+        let entity_id = self
+            .g
+            .client
+            .player_model
+            .as_ref()
+            .filter(|player_model| std::ptr::eq(*player_model, mob))
+            .and_then(|_| u32::try_from(self.g.client_own_entity_id(self.lp)).ok())
+            .unwrap_or_else(|| base.id.get());
         self.g.setup_humanoid_parts(
             self.lp,
-            base.id.get(),
+            entity_id,
             &mob.kind.id,
             &humanoid,
             state.partial,
