@@ -819,12 +819,16 @@ impl crate::game::ClientGame<'_> {
             );
         }
     }
-    /// `C::SetCursorItem`: its arms of `apply_packet`, guard and order kept.
+    /// `ClientPacketListener.handleSetCursorItem`: the creative screen owns the
+    /// cursor while window 0 is active, so ignore the server's cursor update.
     pub(in crate::game) fn apply_set_cursor_item_packet(
         &mut self,
         lp: &mut crate::game::ClientTurn,
         p: play::SetCursorItem,
     ) {
+        if self.client.screen == Screen::Creative && self.remote_menu_id() == 0 {
+            return;
+        }
         let stack = self.to_stack(&p.item);
         self.tutorial_get_item(lp, stack.as_ref());
         lp.common.pl.carried = stack;
