@@ -146,6 +146,18 @@ fn startup_binds_required_convention_tags() -> crate::Result<()> {
         .unwrap_or_else(|error| panic!("MotionResources::load_with_facts: {error}"));
     assert!(motion.inside_step_sound.contains("minecraft:barrel"));
     assert!(!motion.inside_step_sound.contains("minecraft:stone"));
+    assert_eq!(
+        motion.inside_step_sound,
+        assets.block_tags["minecraft:inside_step_sound_blocks"]
+            .iter()
+            .cloned()
+            .collect()
+    );
+    assert!(
+        !assets
+            .block_tags
+            .contains_key("minecraft:crystal_sound_blocks")
+    );
     assert!(motion.crystal_sound.is_empty());
 
     let animate = AnimateTables::load(root, registry)?;
