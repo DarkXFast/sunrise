@@ -104,6 +104,17 @@ impl Ingredient {
         display_stacks(display, items)
     }
 
+    /// The concrete stacks the recipe book shows for this ingredient, in
+    /// display order. Component-patched stacks take precedence over defaults.
+    pub(crate) fn display_stacks(&self) -> Vec<ItemStack> {
+        self.shown.clone().unwrap_or_else(|| {
+            self.order
+                .iter()
+                .map(|item| ItemStack::new(item, 1))
+                .collect()
+        })
+    }
+
     /// Whether item membership fully determines shapeless matching.
     pub fn is_simple(&self) -> bool {
         let mut pending = vec![self];
