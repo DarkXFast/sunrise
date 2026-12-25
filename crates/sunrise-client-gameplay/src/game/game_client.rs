@@ -5169,6 +5169,7 @@ impl crate::game::ClientGame<'_> {
         };
         let mut sky = environment.sample_with_clock(
             &sunrise_level::environment::Sample {
+                level: Some(lp.common.lv.dim().id()),
                 day_time: self.common.day_time(&lp.common.lv),
                 rain,
                 thunder,
