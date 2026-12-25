@@ -2405,6 +2405,7 @@ impl crate::game::ClientGame<'_> {
         &self,
         lp: &crate::game::ClientTurn,
         kind: mod_api::ToastKind,
+        source: mod_api::ToastSource<'_>,
         title: &mut Text,
         description: &mut Option<Text>,
     ) -> bool {
@@ -2413,7 +2414,7 @@ impl crate::game::ClientGame<'_> {
             return false;
         }
         let mut cancel = false;
-        self.native_toast_add(lp, kind, title, description, &mut cancel);
+        self.native_toast_add(lp, kind, source, title, description, &mut cancel);
         !cancel
     }
     pub(in crate::game) fn tick_rate(&self) -> Option<mod_api::ClientTickRate> {
