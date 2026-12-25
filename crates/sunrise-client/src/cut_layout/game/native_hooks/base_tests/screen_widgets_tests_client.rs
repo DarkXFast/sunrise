@@ -3366,6 +3366,7 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
     struct InputMutator {
         fired: Arc<AtomicBool>,
         last_release_handled: Arc<AtomicBool>,
+        veto_block_editor_close: Arc<AtomicBool>,
     }
 
     #[mod_api::__subscriptions]
@@ -3409,15 +3410,28 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             self.last_release_handled
                 .store(event.was_release_handled, Ordering::SeqCst);
         }
+
+        fn screen_opening(
+            &self,
+            _host: &dyn ClientHost,
+            event: &mut ScreenOpeningEvent<'_>,
+        ) -> Option<ScreenOpening> {
+            (event.current.id == "block_editor"
+                && event.new.id == "playing"
+                && self.veto_block_editor_close.load(Ordering::SeqCst))
+            .then_some(ScreenOpening::Cancel)
+        }
     }
 
     let fired = Arc::new(AtomicBool::new(false));
     let last_release_handled = Arc::new(AtomicBool::new(false));
+    let veto_block_editor_close = Arc::new(AtomicBool::new(false));
     let mods = vec![ModEntry::new(
         "input_mutator",
         Box::new(InputMutator {
             fired: fired.clone(),
             last_release_handled: last_release_handled.clone(),
+            veto_block_editor_close: veto_block_editor_close.clone(),
         }),
     )]
     .into();
