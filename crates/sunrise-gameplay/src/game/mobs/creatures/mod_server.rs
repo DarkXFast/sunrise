@@ -6011,7 +6011,13 @@ impl crate::game::ServerGame<'_> {
         if wind {
             return self.wind_charge_hit(lp, key, p, hit);
         }
-        let atp = [at.x, at.y, at.z];
+        // ShulkerBullet.tick has already moved the entity through its full
+        // delta before its hit effects; other projectiles land at the ray point.
+        let atp = if matches!(p.kind, ProjectileKind::ShulkerBullet { .. }) {
+            [pos.x, pos.y, pos.z]
+        } else {
+            [at.x, at.y, at.z]
+        };
         // A wither skull's hit on a part or crystal goes through `wither_skull_hit` below.
         if let Hit::Entity {
             who: Who::Mob(id), ..
