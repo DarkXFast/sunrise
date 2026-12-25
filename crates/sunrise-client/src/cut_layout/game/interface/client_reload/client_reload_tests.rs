@@ -1429,7 +1429,7 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
     };
     use mod_platform::testing::with_mods;
     use std::sync::Mutex;
-    use sunrise_client_gameplay::game::world::packs::ReloadKind;
+    use sunrise_client_gameplay::game::client_side::packs::ReloadKind;
 
     struct Probe(Arc<Mutex<Vec<(&'static str, u64, Option<String>)>>>);
     #[mod_api::__subscriptions]
