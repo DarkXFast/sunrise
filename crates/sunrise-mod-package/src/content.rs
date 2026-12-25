@@ -1269,13 +1269,15 @@ pub const DYE_COLORS: [&str; 16] = [
 /// the vanilla entity types a mod's type may copy: thrown item
 /// projectiles (`ThrowableItemProjectile`), arrows ([`ARROW_TEMPLATE`]),
 /// then living mobs ([`LIVING_TEMPLATES`]).
-pub const ENTITY_TEMPLATES: [&str; 10] = [
+pub const ENTITY_TEMPLATES: [&str; 12] = [
     "minecraft:snowball",
     ARROW_TEMPLATE,
     "minecraft:cat",
     "minecraft:drowned",
+    "minecraft:magma_cube",
     "minecraft:parrot",
     "minecraft:skeleton",
+    "minecraft:slime",
     "minecraft:villager",
     "minecraft:wandering_trader",
     "minecraft:wolf",
@@ -1308,12 +1310,15 @@ fn names_damage(bytes: &[u8]) -> bool {
 /// The skeleton is the ranged one (`AbstractSkeleton`): a type copying it
 /// draws and shoots a bow it holds, shuns the sun and flees wolves. The
 /// drowned is the aquatic fighter: a type copying it swims, goes to water,
-/// and fights with a trident or in melee.
-pub const LIVING_TEMPLATES: [&str; 8] = [
+/// and fights with a trident or in melee. Slimes and magma cubes keep their
+/// cube size, hopping movement, squish and split behaviour.
+pub const LIVING_TEMPLATES: [&str; 10] = [
     "minecraft:cat",
     "minecraft:drowned",
+    "minecraft:magma_cube",
     "minecraft:parrot",
     "minecraft:skeleton",
+    "minecraft:slime",
     "minecraft:villager",
     "minecraft:wandering_trader",
     "minecraft:wolf",

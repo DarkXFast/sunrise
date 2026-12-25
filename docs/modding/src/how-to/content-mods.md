@@ -1135,7 +1135,8 @@ inherits its template's setting. Thrown types cannot set this key.
 
 A living type copies a mob, the way NeoForge's `EntityType.Builder.of(Zombie::new, ...)` makes a type of a vanilla
 class: `minecraft:zombie`, `minecraft:skeleton`, `minecraft:drowned`, `minecraft:villager`,
-`minecraft:wandering_trader`, or one of the tameable mobs
+`minecraft:wandering_trader`, the cubes `minecraft:slime` and
+`minecraft:magma_cube`, or one of the tameable mobs
 (`TamableAnimal`), `minecraft:wolf`, `minecraft:cat` and `minecraft:parrot`. A tameable type tames with its template's
 item, then sits, follows and teleports to its owner, and fights for it, as its template does. Its owner, sitting state
 and its template's own fields (a wolf's collar, a cat's or a parrot's variant) save and load under the type's id. A
@@ -1151,6 +1152,9 @@ only for attributes the template has; one it lacks stops the content root's buil
 ```json
 { "template": "minecraft:zombie", "attributes": { "minecraft:max_health": 40.0, "minecraft:movement_speed": 0.3 } }
 ```
+
+A slime or magma cube type keeps its template's `Size` state, size-scaled attributes, hopping movement,
+squish, attack and sounds. When a cube larger than size 1 splits, its children keep the content type's id.
 
 A living type can set `sounds.ambient`, `sounds.hurt`, `sounds.death` and `sounds.step`:
 
