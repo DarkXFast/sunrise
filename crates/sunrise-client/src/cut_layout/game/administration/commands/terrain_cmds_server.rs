@@ -8,6 +8,7 @@ pub(crate) mod loot_mine_component_tests {
     use std::sync::Arc;
     use sunrise_core::nbt::Tag;
     use sunrise_gameplay::game::server_side::commands::terrain_cmds::loot_mine_component_tests::slot;
+    use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt1 as _;
     use sunrise_level::chunk::Chunk;
     use {
         crate::game::load_resources, crate::settings::Settings,
@@ -134,7 +135,113 @@ pub(crate) mod loot_mine_component_tests {
                 before_stand
             );
             assert_eq!(game.level_data.game_time, clock);
-        }})
+        }
+
+        assert!(game.run_command(
+            lp,
+            &format!("item replace entity {stand} weapon.mainhand with diamond_shovel")
+        ));
+        assert!(game.run_command(
+            lp,
+            &format!("item replace entity {stand} weapon.offhand with stone")
+        ));
+
+        // Named-table fishing and mining both use an empty tool when the hand
+        // argument is omitted, even when the source is holding a shovel.
+        assert!(game.run_command(
+            lp,
+            &format!(
+                "execute as {stand} run loot replace block 12 200 4 container.1 fish minecraft:blocks/snow 2 200 4"
+            )
+        ));
+        assert!(matches!(
+            lp.common.lv.world.block_entities.get(&(12, 200, 4)),
+            Some(sunrise_level::containers::BlockEntity::Chest(items)) if items[1].is_none()
+        ));
+        assert!(game.run_command(
+            lp,
+            &format!(
+                "execute as {stand} run loot replace block 12 200 4 container.3 mine 2 200 4"
+            )
+        ));
+        assert!(matches!(
+            lp.common.lv.world.block_entities.get(&(12, 200, 4)),
+            Some(sunrise_level::containers::BlockEntity::Chest(items)) if items[3].is_none()
+        ));
+
+        // Explicit hand names use that hand on the living source.
+        assert!(game.run_command(
+            lp,
+            &format!(
+                "execute as {stand} run loot replace block 12 200 4 container.4 mine 2 200 4 mainhand"
+            )
+        ));
+        assert_eq!(&*slot(game, lp, 4).item, "minecraft:snowball");
+        assert!(game.run_command(
+            lp,
+            &format!(
+                "execute as {stand} run loot replace block 12 200 4 container.5 mine 2 200 4 offhand"
+            )
+        ));
+        assert!(matches!(
+            lp.common.lv.world.block_entities.get(&(12, 200, 4)),
+            Some(sunrise_level::containers::BlockEntity::Chest(items)) if items[5].is_none()
+        ), "offhand must not read the shovel in mainhand");
+        assert!(game.run_command(
+            lp,
+            &format!("item replace entity {stand} weapon.mainhand with stone")
+        ));
+        assert!(game.run_command(
+            lp,
+            &format!("item replace entity {stand} weapon.offhand with diamond_shovel")
+        ));
+        assert!(game.run_command(
+            lp,
+            &format!(
+                "execute as {stand} run loot replace block 12 200 4 container.6 fish minecraft:blocks/snow 2 200 4 offhand"
+            )
+        ));
+        assert_eq!(&*slot(game, lp, 6).item, "minecraft:snowball");
+
+        // A non-living source gets the held-items error; the server source
+        // gets the entity-required error rather than borrowing the player.
+        assert!(game.run_command(
+            lp,
+            "summon marker 8.5 200 8.5 {UUID:[I;60,0,0,2]}"
+        ));
+        let marker = game
+            .target_by_uuid(lp, 0x0000_003c_0000_0000_0000_0000_0000_0002)
+            .unwrap();
+        game.server.command_source.as_mut().unwrap().entity = Some(marker);
+        game.server.chat_capture = Some(Vec::new());
+        assert!(!game.run_command(
+            lp,
+            "loot replace block 12 200 4 container.0 mine 2 200 4 mainhand"
+        ));
+        let error = game
+            .server
+            .chat_capture
+            .take()
+            .unwrap_or_default()
+            .first()
+            .map(|message| message.plain());
+        assert_eq!(error.as_deref(), Some("Entity can't hold any items"));
+
+        game.server.command_source.as_mut().unwrap().entity = None;
+        game.server.chat_capture = Some(Vec::new());
+        assert!(!game.run_command(
+            lp,
+            "loot replace block 12 200 4 container.0 mine 2 200 4 offhand"
+        ));
+        let error = game
+            .server
+            .chat_capture
+            .take()
+            .unwrap_or_default()
+            .first()
+            .map(|message| message.plain());
+        assert_eq!(error.as_deref(), Some("This command requires an entity"));
+        })
     }
 }
 
