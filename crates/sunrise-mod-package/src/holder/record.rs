@@ -24,7 +24,39 @@ struct Record {
     roots: [[u64; 2]; 2],
 }
 fn roots(context: &ModSelectionContext) -> io::Result<[[u64; 2]; 2]> {
-    let root = |path: &Path| identity(&open_directory(path).map_err(lease_error)?);
+    let root = |path: &Path| {
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "resolve launch directory {}: path is not absolute",
+                    path.display()
+                ),
+            ));
+        }
+        let canonical = path.canonicalize().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("resolve launch directory {}: {error}", path.display()),
+            )
+        })?;
+        let directory = open_directory(&canonical).map_err(|error| {
+            let error = lease_error(error);
+            io::Error::new(
+                error.kind(),
+                format!("open launch directory {}: {error}", canonical.display()),
+            )
+        })?;
+        identity(&directory).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "read launch directory identity {}: {error}",
+                    canonical.display()
+                ),
+            )
+        })
+    };
     Ok([root(&context.game_dir)?, root(&context.home)?])
 }
 impl Reference {
