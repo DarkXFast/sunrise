@@ -338,6 +338,7 @@ pub(in crate::game) mod tests {
                                 assert_eq!(source_kind, event.kind);
                             }
                             ToastSource::Mod { .. } => assert_eq!(event.kind, ToastKind::Mod),
+                            _ => panic!("unexpected toast source variant"),
                         }
                         if let ToastSource::Mod {
                             mod_id: Some("blocked"),
