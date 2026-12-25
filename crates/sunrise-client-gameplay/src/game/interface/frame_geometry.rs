@@ -630,11 +630,14 @@ fn missing_celestial_warning_messages(
     }
     ["environment/celestial/sun", moon]
         .into_iter()
-        .filter(|name| !sprites.contains_key(*name) && state.reported.insert((*name).to_owned()))
-        .map(|name| {
-            format!(
+        .filter_map(|name| {
+            if sprites.contains_key(name) || state.reported.contains(name) {
+                return None;
+            }
+            state.reported.insert(name.to_owned());
+            Some(format!(
                 "Sunrise: resource generation {generation} is missing sky sprite '{name}' from the GUI atlas"
-            )
+            ))
         })
         .collect()
 }
