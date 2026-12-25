@@ -463,8 +463,18 @@ fn a_reload_removes_or_adds_the_mediums_table_under_a_floating_bobber() {
                     reload_loot(game, floats);
                     cast(game, lp, 90);
                     assert_eq!(status(game, lp)["state"], "Bobbing");
+                    assert_eq!(
+                        status(game, lp)["loot_table"],
+                        if added { "minecraft:gameplay/fishing" } else { "medium:pool" }
+                    );
                     reload_loot(game, caught_with);
-                    // The medium is asked again before the rod is used.
+                    let asks = medium.lock().unwrap().asks;
+                    assert_eq!(
+                        status(game, lp)["loot_table"],
+                        if added { "medium:pool" } else { "minecraft:gameplay/fishing" }
+                    );
+                    assert_eq!(medium.lock().unwrap().asks, asks);
+                    // The medium is asked again on the next tick before the rod is used.
                     game.tick_entities_walk(lp, true).unwrap();
                     let before = item_keys(lp);
                     reel_in(game, lp, 1);
