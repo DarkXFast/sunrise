@@ -75,7 +75,7 @@ pub(in crate::game) fn usage_nodes(
     let mut out = Vec::new();
     let mut optional_seen = false;
     let mut greedy_seen = false;
-    for (index, word) in usage.split_whitespace().enumerate() {
+    for word in usage.split_whitespace() {
         // java-string: mod command usage, not vanilla text
         if greedy_seen {
             return Err(format!("`{usage}`: a text argument must be last"));
@@ -88,7 +88,7 @@ pub(in crate::game) fn usage_nodes(
             if optional_seen {
                 return Err(format!("`{usage}`: `{word}` follows an optional argument"));
             }
-            if !argument_kinds::command_word(word, index == 0) {
+            if !argument_kinds::command_word(word) {
                 return Err(format!("`{usage}`: `{word}` is not a command word"));
             }
             out.push((word.to_owned(), json!({"type": "literal"}), false));
@@ -2690,13 +2690,10 @@ pub mod tests {
         assert_eq!(levels.keys().collect::<Vec<_>>(), ["/set"]);
         assert_eq!(t["children"]["/set"]["type"], "literal");
         assert_eq!(t["children"]["/set"]["children"]["x"]["type"], "argument");
-        for refused in ["//x", "/", "/ <x:word>", "a /b", "a /"] {
-            let (_, levels, problems) = tree(&[mod_api::Command::new(refused)]);
-            assert!(levels.is_empty(), "{refused}");
-            assert!(
-                problems.len() == 1 && problems[0].contains("is not a command word"),
-                "{refused}: {problems:?}"
-            );
+        for accepted in ["//x", "/", "/ <x:word>", "a /b", "a /"] {
+            let (_, levels, problems) = tree(&[mod_api::Command::new(accepted)]);
+            assert!(!levels.is_empty(), "{accepted}: {problems:?}");
+            assert!(problems.is_empty(), "{accepted}: {problems:?}");
         }
         let arguments = command_arguments();
         let mut dispatcher = Dispatcher::new();
@@ -2712,6 +2709,62 @@ pub mod tests {
                 .executable()
                 .is_err()
         );
+    }
+
+    #[cfg(test)]
+    /// Brigadier literal spelling is kept in both trees: parsing is exact, and completion is
+    /// case-insensitive while returning the registered spelling.
+    #[test]
+    fn brigadier_literal_spelling_is_preserved_for_parsing_and_completion() {
+        let root = "/MiX:Ä?!";
+        let subcommand = "Sub/Ö!";
+        let (tree, levels, problems) = tree(&[
+            mod_api::Command::new(root),
+            mod_api::Command::new(&format!("{root} {subcommand}")),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(levels.keys().collect::<Vec<_>>(), [root]);
+        assert_eq!(tree["children"][root]["type"], "literal");
+        assert_eq!(
+            tree["children"][root]["children"][subcommand]["type"],
+            "literal"
+        );
+
+        let mut dispatcher = Dispatcher::new();
+        register_dispatcher(
+            &mut dispatcher,
+            &tree,
+            "native_mod_command",
+            &HashMap::new(),
+        );
+        let registries = sunrise_command::Registries::default();
+        for (input, expected) in [
+            (root.to_owned(), vec![root]),
+            (format!("{root} {subcommand}"), vec![root, subcommand]),
+        ] {
+            let parsed = dispatcher.parse(&input, &registries);
+            let (context, _) = parsed
+                .executable()
+                .expect("the registered literal spelling parses");
+            assert_eq!(context.literals, expected, "{input}");
+        }
+        for input in ["/mix:Ä?!", "/MiX:Ä?! sub/Ö!"] {
+            assert!(
+                dispatcher.parse(input, &registries).executable().is_err(),
+                "literal parsing remains case-sensitive: {input}"
+            );
+        }
+
+        for (input, expected) in [("/mix:ä?", root), ("/MiX:Ä?! sub/ö", subcommand)] {
+            let parsed = dispatcher.parse(input, &registries);
+            let (_, suggestions) = dispatcher.suggestions(&parsed, input.len(), &registries);
+            assert!(
+                suggestions
+                    .iter()
+                    .any(|suggestion| suggestion.text == expected),
+                "{input}: {suggestions:?}"
+            );
+        }
     }
 }
 
