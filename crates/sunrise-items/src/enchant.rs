@@ -841,6 +841,45 @@ impl Enchantments {
     pub fn registry_ids(&self) -> impl Iterator<Item = &str> {
         self.index.keys().map(AsRef::as_ref)
     }
+    /// Build the client table from the server's complete enchantment registry snapshot.
+    /// Definitions with data replace local entries, while known-pack entries without data use
+    /// their local definitions. Entries absent from the server registry are excluded.
+    pub fn with_synced_registry(
+        &self,
+        entries: impl IntoIterator<Item = (String, Option<Value>)>,
+        tags: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) -> crate::Result<Self> {
+        let tags: FxHashMap<String, Vec<Arc<str>>> = tags
+            .into_iter()
+            .map(|(tag, members)| (tag, members.into_iter().map(Arc::<str>::from).collect()))
+            .collect();
+        let mut list = Vec::new();
+        let mut bound_effects = FxHashMap::default(); // LOOKUP
+        for (id, definition) in entries {
+            let known_pack = definition.is_none();
+            let entry = match definition {
+                Some(value) => parse_entry(&id, &value, &tags, &self.lang)?,
+                None => self.get(&id).cloned().ok_or_else(|| {
+                    format!("known-pack enchantment {id} has no local definition")
+                })?,
+            };
+            if known_pack && let Some(bound) = self.bound_effects.get(&entry.id) {
+                bound_effects.insert(entry.id.clone(), bound.clone());
+            }
+            list.push(entry);
+        }
+        let index = list
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| (entry.id.clone(), i))
+            .collect();
+        let mut table = self.clone();
+        table.list = list;
+        table.index = index;
+        table.bound_effects = Arc::new(bound_effects);
+        table.tags = tags;
+        Ok(table)
+    }
     /// The table a client plays a server with: this one and the server's
     /// entries it lacks (a data pack's), from the definitions the registry
     /// sync sent; `None` when there are none. The names then come from the
@@ -3310,6 +3349,56 @@ pub mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn synced_registry_overrides_local_entries_and_uses_server_order_and_tags() {
+        let mut local = sample();
+        local.tags.insert(
+            "minecraft:curse".into(),
+            vec![Arc::from("minecraft:binding_curse")],
+        );
+        let sharpness = json!({
+            "description": {"text": "Server edge"},
+            "max_level": 9,
+            "weight": 1
+        });
+        let server_curse = json!({
+            "description": {"text": "Server hex"},
+            "max_level": 2,
+            "weight": 1
+        });
+
+        let synced = local
+            .with_synced_registry(
+                [
+                    ("minecraft:mending".into(), None),
+                    ("test:server_curse".into(), Some(server_curse)),
+                    ("minecraft:sharpness".into(), Some(sharpness)),
+                ],
+                [("minecraft:curse".into(), vec!["test:server_curse".into()])],
+            )
+            .unwrap();
+
+        let ids: Vec<_> = synced.list.iter().map(|entry| &*entry.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "minecraft:mending",
+                "test:server_curse",
+                "minecraft:sharpness"
+            ]
+        );
+        assert_eq!(synced.get("minecraft:mending").unwrap().max_level, 1);
+        assert_eq!(
+            synced.get("minecraft:sharpness").unwrap().description,
+            "Server edge"
+        );
+        assert_eq!(synced.get("minecraft:sharpness").unwrap().max_level, 9);
+        assert!(synced.is_curse("test:server_curse"));
+        assert!(!synced.is_curse("minecraft:binding_curse"));
+        assert!(synced.get("minecraft:unbreaking").is_none());
+        assert!(synced.get("test:clinging").is_none());
     }
 
     /// The enchantment's name and its level come from the selected language,
