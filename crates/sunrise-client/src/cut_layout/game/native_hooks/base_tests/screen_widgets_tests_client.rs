@@ -1421,6 +1421,7 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
         log: Arc<Mutex<Vec<String>>>,
         dialog_mount: AtomicUsize,
         veto_dialog: Arc<AtomicBool>,
+        veto_block_editor_close: Arc<AtomicBool>,
         override_press_handled: Arc<Mutex<Option<bool>>>,
         override_release_handled: Arc<Mutex<Option<bool>>>,
         cancel_key_post: Arc<AtomicBool>,
@@ -1722,6 +1723,12 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
             _host: &dyn ClientHost,
             event: &mut ScreenOpeningEvent<'_>,
         ) -> Option<ScreenOpening> {
+            if event.current.id == "block_editor"
+                && event.new.id == "playing"
+                && self.veto_block_editor_close.load(Ordering::SeqCst)
+            {
+                return Some(ScreenOpening::Cancel);
+            }
             if event.current.id == "dialog" && event.new.id == "dialog" {
                 self.log
                     .lock()
@@ -1743,6 +1750,7 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
 
     let log = Arc::new(Mutex::new(Vec::new()));
     let veto_dialog = Arc::new(AtomicBool::new(false));
+    let veto_block_editor_close = Arc::new(AtomicBool::new(false));
     let override_press_handled = Arc::new(Mutex::new(None));
     let override_release_handled = Arc::new(Mutex::new(None));
     let cancel_key_post = Arc::new(AtomicBool::new(false));
@@ -1755,6 +1763,7 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
             log: log.clone(),
             dialog_mount: AtomicUsize::new(0),
             veto_dialog: veto_dialog.clone(),
+            veto_block_editor_close: veto_block_editor_close.clone(),
             override_press_handled: override_press_handled.clone(),
             override_release_handled: override_release_handled.clone(),
             cancel_key_post: cancel_key_post.clone(),
@@ -3961,6 +3970,40 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 game.client.screen_state.0.widgets.active_redirect_button(),
                 None
             );
+
+            // A missing block entity asks to close the editor. If a screen hook vetoes that
+            // transition, restoring the block entity must let the existing editor keep working.
+            use sunrise_level::containers::BlockEntity;
+            use sunrise_level::structure_block::{StructureBlock, StructureMode};
+            let block_editor_pos = (0, 64, 0);
+            assert!(lp
+                .common
+                .lv
+                .world
+                .block_entities
+                .remove(&block_editor_pos)
+                .is_some());
+            veto_block_editor_close.store(true, Ordering::SeqCst);
+            let _ = game.hud_layers(lp, [640, 480]);
+            assert_eq!(
+                game.client.screen,
+                Screen::BlockEditor,
+                "a vetoed close keeps the block editor screen open"
+            );
+            lp.common.lv.world.block_entities.insert(
+                block_editor_pos,
+                BlockEntity::StructureBlock(Box::new(StructureBlock::new(StructureMode::Load))),
+            );
+            assert!(
+                game.at(lp).screen_widgets().unwrap().press(alpha_id),
+                "the editor's existing Alpha widget still dispatches after the entity returns"
+            );
+            assert_eq!(
+                std::mem::take(&mut *be_log.lock().unwrap()),
+                vec!["button:1".to_owned()],
+                "the retained editor handles the existing Alpha action"
+            );
+            veto_block_editor_close.store(false, Ordering::SeqCst);
             game.close_block_editor(lp);
             game.observe_screen(lp);
 

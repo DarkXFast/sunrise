@@ -244,9 +244,18 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub fn close_block_editor(&mut self, lp: &mut crate::game::ClientTurn) {
-        self.client.block_editor.0 = None;
-        self.set_screen(lp, Screen::Playing);
-        self.capture(lp, true);
+        let mut accepted = self.client.screen == Screen::Playing;
+        if accepted {
+            self.client.block_editor.0 = None;
+        } else {
+            self.set_screen_with(lp, Screen::Playing, |game, _lp| {
+                game.client.block_editor.0 = None;
+                accepted = true;
+            });
+        }
+        if accepted {
+            self.capture(lp, true);
+        }
     }
 
     /// Test-only helper: open a `Screen::BlockEditor` whose layout has two buttons with identical
@@ -349,8 +358,9 @@ impl crate::game::ClientGame<'_> {
         log
     }
 
-    /// Run `f` on the open screen with its block entity; the screen closes
-    /// when the block is gone (`BlockEntity` removed).
+    /// Run `f` on the open screen with its block entity; when the block is gone
+    /// (`BlockEntity` removed), try to close the screen and keep its editor if a
+    /// screen hook vetoes that transition.
     fn with_block_editor<R>(
         &mut self,
         lp: &mut crate::game::ClientTurn,
@@ -364,11 +374,9 @@ impl crate::game::ClientGame<'_> {
             .block_entities
             .get_mut(&screen.pos)
             .map(|entity| f(&mut screen, entity));
-        if result.is_some() {
-            self.client.block_editor.0 = Some(screen);
-        } else {
-            self.set_screen(lp, Screen::Playing);
-            self.capture(lp, true);
+        self.client.block_editor.0 = Some(screen);
+        if result.is_none() {
+            self.close_block_editor(lp);
         }
         result
     }
