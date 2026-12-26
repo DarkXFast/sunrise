@@ -497,7 +497,9 @@ pub(in crate::game) fn builtin_registries(
     let path = sunrise_protocol::registry::Builtin::find(root).ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "registries.json not found")
     })?;
-    Ok(sunrise_protocol::registry::Builtin::load(&path)?)
+    Ok(sunrise_sim::lan::data::with_declared_builtin_entries(
+        sunrise_protocol::registry::Builtin::load(&path)?,
+    ))
 }
 
 /// Freeze native component IDs before reading content or opening a connection.

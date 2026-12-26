@@ -237,3 +237,41 @@ fn a_source_scale_reaches_playing_channels_and_keeps_apart_from_the_gain() {
     assert_eq!(engine.source_scale(4), 1.0, "clamped to 1");
     assert_eq!(volume(&backend), 0.2, "the gain stays");
 }
+
+#[test]
+fn a_declared_fixed_range_sets_linear_attenuation_and_leaves_none_alone() {
+    struct Declare;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Declare {
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            r.declare_sound_event(
+                "beep",
+                mod_api::SoundSource::Blocks,
+                mod_api::SoundEventRange::Fixed(8.0),
+            )
+            .unwrap();
+        }
+    }
+
+    let play = |attenuation: Attenuation| {
+        let (mut engine, mut backend) = setup();
+        let mut sound = instance();
+        sound.attenuation = attenuation;
+        sound.volume = 0.25;
+        let (id, result) = engine.play_new(sound, true, &mut backend);
+        assert_eq!(result, PlayResult::Started);
+        let channel = engine.channel(id).unwrap();
+        (backend.attenuation[&channel], engine.notifications[0].range)
+    };
+
+    let sounds_json = 16.0 * 0.25f32.max(1.0);
+    assert_eq!(play(Attenuation::Linear), (Some(sounds_json), sounds_json));
+    assert_eq!(play(Attenuation::None), (None, sounds_json));
+
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("test", Box::new(Declare))].into();
+    mod_platform::testing::with_registered_mods(mods, || {
+        assert_eq!(play(Attenuation::Linear), (Some(8.0), 8.0));
+        assert_eq!(play(Attenuation::None), (None, 8.0));
+    })
+    .unwrap();
+}

@@ -96,6 +96,11 @@ impl Installed {
                 out.push(("custom stat", id.clone()));
             }
         }
+        for declaration in &self.sound_events {
+            if declaration.mod_id == owner {
+                out.push(("sound event", declaration.id.clone()));
+            }
+        }
         for attachment in self.synced_attachments(owner) {
             out.push(("synced attachment", attachment));
         }
