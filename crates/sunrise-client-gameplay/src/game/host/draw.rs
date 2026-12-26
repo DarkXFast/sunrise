@@ -352,6 +352,25 @@ impl<'a, 'g> GamePrepareRenderBuffersContext<'a, 'g> {
     ) -> Self {
         Self { game, surface, lp }
     }
+
+    fn admit_pipeline_draw(
+        &self,
+        stage: RenderLevelStage,
+        pipeline: RenderPipelineRef,
+    ) -> Result<(), PipelineDrawError> {
+        if !stage.has_render_pass() {
+            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
+        }
+        let mod_pipelines = &self.game.client.client_pack.render.mod_pipelines;
+        let slot = mod_pipelines
+            .slot(pipeline)
+            .map_err(PipelineDrawError::Pipeline)?;
+        if stage.oit_stage().is_some() && !mod_pipelines.is_oit_eligible(slot) {
+            mod_pipelines.warn_oit_ineligible(slot);
+            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "client")]
@@ -388,34 +407,7 @@ impl PrepareRenderBuffersContext for GamePrepareRenderBuffersContext<'_, '_> {
         pipeline: RenderPipelineRef,
         quads: &[PipelineQuad],
     ) -> Result<PreparedWorldDraw, PipelineDrawError> {
-        if !stage.has_render_pass() {
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
-        let slot = self
-            .game
-            .client
-            .client_pack
-            .render
-            .mod_pipelines
-            .slot(pipeline)
-            .map_err(PipelineDrawError::Pipeline)?;
-        if stage.oit_stage().is_some()
-            && !self
-                .game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .is_oit_eligible(slot)
-        {
-            self.game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .warn_oit_ineligible(slot);
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
+        self.admit_pipeline_draw(stage, pipeline)?;
         self.surface.prepare_draw(stage, |surface| {
             self.game
                 .native_world_draw_pipeline_quads(self.lp, surface, pipeline, quads)
@@ -430,34 +422,7 @@ impl PrepareRenderBuffersContext for GamePrepareRenderBuffersContext<'_, '_> {
         draw: MeshDraw,
         bindings: &DrawBindings<'_>,
     ) -> Result<PreparedWorldDraw, PipelineDrawError> {
-        if !stage.has_render_pass() {
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
-        let slot = self
-            .game
-            .client
-            .client_pack
-            .render
-            .mod_pipelines
-            .slot(pipeline)
-            .map_err(PipelineDrawError::Pipeline)?;
-        if stage.oit_stage().is_some()
-            && !self
-                .game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .is_oit_eligible(slot)
-        {
-            self.game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .warn_oit_ineligible(slot);
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
+        self.admit_pipeline_draw(stage, pipeline)?;
         self.surface.prepare_draw(stage, |surface| {
             self.game
                 .native_world_draw_mesh(self.lp, surface, pipeline, mesh, draw, bindings)
@@ -469,34 +434,7 @@ impl PrepareRenderBuffersContext for GamePrepareRenderBuffersContext<'_, '_> {
         stage: RenderLevelStage,
         draw: &IndirectDraw<'_>,
     ) -> Result<PreparedWorldDraw, PipelineDrawError> {
-        if !stage.has_render_pass() {
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
-        let slot = self
-            .game
-            .client
-            .client_pack
-            .render
-            .mod_pipelines
-            .slot(draw.pipeline)
-            .map_err(PipelineDrawError::Pipeline)?;
-        if stage.oit_stage().is_some()
-            && !self
-                .game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .is_oit_eligible(slot)
-        {
-            self.game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .warn_oit_ineligible(slot);
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
+        self.admit_pipeline_draw(stage, draw.pipeline)?;
         self.surface.prepare_draw(stage, |surface| {
             self.game.native_world_draw_indirect(self.lp, surface, draw)
         })
@@ -511,34 +449,7 @@ impl PrepareRenderBuffersContext for GamePrepareRenderBuffersContext<'_, '_> {
         draw: MeshDraw,
         bindings: &DrawBindings<'_>,
     ) -> Result<PreparedWorldDraw, PipelineDrawError> {
-        if !stage.has_render_pass() {
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
-        let slot = self
-            .game
-            .client
-            .client_pack
-            .render
-            .mod_pipelines
-            .slot(pipeline)
-            .map_err(PipelineDrawError::Pipeline)?;
-        if stage.oit_stage().is_some()
-            && !self
-                .game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .is_oit_eligible(slot)
-        {
-            self.game
-                .client
-                .client_pack
-                .render
-                .mod_pipelines
-                .warn_oit_ineligible(slot);
-            return Err(PipelineDrawError::Pipeline(RenderPipelineError::Invalid));
-        }
+        self.admit_pipeline_draw(stage, pipeline)?;
         self.surface.prepare_draw(stage, |surface| {
             self.game.native_world_draw_vertices(
                 self.lp, surface, pipeline, vertices, indices, draw, bindings,
