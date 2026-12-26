@@ -108,8 +108,26 @@ fn main() -> ExitCode {
                 uses,
                 with,
                 release,
-            }) => sdk_cmds::check_mod(entry, Path::new("."), uses, &with, release),
-            Ok(Check::File(file)) => check(file),
+            }) => {
+                sdk_cmds::check_mod(entry, Path::new("."), uses, &with, release).map(|()| {
+                    let _ = sdk_cmds::write_checked_project_hint(
+                        &mut std::io::stderr().lock(),
+                        entry,
+                        Path::new("."),
+                    );
+                })
+            }
+            Ok(Check::File(file)) => {
+                let json = file.json;
+                let path = Path::new(file.file).to_path_buf();
+                check(file).map(|()| {
+                    let _ = sdk_cmds::write_checked_package_hint(
+                        &mut std::io::stderr().lock(),
+                        &path,
+                        json,
+                    );
+                })
+            }
             Ok(Check::Fit { package, builds }) => {
                 let code = sdk_cmds::check_fit(entry, package, &builds);
                 if code != ExitCode::SUCCESS {
@@ -287,6 +305,7 @@ fn build_command(
     if let Some(bundle) = page::write_bundle(root, &output.dir, &package.manifest)? {
         println!("Built {}", bundle.display());
     }
+    let _ = sdk_cmds::write_built_package_hint(&mut std::io::stderr().lock(), &path);
     Ok(path)
 }
 
