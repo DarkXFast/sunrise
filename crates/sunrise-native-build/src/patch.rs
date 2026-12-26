@@ -512,11 +512,7 @@ pub fn prepare<'a>(
                 });
         }
     }
-    let generated = if sdk.runtime_role().is_some() {
-        api_gen::patch::generate(&source, CRATE, &targets, &extras, &index)
-    } else {
-        api_gen::patch::generate_for_main_sdk(&source, CRATE, &targets, &extras, &index)
-    };
+    let generated = api_gen::patch::generate_for_sdk(&source, CRATE, &targets, &extras, &index);
     let refusals: Vec<String> = match &generated {
         Ok(_) => Vec::new(),
         Err(refused) => refused
@@ -945,6 +941,80 @@ mod refusal_tests {
             include_str!("../../../crates/sunrise-client/src/native_mod_entry.rs.template");
         let installs = template.find("fn installs()").unwrap();
         assert!(template[installs..].find("/* MOD_REDIRECTS */").is_some());
+    }
+
+    #[test]
+    fn split_marker_places_support_modules_in_the_split_mirror() {
+        use super::api_gen;
+        use super::api_gen::patch::{Extras, SupportModule};
+        use sha2::Digest;
+        use std::fs;
+
+        let source = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = source.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("crates/sunrise-mod-api-gen/source-layout", "split\n");
+        let lib_file = "crates/sunrise-gameplay/src/lib.rs";
+        let lib_source = "pub mod game;\n";
+        write(lib_file, lib_source);
+        let lib_hash = format!("{:x}", sha2::Sha256::digest(lib_source.as_bytes()));
+        let module_file = "crates/sunrise-gameplay/src/game.rs";
+        let module_source = "pub struct Game;\n";
+        write(module_file, module_source);
+        let module_hash = format!("{:x}", sha2::Sha256::digest(module_source.as_bytes()));
+
+        let extras = Extras {
+            modules: vec![SupportModule {
+                id: "test:support".into(),
+                file: module_file.into(),
+                name: "split_support".into(),
+                text: "pub fn support() {}".into(),
+                public: false,
+            }],
+            ..Extras::default()
+        };
+        let index = api_gen::functions::FunctionIndex {
+            crates: std::collections::BTreeMap::from([(
+                "sunrise_gameplay".into(),
+                api_gen::functions::CrateModules {
+                    library: "sunrise_gameplay".into(),
+                    modules: std::collections::BTreeMap::from([
+                        (
+                            "sunrise_gameplay".into(),
+                            vec![api_gen::functions::ModuleFile {
+                                path: lib_file.into(),
+                                cfg: Vec::new(),
+                                sha256: lib_hash,
+                                include_cfg: None,
+                            }],
+                        ),
+                        (
+                            "sunrise_gameplay::game".into(),
+                            vec![api_gen::functions::ModuleFile {
+                                path: module_file.into(),
+                                cfg: Vec::new(),
+                                sha256: module_hash,
+                                include_cfg: None,
+                            }],
+                        ),
+                    ]),
+                },
+            )]),
+            ..api_gen::functions::FunctionIndex::default()
+        };
+        let generated =
+            api_gen::patch::generate_for_sdk(source.path(), super::CRATE, &[], &extras, &index)
+                .unwrap();
+
+        assert_eq!(
+            generated.owners.values().next().map(String::as_str),
+            Some("sunrise_gameplay")
+        );
+        assert_eq!(generated.libs.len(), 1);
+        assert!(generated.libs[0].1.contains("mod split_support"));
     }
 
     #[test]

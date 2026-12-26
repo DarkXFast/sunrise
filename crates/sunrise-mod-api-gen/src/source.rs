@@ -134,6 +134,23 @@ impl SourceLayout {
         Self::read_tracked(root, &mut crate::Inputs::default())
     }
 
+    /// Read an SDK's source layout, treating a missing marker as the legacy layout.
+    pub(crate) fn read_for_sdk(root: &Path) -> Result<Self, String> {
+        let path = root.join(MARKER);
+        match fs::read_to_string(&path) {
+            Ok(text) => match text.trim() {
+                "legacy" => Ok(LEGACY_LAYOUT),
+                "split" => Ok(crate::gameplay::GAMEPLAY_LAYOUT),
+                other => Err(format!(
+                    "{}: unknown source layout {other:?}",
+                    path.display()
+                )),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LEGACY_LAYOUT),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
     pub(crate) fn read_tracked(root: &Path, inputs: &mut crate::Inputs) -> Result<Self, String> {
         let path = root.join(MARKER);
         match inputs.read_to_string(&path) {
@@ -346,11 +363,17 @@ mod tests {
         let root = directory.path();
         let path = root.join(MARKER);
         assert_eq!(SourceLayout::read(root).unwrap(), LEGACY_LAYOUT);
+        assert_eq!(SourceLayout::read_for_sdk(root).unwrap(), LEGACY_LAYOUT);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "legacy\r\n").unwrap();
         assert_eq!(SourceLayout::read(root).unwrap(), LEGACY_LAYOUT);
+        assert_eq!(SourceLayout::read_for_sdk(root).unwrap(), LEGACY_LAYOUT);
         fs::write(&path, "split\n").unwrap();
         assert_eq!(SourceLayout::read(root).unwrap(), crate::GAMEPLAY_LAYOUT);
+        assert_eq!(
+            SourceLayout::read_for_sdk(root).unwrap(),
+            crate::GAMEPLAY_LAYOUT
+        );
         fs::write(&path, "splti\n").unwrap();
         assert!(
             SourceLayout::read(root)

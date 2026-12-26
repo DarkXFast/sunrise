@@ -1150,6 +1150,24 @@ pub fn generate_for_main_sdk(
     )
 }
 
+/// Copy SDK patches using the source layout marker; a missing marker means legacy.
+pub fn generate_for_sdk(
+    root: &Path,
+    krate: &str,
+    targets: &[String],
+    extras: &Extras,
+    index: &crate::functions::FunctionIndex,
+) -> Result<PatchCrate, Vec<Refusal>> {
+    let layout = SourceLayout::read_for_sdk(root).map_err(|why| {
+        vec![Refusal {
+            target: root.display().to_string(),
+            code: "E_MIXIN_SOURCE",
+            why,
+        }]
+    })?;
+    generate_with_layout(root, layout, krate, targets, extras, index)
+}
+
 pub(crate) fn generate_with_layout(
     root: &Path,
     layout: SourceLayout,
