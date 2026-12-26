@@ -63,6 +63,11 @@ class StructKindFixtures(unittest.TestCase):
         self.assertEqual([kinds('pub struct A(pub u8); pub struct B;')[name][2]
                           for name in ('A', 'B')], [False, False])
 
+    def test_function_pointer_arrow_does_not_hide_private_tuple_field(self):
+        found = {name: positional for name, _, _, _, _, positional in
+                 structs('pub struct A(pub fn() -> u8, u8);')}
+        self.assertFalse(found['A'])
+
     def test_attributes_say_non_exhaustive_and_default(self):
         found = kinds('#[non_exhaustive]\n#[derive(Clone)] pub struct A { pub x: u8 }\n'
                       '#[derive(Clone, Default, Wire)] pub struct B { pub x: u8 }\n'
