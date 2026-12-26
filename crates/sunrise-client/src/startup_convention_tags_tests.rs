@@ -142,8 +142,15 @@ fn startup_binds_required_convention_tags() -> crate::Result<()> {
         FluidKind::Water.mask() | FluidKind::FlowingWater.mask(),
     );
 
-    let motion = MotionResources::load_with_facts(root, &assets, &facts)
-        .unwrap_or_else(|error| panic!("MotionResources::load_with_facts: {error}"));
+    // MotionResources must consume the already-bound tags in Assets instead of opening the bundle
+    // a second time.
+    let block_tags_path = root.join("block-tags.json");
+    let block_tags_file = fs::read(&block_tags_path)?;
+    fs::remove_file(&block_tags_path)?;
+    let motion_result = MotionResources::load_with_facts(root, &assets, &facts);
+    fs::write(&block_tags_path, block_tags_file)?;
+    let motion =
+        motion_result.unwrap_or_else(|error| panic!("MotionResources::load_with_facts: {error}"));
     assert!(motion.inside_step_sound.contains("minecraft:barrel"));
     assert!(!motion.inside_step_sound.contains("minecraft:stone"));
     assert_eq!(
