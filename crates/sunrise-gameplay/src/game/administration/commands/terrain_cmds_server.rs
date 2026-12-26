@@ -34,14 +34,6 @@ impl crate::game::ServerGame<'_> {
         let (drops, table): (Vec<ItemStack>, Option<String>) = match id {
             "loot.loot" | "loot.fish" => {
                 let fishing = id == "loot.fish";
-                // LootCommand's omitted fishing tool is EMPTY, not mainhand.
-                let held = if fishing
-                    && (ctx.get("tool").is_some() || ctx.has("mainhand") || ctx.has("offhand"))
-                {
-                    self.tool_stack(lp, ctx)?
-                } else {
-                    None
-                };
                 let Some(Arg::Resource(table)) = ctx.get("loot_table").cloned() else {
                     return Ok(0);
                 };
@@ -72,6 +64,11 @@ impl crate::game::ServerGame<'_> {
                         .and_then(|id| named.table_id(&id))
                         .ok_or_else(|| err("argument.resource_or_id.failed_to_parse", &[&table]))?;
                     (&*named, table_id)
+                };
+                let held = if fishing {
+                    self.tool_stack(lp, ctx)?
+                } else {
+                    None
                 };
                 let origin = if fishing && ctx.get("pos").is_some() {
                     self.block_pos_arg(lp, ctx, "pos")?
@@ -168,12 +165,6 @@ impl crate::game::ServerGame<'_> {
             }
             _ => {
                 // loot mine
-                let tool = if ctx.get("tool").is_some() || ctx.has("mainhand") || ctx.has("offhand")
-                {
-                    self.tool_stack(lp, ctx)?
-                } else {
-                    None
-                };
                 let p = self.block_pos_arg(lp, ctx, "pos")?;
                 let state = lp.common.lv.world.block(p[0], p[1], p[2]);
                 let name = self.common.data_block_name(&lp.common, p);
@@ -182,6 +173,7 @@ impl crate::game::ServerGame<'_> {
                 else {
                     return Err(err("commands.drop.no_loot_table.block", &[&name]));
                 };
+                let tool = self.tool_stack(lp, ctx)?;
                 let key = (p[0], p[1], p[2]);
                 let recorded = if !lp.common.lv.world.block_entities.contains_key(&key)
                     && let Some(saved) = self.block_entity_nbt(lp, p)

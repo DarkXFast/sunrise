@@ -146,28 +146,21 @@ pub(crate) mod loot_mine_component_tests {
             &format!("item replace entity {stand} weapon.offhand with stone")
         ));
 
-        // Named-table fishing and mining both use an empty tool when the hand
-        // argument is omitted, even when the source is holding a shovel.
+        // Named-table fishing and mining default to the source's main hand.
         assert!(game.run_command(
             lp,
             &format!(
                 "execute as {stand} run loot replace block 12 200 4 container.1 fish minecraft:blocks/snow 2 200 4"
             )
         ));
-        assert!(matches!(
-            lp.common.lv.world.block_entities.get(&(12, 200, 4)),
-            Some(sunrise_level::containers::BlockEntity::Chest(items)) if items[1].is_none()
-        ));
+        assert_eq!(&*slot(game, lp, 1).item, "minecraft:snowball");
         assert!(game.run_command(
             lp,
             &format!(
                 "execute as {stand} run loot replace block 12 200 4 container.3 mine 2 200 4"
             )
         ));
-        assert!(matches!(
-            lp.common.lv.world.block_entities.get(&(12, 200, 4)),
-            Some(sunrise_level::containers::BlockEntity::Chest(items)) if items[3].is_none()
-        ));
+        assert_eq!(&*slot(game, lp, 3).item, "minecraft:snowball");
 
         // Explicit hand names use that hand on the living source.
         assert!(game.run_command(
@@ -232,6 +225,20 @@ pub(crate) mod loot_mine_component_tests {
         assert!(!game.run_command(
             lp,
             "loot replace block 12 200 4 container.0 mine 2 200 4 offhand"
+        ));
+        let error = game
+            .server
+            .chat_capture
+            .take()
+            .unwrap_or_default()
+            .first()
+            .map(|message| message.plain());
+        assert_eq!(error.as_deref(), Some("This command requires an entity"));
+
+        game.server.chat_capture = Some(Vec::new());
+        assert!(!game.run_command(
+            lp,
+            "loot replace block 12 200 4 container.0 mine 2 200 4"
         ));
         let error = game
             .server
