@@ -884,6 +884,39 @@ fn client_menu_reads_follow_packets_and_lifetimes() {
     });
 }
 
+/// A server cursor update cannot replace the cursor while the creative screen owns it.
+#[test]
+#[ignore = "daily"]
+fn creative_menu_keeps_its_cursor_when_the_server_updates_it() {
+    use crate::game::server_side::native_entity_refs::tests::with_client_game;
+    use sunrise_gameplay_common::game::Screen;
+    use sunrise_protocol::{
+        item::Stack,
+        packets::play::{self, Clientbound as C},
+    };
+
+    with_client_game(|game| {
+        game.with_here(|game, lp| {
+            let (_reader, _writer) = connect_menu_test(game, lp);
+            spawn_menu_test(game, lp);
+            assert_eq!(game.remote_menu().0, 0);
+            let cursor = Some(sunrise_items::items::ItemStack::new("minecraft:dirt", 2));
+            lp.common.pl.carried = cursor.clone();
+            game.client.screen = Screen::Creative;
+
+            game.handle_packet(
+                lp,
+                C::SetCursorItem(play::SetCursorItem {
+                    item: Some(Stack::new(game.item_id("minecraft:stone"), 3)),
+                }),
+            )
+            .unwrap();
+
+            assert_eq!(lp.common.pl.carried, cursor);
+        });
+    });
+}
+
 use sunrise_gameplay_common::game::native_menu_refs_common::NativeMenuRefsCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
