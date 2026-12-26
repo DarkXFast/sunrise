@@ -4,7 +4,7 @@ use super::world::test_player;
 use super::{Mob, MobEvent, MobTypes, MobWorld, Species, TestMob, Who, cube};
 use crate::store::base::BaseFlags;
 use mod_api::Side;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 use sunrise_core::geometry::Vec3;
 use sunrise_mod_package::{Package, content::Content, enabled::EnabledMods};
 
@@ -39,15 +39,13 @@ fn fixture(
     run: impl FnOnce(&MobWorld, &MobTypes),
 ) {
     register_ruby_entity_types();
-    let base = std::env::var_os("SUNRISE_TEST_RESOURCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local/sunrise-client/26.3")
-        });
-    assert!(
-        base.join("entity-types.json").exists(),
-        "prepared resources required"
-    );
+    let base = crate::prepared_test_root::prepared_root(&[&[
+        "entity-types.json",
+        "movement-properties.nbt",
+        "facts.json",
+        "gameplay-facts.json",
+        "items.json",
+    ]]);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ruby.smod");
     let manifest = "id = \"ruby\"\nname = \"Ruby\"\nversion = \"1.0\"\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\n";
