@@ -501,6 +501,13 @@ pub(in crate::game) fn owner_at(position: [f64; 3], yaw: f32, entity_type: &str)
         ..Default::default()
     }
 }
+
+fn is_selected_stack(selected: Option<&ItemStack>, stack: Option<&ItemStack>) -> bool {
+    selected
+        .zip(stack)
+        .is_some_and(|(selected, stack)| std::ptr::eq(selected, stack))
+}
+
 /// `UseDuration` of a stack (`Item.getUseDuration`): 72000 for drawn items
 /// and for `blocks_attacks` items (shields), the consume time for food.
 fn use_duration(components: ComponentsView<'_>) -> i32 {
@@ -661,14 +668,14 @@ impl<'g> crate::game::ClientGame<'g> {
         owner.fishing_cast_with_this_item = stack
             .zip(self.cast_rod(lp))
             .is_some_and(|(s, rod)| std::ptr::eq(s, rod));
-        owner.is_selected = stack.is_some()
-            && lp
-                .common
+        owner.is_selected = is_selected_stack(
+            lp.common
                 .pl
                 .inventory
                 .get(lp.common.pl.selected)
-                .and_then(Option::as_ref)
-                == stack;
+                .and_then(Option::as_ref),
+            stack,
+        );
         owner.is_carried = owner.is_selected;
         owner
     }
@@ -1731,6 +1738,21 @@ pub(in crate::game) mod tests {
     use mod_api::ClientHost;
     #[cfg(test)]
     use serde_json::json;
+
+    #[test]
+    fn selected_item_model_owner_requires_the_same_stack_reference() {
+        let selected = ItemStack::new("minecraft:stick", 1);
+        let equal_but_distinct = ItemStack::new("minecraft:stick", 1);
+
+        assert_eq!(selected, equal_but_distinct);
+        assert!(is_selected_stack(Some(&selected), Some(&selected)));
+        assert!(!is_selected_stack(
+            Some(&selected),
+            Some(&equal_but_distinct)
+        ));
+        assert!(!is_selected_stack(Some(&selected), None));
+        assert!(!is_selected_stack(None, Some(&selected)));
+    }
 
     /// The resolver skips a mod that leaves `item_model_property` at its default;
     /// a mod that implements it is asked on every resolve.
