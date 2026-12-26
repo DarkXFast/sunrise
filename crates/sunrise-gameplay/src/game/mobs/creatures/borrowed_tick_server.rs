@@ -2864,6 +2864,36 @@ impl crate::game::ServerGame<'_> {
                 }
                 Pause::Stab { events: raised } => {
                     let stabs = st.events.split_off(st.events.len() - *raised);
+                    // `tick_until_pause` runs pre-tick and baseTick before `update_using_item`
+                    // can pause for a stab. Their earlier sounds (including saved hurt sounds,
+                    // species pre-tick sounds, and ambient) must precede the stab; leave all
+                    // non-sound events at their existing delivery point.
+                    let mut index = 0;
+                    while index < st.events.len() {
+                        if !matches!(
+                            &st.events[index],
+                            MobEvent::Sound(..) | MobEvent::SoundId(..)
+                        ) {
+                            index += 1;
+                            continue;
+                        }
+                        let sound = st.events.remove(index);
+                        if index < st.resume_from {
+                            st.resume_from -= 1;
+                        }
+                        if index < st.brain_from {
+                            st.brain_from -= 1;
+                        }
+                        match sound {
+                            MobEvent::Sound(name, at, volume, pitch) => {
+                                self.server_play_sound(&full_id(name), at, volume, pitch);
+                            }
+                            MobEvent::SoundId(name, at, volume, pitch) => {
+                                self.server_play_sound(&name, at, volume, pitch);
+                            }
+                            _ => unreachable!("only sound events are removed before a stab"),
+                        }
+                    }
                     for delivery in route_stab_events(stabs, st.resume_guest, &st.guest_ids, id) {
                         match delivery {
                             StabDelivery::Host(event) => {
