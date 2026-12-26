@@ -253,6 +253,11 @@ pub trait ItemsBackend {
         advanced: bool,
         creative: bool,
     ) -> Option<Vec<TooltipElement>>;
+    /// Side: client. The ordinary fluid tooltip lines, with the current advanced-tooltip option
+    /// and edits from `fluid_tooltip` listeners, for a mod's own GUI. Returns None without a
+    /// live client world or if the lines cannot be represented.
+    #[forward_api_output]
+    fn fluid_resource_tooltip(&self, stack: &FluidStack) -> Option<Vec<(Text, u32)>>;
     /// Side: server.
     /// How many container slots `at`'s side reaches (none: every slot), by its
     /// `WorldlyContainer` rules: a furnace's top reaches its input only. A composter's up,

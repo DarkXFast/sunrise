@@ -7,8 +7,8 @@ impl crate::game::ClientGame<'_> {
         lp: &crate::game::ClientTurn,
         stack: &FluidStack,
     ) -> Vec<(Text, u32)> {
-        let mut lines =
-            sunrise_client::fluid_tooltip::lines(stack, self.options_advanced_tooltips());
+        let advanced = self.options_advanced_tooltips();
+        let mut lines = sunrise_client::fluid_tooltip::lines(stack, advanced);
         if mod_api::__private::listened(mod_api::HookId::FluidTooltip) {
             use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEngine};
             if let Ok(mut snapshot) = lines.try_into_api() {
@@ -16,6 +16,8 @@ impl crate::game::ClientGame<'_> {
                     lp,
                     mod_api::__private::FluidTooltipCall {
                         stack,
+                        advanced,
+                        player: self.client_local_player(),
                         lines: &mut snapshot,
                     },
                 );
@@ -25,6 +27,24 @@ impl crate::game::ClientGame<'_> {
             }
         }
         lines
+    }
+
+    /// The fluid tooltip API for a mod's own GUI, with the same base lines and listeners as draws.
+    pub(in crate::game) fn fluid_resource_tooltip(
+        &self,
+        lp: &crate::game::ClientTurn,
+        stack: &FluidStack,
+    ) -> Option<Vec<(mod_api::Text, u32)>> {
+        self.client
+            .remote
+            .as_ref()
+            .filter(|remote| remote.logged_in)?;
+        use sunrise_gameplay_common::game::api_values::TryIntoApi;
+        self.fluid_tooltip_lines(lp, stack)
+            .into_iter()
+            .map(|(text, color)| text.try_into_api().map(|text| (text, color)))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
     }
 
     /// `stack`'s tooltip at `x`, `y`, laid out and drawn as every tooltip is.
@@ -82,5 +102,85 @@ impl crate::game::ClientGame<'_> {
     /// else its path in words.
     pub(in crate::game) fn fluid_name(&self, fluid: &str) -> String {
         sunrise_client::fluid_tooltip::fluid_name(fluid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::{ClientHost, FluidTooltipEvent, Hooks, ModEntry, Mods};
+    use std::sync::{Arc, Mutex};
+    use sunrise_gameplay_common::game::SideGame as _;
+
+    struct AppendLine(Arc<Mutex<Option<(bool, Option<u128>)>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for AppendLine {
+        fn fluid_tooltip(&self, _: &dyn ClientHost, event: &mut FluidTooltipEvent<'_>) {
+            *self.0.lock().unwrap() =
+                Some((event.advanced, event.player.map(|player| player.uuid())));
+            event
+                .lines
+                .push((mod_api::Text::literal("Tank 3"), 0xff55ffff));
+        }
+    }
+
+    /// A mod GUI gets the same lines and listener context as the game's fluid slot; it refuses
+    /// the request before a client world is connected.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_gui_gets_fluid_tooltip_lines_and_context() {
+        let seen = Arc::new(Mutex::new(None));
+        let mods: Mods = vec![ModEntry::new(
+            "fluid-tips",
+            Box::new(AppendLine(Arc::clone(&seen))),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                game.with_here(|game, lp| {
+                    let stack = FluidStack::new(
+                        mod_api::__private::fluid_key("minecraft:water").unwrap(),
+                        750,
+                    );
+                    assert!(stack.tooltip(&game.at_ref(lp)).is_none());
+                    assert!(seen.lock().unwrap().is_none());
+
+                    game.client.title.0 = None;
+                    let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
+                    game.connect_local(lp, pipe, "Steve").unwrap();
+                    game.client.settings.file.set(
+                        "advancedItemTooltips",
+                        sunrise_client::options_file::V::Bool(true),
+                    );
+                    let advanced = game.options_advanced_tooltips();
+                    let player = game.client_local_player().map(|player| player.uuid());
+
+                    let at = game.at_ref(lp);
+                    let host: &dyn mod_api::Host = &at;
+                    let lines = stack.tooltip(&at).expect("a live client world");
+                    let plain = lines
+                        .into_iter()
+                        .map(|(text, color)| (host.text_string(&text), color))
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        plain,
+                        [
+                            ("Water".to_owned(), u32::MAX),
+                            (
+                                "750 mB".to_owned(),
+                                sunrise_client::hud::rgba(170, 170, 170, 255)
+                            ),
+                            (
+                                "minecraft:water".to_owned(),
+                                sunrise_client::hud::rgba(85, 85, 85, 255),
+                            ),
+                            ("Tank 3".to_owned(), 0xff55ffff),
+                        ]
+                    );
+                    assert_eq!(*seen.lock().unwrap(), Some((advanced, player)));
+                });
+            });
+        });
     }
 }
