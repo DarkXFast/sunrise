@@ -173,8 +173,7 @@ pub trait Entity: EntityRules {
     fn sweeps_blocks_inside(&self) -> bool {
         true
     }
-    /// `Entity.isAffectedByBlocks` as this kind's last tick left it, for the passes that run
-    /// `entityInside` outside that tick.
+    /// `Entity.isAffectedByBlocks` as this kind's last tick left it, for the portal passes that run after it.
     fn is_affected_by_blocks(&self, _base: &EntityBase) -> bool {
         true
     }
@@ -584,6 +583,10 @@ impl Entity for ItemEntity {
     fn piston_slime_bounce(&mut self, velocity: &mut Vec3, movement: Direction) {
         ItemEntity::piston_slime_bounce(self, velocity, movement);
     }
+    /// `tick_item_body` presses the plates and tripwires itself.
+    fn sweeps_blocks_inside(&self) -> bool {
+        false
+    }
     /// `ItemEntity.tick` sets `noPhysics` while the item's box meets a collision shape. An item
     /// that has not ticked yet has not run `applyEffectsFromBlocks` either.
     fn is_affected_by_blocks(&self, base: &EntityBase) -> bool {
@@ -982,6 +985,10 @@ impl Entity for Projectile {
     fn bounds_at(&self, pos: Vec3) -> Aabb {
         Projectile::bounds_at(self, pos)
     }
+    /// `tick_projectile_body` sweeps an arrow itself.
+    fn sweeps_blocks_inside(&self) -> bool {
+        self.arrow.is_none()
+    }
     /// An arrow's `AbstractArrow.noPhysics`; a shulker bullet's lives in `BaseFlags::NO_PHYSICS`.
     fn no_physics(&self) -> bool {
         self.arrow.as_ref().is_some_and(|a| a.no_physics)
@@ -1091,7 +1098,7 @@ impl Entity for ThrownTrident {
     fn piston_slime_bounce(&mut self, velocity: &mut Vec3, movement: Direction) {
         ThrownTrident::piston_slime_bounce(self, velocity, movement);
     }
-    /// `GameLevel::tick_blocks` sweeps tridents itself.
+    /// `tick_trident_body` sweeps a trident itself.
     fn sweeps_blocks_inside(&self) -> bool {
         false
     }

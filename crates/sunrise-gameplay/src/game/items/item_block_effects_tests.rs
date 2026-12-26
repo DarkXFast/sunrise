@@ -129,7 +129,6 @@ fn an_item_without_physics_presses_no_weighted_plate() {
     with_block(Dim::Overworld, plate, |game, lp| {
         summon(game, lp, "minecraft:coal", [FREE, 200.02]);
         tick(game, lp);
-        tick(game, lp);
         assert_eq!(property(game, lp, "power"), "1");
     });
 }
@@ -159,7 +158,6 @@ fn an_item_without_physics_trips_no_tripwire() {
     });
     with_block(Dim::Overworld, "tripwire", |game, lp| {
         summon(game, lp, "minecraft:coal", [FREE, 200.02]);
-        tick(game, lp);
         tick(game, lp);
         assert_eq!(property(game, lp, "powered"), "true");
     });
@@ -330,4 +328,123 @@ fn a_pushed_item_without_physics_presses_no_plate() {
             },
         );
     }
+}
+
+/// `Entity.applyEffectsFromBlocks` runs in the entity's own tick, after its move: the ticks a 26.3 server takes to press each block.
+#[test]
+#[ignore = "daily"]
+fn items_arrows_and_tridents_press_blocks_in_their_own_tick() {
+    const WEIGHTED: &str = "light_weighted_pressure_plate";
+    const FLOATING: &str = r#"{Item:{id:"minecraft:coal"},NoGravity:1b}"#;
+    const FALLING: &str = r#"{Item:{id:"minecraft:coal"}}"#;
+    const FLYING: &str = "{Motion:[0.7d,0d,0d],NoGravity:1b}";
+    let rows = [
+        (WEIGHTED, "minecraft:item", [8.5, 200.02], FLOATING, 1),
+        (WEIGHTED, "minecraft:item", [8.5, 200.02], FALLING, 1),
+        ("tripwire", "minecraft:item", [8.5, 200.02], FLOATING, 1),
+        (
+            "oak_pressure_plate",
+            "minecraft:arrow",
+            [8.5, 200.0625],
+            "{}",
+            1,
+        ),
+        (WEIGHTED, "minecraft:item", [8.5, 203.0], FALLING, 12),
+        (WEIGHTED, "minecraft:arrow", [8.5, 203.0], "{}", 12),
+        ("tripwire", "minecraft:arrow", [8.5, 203.0], "{}", 11),
+        ("tripwire", "minecraft:arrow", [6.5, 200.1], FLYING, 2),
+        (WEIGHTED, "minecraft:trident", [8.5, 203.0], "{}", 12),
+    ];
+    let mut commands = Vec::new();
+    for (z, (block, ..)) in rows.iter().enumerate() {
+        commands.push(format!("setblock 8 199 {z} stone"));
+        commands.push(format!("setblock 8 200 {z} {block}"));
+    }
+    let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+    with_level(Dim::Overworld, &commands, |game, lp| {
+        let at = |lp: &ServerTurn, z: usize| lp.common.lv.world.block(8, 200, z as i32);
+        let idle: Vec<_> = (0..rows.len()).map(|z| at(lp, z)).collect();
+        for (z, (_, kind, [x, y], nbt, _)) in rows.iter().enumerate() {
+            game.summon_with_nbt(lp, kind, [*x, *y, z as f64 + 0.5], nbt)
+                .unwrap();
+        }
+        let mut pressed = [None; 9];
+        for n in 1..=14 {
+            tick(game, lp);
+            for (z, pressed) in pressed.iter_mut().enumerate() {
+                if at(lp, z) != idle[z] {
+                    pressed.get_or_insert(n);
+                }
+            }
+        }
+        assert_eq!(pressed, rows.map(|row| Some(row.4)));
+    });
+}
+
+/// `Entity.moveTowardsClosestSpace` asks for the live shape: a pulled stone that has arrived is a full block, so the item leaves upwards.
+#[test]
+#[ignore = "daily"]
+fn an_item_in_a_pulled_block_rises_out_of_the_sticky_piston() {
+    let rigs: Vec<[i32; 2]> = (0..8)
+        .flat_map(|y| [1, 5, 9, 13].map(|z| [200 + 6 * y, z]))
+        .collect();
+    let mut commands = Vec::new();
+    for [y, z] in &rigs {
+        let (y0, y1, z0, z1) = (y - 1, y + 1, z - 1, z + 1);
+        commands.push(format!("fill 3 {y0} {z0} 7 {y1} {z1} bedrock"));
+        commands.push(format!("setblock 4 {y} {z} sticky_piston[facing=east]"));
+        commands.push(format!("setblock 5 {y} {z} stone"));
+        commands.push(format!("setblock 6 {y} {z} air"));
+    }
+    let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+    with_level(Dim::Overworld, &commands, |game, lp| {
+        let nbt = r#"{Item:{id:"minecraft:coal",count:9},PickupDelay:0s,NoGravity:1b}"#;
+        for [y, z] in &rigs {
+            let at = [5.5, f64::from(*y) + 0.4, f64::from(*z) + 0.5];
+            game.summon_with_nbt(lp, "minecraft:item", at, nbt).unwrap();
+        }
+        let items: Vec<EntityKey> = lp.common.lv.bodies.items.iter().map(|(k, _)| k).collect();
+        for (seed, &item) in items.iter().enumerate() {
+            *lp.common.lv.store.random_mut(item).unwrap() =
+                EntityRandom::own(LegacyRandom::new(seed as i64));
+        }
+        // Each item's offset from the piston's corner.
+        let offsets = |lp: &ServerTurn| -> Vec<[f64; 2]> {
+            let offset = |(&item, [y, _]): (&EntityKey, &[i32; 2])| {
+                let at = motion(lp, item).0;
+                [at.x - 4.0, at.y - f64::from(*y)]
+            };
+            items.iter().zip(&rigs).map(offset).collect()
+        };
+        let advance = |game: &mut ServerGame<'_>, lp: &mut ServerTurn, ticks| {
+            for _ in 0..ticks {
+                tick(game, lp);
+                game.tick_moving_pistons(lp).unwrap();
+            }
+        };
+        let power = |game: &mut ServerGame<'_>, lp: &mut ServerTurn, block| {
+            for [y, z] in &rigs {
+                run(game, lp, &format!("setblock 4 {} {z} {block}", y + 1));
+            }
+        };
+        advance(game, lp, 1);
+        power(game, lp, "redstone_block");
+        advance(game, lp, 17);
+        power(game, lp, "bedrock");
+        advance(game, lp, 2);
+        for [x, y] in offsets(lp) {
+            assert!((x - 0.865).abs() < 1.0e-4, "dragged into the piston: {x}");
+            assert!((y - 0.4).abs() < 1.0e-6, "{y}");
+        }
+        advance(game, lp, 1);
+        for [x, y] in offsets(lp) {
+            assert!((0.6..1.15).contains(&x), "{x}");
+            assert!((0.49..0.71).contains(&y), "pushed up: {x} {y}");
+        }
+        advance(game, lp, 40);
+        // The same server keeps 1 of 30 at the far wall, x = 2.875.
+        let ends = offsets(lp);
+        let left = ends.iter().filter(|[_, y]| *y < 1.0).count();
+        assert!(left <= 1, "{left} of 32 items are still inside: {ends:.3?}");
+    });
 }

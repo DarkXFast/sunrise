@@ -220,6 +220,10 @@ impl crate::game::ServerGame<'_> {
             return Ok(());
         }
         if merging && !no_physics {
+            // Entity.checkInsideBlocks visits 16 steps of a tick's movement.
+            let cells = self.awaiting_blocks(lp, previous, state.pos, bounds, 16);
+            self.press_blocks_inside(lp, cells)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
             self.item_landing_event(lp, id, previous, state.pos, state.on_ground);
             self.entity_powder_snow_particles(lp, previous, state.pos, bounds, state.vel, false);
             let tops: Vec<_> = sunrise_sim::motion::bubble_column_surfaces(

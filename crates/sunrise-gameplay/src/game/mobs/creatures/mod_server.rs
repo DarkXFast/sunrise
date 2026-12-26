@@ -9017,7 +9017,16 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<()> {
         let result = self.tick_projectile_turn(lp, key);
         self.sync_projectile_tick_slots(lp, key);
-        result
+        result?;
+        let lv = &lp.common.lv;
+        let (Some(p), Some(base)) = (lv.bodies.projectiles.get(key), lv.store.base(key)) else {
+            return Ok(());
+        };
+        if p.arrow.as_ref().is_none_or(|a| a.no_physics) || base.is_removed() {
+            return Ok(());
+        }
+        let cells = sunrise_sim::entities::arrows::blocks_inside(p.previous, base.position());
+        self.press_blocks_inside(lp, cells)
     }
 
     /// `Projectile.tick` after `baseTick`: one turn of the projectile `key`, its motion committed before its hit lands.
