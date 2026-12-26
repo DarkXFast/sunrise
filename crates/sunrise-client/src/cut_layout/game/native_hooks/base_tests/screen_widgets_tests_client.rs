@@ -1421,7 +1421,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
         log: Arc<Mutex<Vec<String>>>,
         dialog_mount: AtomicUsize,
         veto_dialog: Arc<AtomicBool>,
-        veto_block_editor_close: Arc<AtomicBool>,
         override_press_handled: Arc<Mutex<Option<bool>>>,
         override_release_handled: Arc<Mutex<Option<bool>>>,
         cancel_key_post: Arc<AtomicBool>,
@@ -1723,12 +1722,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
             _host: &dyn ClientHost,
             event: &mut ScreenOpeningEvent<'_>,
         ) -> Option<ScreenOpening> {
-            if event.current.id == "block_editor"
-                && event.new.id == "playing"
-                && self.veto_block_editor_close.load(Ordering::SeqCst)
-            {
-                return Some(ScreenOpening::Cancel);
-            }
             if event.current.id == "dialog" && event.new.id == "dialog" {
                 self.log
                     .lock()
@@ -1750,7 +1743,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
 
     let log = Arc::new(Mutex::new(Vec::new()));
     let veto_dialog = Arc::new(AtomicBool::new(false));
-    let veto_block_editor_close = Arc::new(AtomicBool::new(false));
     let override_press_handled = Arc::new(Mutex::new(None));
     let override_release_handled = Arc::new(Mutex::new(None));
     let cancel_key_post = Arc::new(AtomicBool::new(false));
@@ -1763,7 +1755,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
             log: log.clone(),
             dialog_mount: AtomicUsize::new(0),
             veto_dialog: veto_dialog.clone(),
-            veto_block_editor_close: veto_block_editor_close.clone(),
             override_press_handled: override_press_handled.clone(),
             override_release_handled: override_release_handled.clone(),
             cancel_key_post: cancel_key_post.clone(),
