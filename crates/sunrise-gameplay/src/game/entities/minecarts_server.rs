@@ -453,7 +453,7 @@ impl crate::game::ServerGame<'_> {
             _ => {}
         }
     }
-    /// `NewMinecartBehavior.adjustToRails`: snap on the first tick or when entering rails; curves project onto the segment between exits.
+    /// Snap to the rail on the first tick or when entering rails.
     pub(in crate::game::server_side) fn adjust_cart_to_rails(
         &mut self,
         lp: &mut ServerTurn,
@@ -462,47 +462,13 @@ impl crate::game::ServerGame<'_> {
         pos: [i32; 3],
         shape: Shape,
     ) {
-        let (e0, e1) = shape.exits();
-        let exit =
-            |e: [i32; 3]| Vec3::new(f64::from(e[0]), f64::from(e[1]), f64::from(e[2])).scale(0.5);
         let old = cart_position(lp, key);
         let velocity = cart_velocity(lp, key);
-        let mut position = old;
-        let (exit0, exit1) = (exit(e0), exit(e1));
-        let center = Vec3::new(
-            f64::from(pos[0]) + 0.5,
-            f64::from(pos[1]),
-            f64::from(pos[2]) + 0.5,
-        );
-        let mut out = Vec3::new(exit0.x, 0.0, exit0.z);
-        let mut into = Vec3::new(exit1.x, 0.0, exit1.z);
-        if velocity.length() > f64::from(1.0e-5_f32) && velocity.dot(out) < velocity.dot(into)
-            || Self::is_descending(into, shape)
-        {
-            std::mem::swap(&mut out, &mut into);
-        }
-        let mut yaw = 180.0 - java_degrees(out.z, out.x) as f32;
-        if exit0.x != exit1.x && exit0.z != exit1.z {
-            let along = exit1.subtract(exit0);
-            let from = position.subtract(center).subtract(exit0);
-            let projected = along.scale(along.dot(from) / along.dot(along));
-            position = center.add_vector(exit0).add_vector(projected);
-            yaw = 180.0 - java_degrees(projected.z, projected.x) as f32;
-        } else {
-            if exit0.z != exit1.z {
-                position.x = center.x;
-            }
-            if exit0.x != exit1.x {
-                position.z = center.z;
-            }
-            position.y = center.y;
-        }
-        let pitch = if shape.is_slope() {
-            position.y += center.add_vector(into).distance(position) + 0.1;
-            if c.flipped { 45.0 } else { -45.0 }
-        } else {
-            position.y += 0.1;
-            0.0
+        let (position, yaw) = shape.snap(pos, old, velocity);
+        let pitch = match (shape.is_slope(), c.flipped) {
+            (false, _) => 0.0,
+            (true, true) => 45.0,
+            (true, false) => -45.0,
         };
         self.put_body_position(lp, key, position);
         Self::set_cart_rotation(c, yaw + if c.flipped { 180.0 } else { 0.0 }, pitch);
@@ -1092,16 +1058,6 @@ impl crate::game::ServerGame<'_> {
         self.swing_arm(lp);
         true
     }
-    /// `NewMinecartBehavior.isDecending`: the movement goes down the shape's rise.
-    pub(in crate::game) fn is_descending(movement: Vec3, shape: Shape) -> bool {
-        match shape {
-            Shape::AscendingEast => movement.x < 0.0,
-            Shape::AscendingWest => movement.x > 0.0,
-            Shape::AscendingNorth => movement.z > 0.0,
-            Shape::AscendingSouth => movement.z < 0.0,
-            _ => false,
-        }
-    }
     pub(in crate::game) fn max_speed(&self, c: &Minecart) -> f64 {
         let base = if c.in_water { 0.2 } else { 0.4 };
         furnace_speed(c, base)
@@ -1380,6 +1336,7 @@ impl crate::game::ServerGame<'_> {
                 return false;
             };
             movement_left = left;
+            self.hopper_cart_tick(lp, key, c, true);
             self.finish_cart_step(lp, key, c, step_start, initial);
             // NewMinecartBehavior.moveAlongTrack applies block effects twice, after recording the step, including a stationary first step. The loop goes on only while the cart `isAlive`.
             if (first || cart_position(lp, key).distance(step_start) > f64::from(1.0e-5_f32))
@@ -1471,7 +1428,7 @@ impl crate::game::ServerGame<'_> {
             f64::from(pos[1]) + 0.1,
             f64::from(pos[2]) + 0.5 + out_dir.z + out_dir.z / out_len * f64::from(1.0e-5_f32),
         );
-        if in_hill && !Self::is_descending(velocity, rail.shape) {
+        if in_hill && !rail.shape.is_descending(velocity) {
             out_pos.y += 1.0;
         }
         let towards_out = old.vector_to(out_pos).normalize();
@@ -1509,8 +1466,8 @@ impl crate::game::ServerGame<'_> {
                 let moving = cart_velocity(lp, key);
                 if moving.length_squared() < 0.005
                     && new_rail.shape.is_slope()
-                    && Self::is_descending(moving, rail.shape)
-                    && !Self::is_descending(moving, new_rail.shape)
+                    && rail.shape.is_descending(moving)
+                    && !new_rail.shape.is_descending(moving)
                 {
                     self.put_body_velocity(lp, key, Vec3::ZERO);
                     return Some(0.0);
@@ -1518,7 +1475,7 @@ impl crate::game::ServerGame<'_> {
             }
             let h_dist = sunrise_core::geometry::length(out_pos.x - now.x, out_pos.z - now.z);
             let project = out_pos.y
-                + if Self::is_descending(movement, rail.shape) {
+                + if rail.shape.is_descending(movement) {
                     h_dist
                 } else {
                     -h_dist
@@ -1951,7 +1908,7 @@ impl crate::game::ServerGame<'_> {
         self.sync_cart_slots(lp, key);
         key
     }
-    /// `MinecartItem.useOn`: a cart on the clicked rail.
+    /// Use a minecart item on the clicked rail.
     pub(in crate::game::server_side) fn place_minecart(
         &mut self,
         lp: &mut ServerTurn,
@@ -1961,16 +1918,20 @@ impl crate::game::ServerGame<'_> {
         let Some(kind) = CartKind::from_id(&stack.item) else {
             return false;
         };
-        let Some(rail) = self.rail(lp, None, hit.pos[0], hit.pos[1], hit.pos[2]) else {
+        let Some(at) = self.minecart_item_position(lp, hit.pos) else {
             return false;
         };
-        let offset = if rail.shape.is_slope() { 0.5 } else { 0.0 };
-        let at = Vec3::new(
-            f64::from(hit.pos[0]) + 0.5,
-            f64::from(hit.pos[1]) + 0.0625 + offset,
-            f64::from(hit.pos[2]) + 0.5,
-        );
+        // `createMinecart` takes its entity id before the overlap test.
         advance_entity_id_counter(&mut self.server.next_entity);
+        let store = &lp.common.lv.store;
+        let blocked = self.minecart_item_blocked(lp, at, |key| {
+            store.base(key).filter(|base| !base.is_removed())?;
+            store.bounds(key)
+        });
+        if blocked {
+            self.server.use_failed = true;
+            return true;
+        }
         let id = self.server.next_entity;
         let Some(entity_id) = EntityId::new(id) else {
             return false;
@@ -2451,6 +2412,7 @@ impl crate::game::ServerGame<'_> {
         index: &mut CartIndex,
     ) -> bool {
         self.server.broken_cart = None;
+        c.consumed_item = false;
         c.tick_count += 1;
         c.previous = cart_position(lp, key);
         c.previous_yaw = c.yaw;

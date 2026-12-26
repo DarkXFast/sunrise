@@ -1,0 +1,280 @@
+//! `minecart_improvements` against the old movement: where a moving hopper minecart sucks items in (`MinecartHopper.makeStepAlongTrack`), and whether a minecart item goes on a rail another cart stands on (`MinecartItem.useOn`).
+use super::{
+    ServerGame, lava_cauldron_contact_tests::with_new_minecarts,
+    native_entity_refs::tests::with_resident_game,
+};
+use crate::game::server_side::ServerTurn;
+use mod_api::EntityId;
+use sunrise_core::{geometry::Vec3, position::BlockPos};
+use sunrise_gameplay_common::game::{
+    GuestUse, Hit,
+    minecarts::{CartKind, Minecart, MinecartRailGameExt as _, cart_key},
+};
+use sunrise_items::items::ItemStack;
+use sunrise_level::containers::BlockEntity;
+use sunrise_sim::first_person_sim::Hand;
+use sunrise_sim::store::{
+    base::{DEFAULT_MAX_AIR, EntityBase},
+    cold::ColdBase,
+    key::EntityKey,
+};
+
+/// Set the block at `pos` to `name`'s default state with `properties` over it.
+fn set_block(
+    game: &ServerGame<'_>,
+    lp: &mut ServerTurn,
+    pos: [i32; 3],
+    name: &str,
+    properties: &[(&str, &str)],
+) {
+    let registry = &game.pack.assets.registry;
+    let mut state = registry
+        .state(registry.default_state(name).unwrap())
+        .unwrap()
+        .clone();
+    for (key, value) in properties {
+        state.properties.insert((*key).into(), (*value).into());
+    }
+    let id = registry.id(&state).unwrap();
+    lp.common.lv.world.set(pos[0], pos[1], pos[2], id).unwrap();
+}
+
+/// Admit `cart` at `at` moving at `velocity`.
+fn admit(
+    game: &mut ServerGame<'_>,
+    lp: &mut ServerTurn,
+    cart: Minecart,
+    at: Vec3,
+    velocity: Vec3,
+) -> EntityKey {
+    game.server.next_entity += 1;
+    let id = game.server.next_entity;
+    let mut base = EntityBase::new(
+        EntityId::new(id).unwrap(),
+        cart_key(cart.kind),
+        [0, 0, 0, id as i32],
+        at,
+        DEFAULT_MAX_AIR,
+    );
+    base.velocity = velocity;
+    game.admit_new_cart(lp, base, ColdBase::new(), cart)
+}
+
+/// One tick of a hopper minecart sent south on its own track at `x`, at 3 blocks a tick from z 2.5, under chests of two stones at `chests` and with stacks of five stones lying at `stacks`: what is left in each chest, how many stacks still lie there, and what the cart holds.
+fn hopper_tick(
+    game: &mut ServerGame<'_>,
+    lp: &mut ServerTurn,
+    x: i32,
+    enabled: bool,
+    chests: &[i32],
+    stacks: &[f64],
+) -> (Vec<u32>, usize, u32) {
+    for z in 0..16 {
+        set_block(game, lp, [x, 64, z], "minecraft:rail", &[]);
+    }
+    for &z in chests {
+        set_block(game, lp, [x, 65, z], "minecraft:chest", &[]);
+        let mut slots = vec![None; 27];
+        slots[0] = Some(ItemStack::new("minecraft:stone", 2));
+        lp.common
+            .lv
+            .world
+            .block_entities
+            .insert((x, 65, z), BlockEntity::Chest(slots));
+    }
+    let lying = lp.common.lv.bodies.items.iter().count();
+    let middle = f64::from(x) + 0.5;
+    for &z in stacks {
+        game.summon_with_nbt(
+            lp,
+            "minecraft:item",
+            [middle, 64.1, z],
+            r#"{Item:{id:"minecraft:stone",count:5}}"#,
+        )
+        .unwrap()
+        .expect("summon the stack");
+    }
+    let at = Vec3::new(middle, 64.0625, 2.5);
+    let mut cart = Minecart::new(CartKind::Hopper, at);
+    cart.enabled = enabled;
+    let key = admit(game, lp, cart, at, Vec3::new(0.0, 0.0, 3.0));
+    game.tick_cart_body(lp, key).unwrap();
+    let z = lp.common.lv.store.base(key).unwrap().position().z;
+    let end = if game.minecart_improvements() { 5 } else { 2 };
+    assert_eq!(z.floor() as i32, end, "the cart ends its move at z {z}");
+    let left = chests
+        .iter()
+        .map(
+            |&z| match lp.common.lv.world.block_entities.get(&(x, 65, z)) {
+                Some(BlockEntity::Chest(slots)) => slots.iter().flatten().map(|s| s.count).sum(),
+                _ => panic!("the chest at z {z} is gone"),
+            },
+        )
+        .collect();
+    let held = lp.common.lv.bodies.carts.get(key).unwrap();
+    (
+        left,
+        lp.common.lv.bodies.items.iter().count() - lying,
+        held.items.iter().flatten().map(|s| s.count).sum(),
+    )
+}
+
+/// The new movement sucks in after every track step until one takes something: a chest or a stack the cart passes within its tick counts, once a tick, and never for a disabled cart. The old movement sucks in once, where the cart ends.
+#[test]
+#[ignore = "daily"]
+fn a_hopper_minecart_sucks_in_at_each_track_step() {
+    with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            let old = hopper_tick(game, lp, 0, true, &[2, 3], &[]);
+            assert_eq!(old, (vec![1, 2], 0, 1));
+            let old = hopper_tick(game, lp, 2, true, &[3], &[]);
+            assert_eq!(old, (vec![2], 0, 0));
+
+            with_new_minecarts(game);
+            assert!(game.ui.rules.set_string("max_minecart_speed", "60"));
+            let passed = hopper_tick(game, lp, 4, true, &[4], &[]);
+            assert_eq!(passed, (vec![1], 0, 1), "a chest passed within the tick");
+            let row = hopper_tick(game, lp, 6, true, &[3, 4, 5], &[]);
+            assert_eq!(row, (vec![1, 2, 2], 0, 1), "the first step's chest only");
+            let stack = hopper_tick(game, lp, 8, true, &[], &[3.5]);
+            assert_eq!(stack, (vec![], 0, 5), "a stack passed within the tick");
+            let both = hopper_tick(game, lp, 10, true, &[4], &[3.5]);
+            assert_eq!(both, (vec![2], 0, 5), "the stack ends the tick's tries");
+            let disabled = hopper_tick(game, lp, 12, false, &[4], &[3.5]);
+            assert_eq!(disabled, (vec![2], 1, 0));
+            let last = hopper_tick(game, lp, 14, true, &[5], &[]);
+            assert_eq!(last, (vec![1], 0, 1), "the end of the tick adds none");
+        });
+    });
+}
+
+/// What using three minecarts on a rail did.
+#[derive(Debug, PartialEq)]
+struct Placed {
+    carts: usize,
+    left: u32,
+    failed: bool,
+    swung: bool,
+}
+
+const PLACED: Placed = Placed {
+    carts: 1,
+    left: 2,
+    failed: false,
+    swung: true,
+};
+const PLACED_IN_CREATIVE: Placed = Placed { left: 3, ..PLACED };
+const BLOCKED: Placed = Placed {
+    carts: 0,
+    left: 3,
+    failed: true,
+    swung: false,
+};
+
+/// Use three minecarts on a rail of `shape` at (`x`, 64, `z`) with another cart at that block's corner plus `other`.
+fn use_minecart(
+    game: &mut ServerGame<'_>,
+    lp: &mut ServerTurn,
+    [x, z]: [i32; 2],
+    creative: bool,
+    shape: &str,
+    other: Vec3,
+) -> Placed {
+    let pos = [x, 64, z];
+    set_block(game, lp, pos, "minecraft:rail", &[("shape", shape)]);
+    let corner = Vec3::new(f64::from(x), 64.0, f64::from(z));
+    let at = corner.add_vector(other);
+    admit(game, lp, Minecart::new(CartKind::Chest, at), at, Vec3::ZERO);
+    let carts = lp.common.lv.bodies.carts.iter().count();
+    lp.common.pl.creative = creative;
+    *game.held_mut(&mut lp.common) = Some(ItemStack::new("minecraft:minecart", 3));
+    let hit = Hit {
+        pos,
+        face: [0, 1, 0],
+        point: [corner.x + 0.5, 64.125, corner.z + 0.5],
+        inside: false,
+    };
+    game.server.forced_hit = Some(hit);
+    game.server.guest_use = Some(GuestUse::on_block(Hand::Main));
+    let swings = lp.common.pl.swings_started;
+    let ended = game
+        .with_player_actor(lp, |g, lp| g.use_hand(lp, Some(&hit)))
+        .unwrap();
+    assert!(ended, "the use ends the click either way");
+    Placed {
+        carts: lp.common.lv.bodies.carts.iter().count() - carts,
+        left: game.held(&lp.common).map_or(0, |stack| stack.count),
+        failed: game.server.use_failed,
+        swung: lp.common.pl.swings_started != swings,
+    }
+}
+
+/// With the experiment on, a minecart item fails where the new cart's box, already snapped to the rail, meets another cart's, in creative too, and stays in the hand. Without it, carts stack.
+#[test]
+#[ignore = "daily"]
+fn a_minecart_item_fails_on_a_rail_another_cart_is_on() {
+    with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            let on_rail = Vec3::new(0.5, 0.0625, 0.5);
+            let flat = "north_south";
+            let old = use_minecart(game, lp, [1, 1], false, flat, on_rail);
+            assert_eq!(old, PLACED);
+            let old = use_minecart(game, lp, [5, 1], true, flat, on_rail);
+            assert_eq!(old, PLACED_IN_CREATIVE);
+
+            with_new_minecarts(game);
+            let survival = use_minecart(game, lp, [9, 1], false, flat, on_rail);
+            assert_eq!(survival, BLOCKED);
+            let creative = use_minecart(game, lp, [13, 1], true, flat, on_rail);
+            assert_eq!(creative, BLOCKED);
+            let next_rail = Vec3::new(0.5, 0.0625, 1.5);
+            let beside = use_minecart(game, lp, [1, 5], false, flat, next_rail);
+            assert_eq!(beside, PLACED);
+            // The flat rail's box is 0.1 to 0.8 above the block, the slope's 0.6 to 1.3, and the curve's is centered at 0.75.
+            for (x, shape, blocked, free) in [
+                (1, flat, [0.5, 0.78, 0.5], [0.5, 0.81, 0.5]),
+                (5, "ascending_east", [0.5, 1.28, 0.5], [0.5, 1.31, 0.5]),
+                (9, "south_east", [1.7, 0.1, 0.75], [1.75, 0.1, 0.75]),
+            ] {
+                for (z, [dx, dy, dz], expected) in [(9, blocked, BLOCKED), (13, free, PLACED)] {
+                    let other = Vec3::new(dx, dy, dz);
+                    let placed = use_minecart(game, lp, [x, z], false, shape, other);
+                    assert_eq!(placed, expected, "{shape} with a cart at {other:?}");
+                }
+            }
+        });
+    });
+}
+
+/// `MinecartDispenseItemBehavior` has no overlap test, with the experiment or without.
+#[test]
+#[ignore = "daily"]
+fn a_dispenser_stacks_minecarts_with_the_experiment_on() {
+    with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            with_new_minecarts(game);
+            set_block(game, lp, [4, 64, 4], "minecraft:rail", &[]);
+            let at = Vec3::new(4.5, 64.1, 4.5);
+            admit(
+                game,
+                lp,
+                Minecart::new(CartKind::Rideable, at),
+                at,
+                Vec3::ZERO,
+            );
+            let facing = [("facing", "south")];
+            set_block(game, lp, [4, 64, 3], "minecraft:dispenser", &facing);
+            let mut slots = vec![None; 9];
+            slots[0] = Some(ItemStack::new("minecraft:minecart", 1));
+            lp.common
+                .lv
+                .world
+                .block_entities
+                .insert((4, 64, 3), BlockEntity::Chest(slots));
+            let pos = BlockPos::new(4, 64, 3);
+            let state = lp.common.lv.world.block(4, 64, 3);
+            game.dispense_from(lp, pos, state).unwrap();
+            assert_eq!(lp.common.lv.bodies.carts.iter().count(), 2);
+        });
+    });
+}

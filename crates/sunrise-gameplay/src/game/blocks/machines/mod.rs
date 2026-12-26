@@ -1933,7 +1933,7 @@ impl ServerGame<'_> {
         }
         false
     }
-    /// `MinecartHopper.tick`'s `tryConsumeItems` for the cart `entity`; `alive` is `isAlive` after the move.
+    /// `MinecartHopper.tryConsumeItems` for the cart `entity`, after each `makeStepAlongTrack` and at the end of its tick; `alive` is `isAlive`.
     pub(in crate::game) fn hopper_cart_tick(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1941,19 +1941,23 @@ impl ServerGame<'_> {
         cart: &mut super::minecarts::Minecart,
         alive: bool,
     ) {
-        if alive && cart.kind == super::minecarts::CartKind::Hopper && cart.enabled {
-            self.hopper_cart_suck(lp, entity, cart);
+        if alive
+            && cart.kind == super::minecarts::CartKind::Hopper
+            && cart.enabled
+            && !cart.consumed_item
+        {
+            cart.consumed_item = self.hopper_cart_suck(lp, entity, cart);
         }
     }
-    /// `MinecartHopper.tick`'s `tryConsumeItems` for the enabled hopper cart `entity`: one item from above, else from the items over or touching it.
+    /// `MinecartHopper.suckInItems` for the hopper cart `entity`, and whether it took something: one item from above, else from the items over or touching it.
     pub fn hopper_cart_suck(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         entity: EntityKey,
         cart: &mut super::minecarts::Minecart,
-    ) {
+    ) -> bool {
         if !self.unpack_ticked_cart_loot(lp, entity, cart) {
-            return;
+            return false;
         }
         let Some((id, p)) = lp
             .common
@@ -1962,7 +1966,7 @@ impl ServerGame<'_> {
             .base(entity)
             .map(|base| (base.id.get(), base.position()))
         else {
-            return;
+            return false;
         };
         let key = (i32::MAX - 15, super::minecarts::CART_KEY_Y, id as i32);
         let (view, open) = self.lend_items(lp, key, &mut cart.items);
@@ -1973,7 +1977,7 @@ impl ServerGame<'_> {
             p.z.floor() as i32,
         );
         let at = [p.x, p.y + 1.5, p.z];
-        let took = match self.suck_from_container(lp, above, at, &view) {
+        let mut took = match self.suck_from_container(lp, above, at, &view) {
             Some(took) => took,
             None => self.suck_item_entities(
                 lp,
@@ -1986,7 +1990,7 @@ impl ServerGame<'_> {
         if !took && let Some(b) = lp.common.lv.store.bounds(entity) {
             // The cart's own box, inflated by 0.25 sideways.
             let (lo, hi) = (b.min_position(), b.max_position());
-            self.suck_item_entities(
+            took = self.suck_item_entities(
                 lp,
                 None,
                 &view,
@@ -1995,6 +1999,7 @@ impl ServerGame<'_> {
             );
         }
         self.reclaim_items(lp, key, open, &mut cart.items);
+        took
     }
 
     // ---- dispensers and droppers ----

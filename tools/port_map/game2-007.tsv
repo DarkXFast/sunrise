@@ -52,7 +52,7 @@ Minecart.positionRider	port	crates/sunrise-gameplay/src/game/entities/minecarts_
 MinecartBehavior.setDeltaMovement	skip:other		behaviour forwarder; Sunrise's Minecart struct holds the velocity directly
 MinecartBehavior.setPos	skip:other		behaviour forwarder; Sunrise's Minecart struct holds the position directly
 MinecartHopper.activateMinecart	port	crates/sunrise-gameplay/src/game/entities/minecarts_server.rs::Game::activate_cart	an unpowered activator rail enables the hopper cart
-MinecartHopper.tryConsumeItems	inline	crates/sunrise-gameplay/src/game/blocks/machines/mod.rs::hopper_cart_tick	an enabled hopper cart sucks in once a tick
+MinecartHopper.tryConsumeItems	inline	crates/sunrise-gameplay/src/game/blocks/machines/mod.rs::hopper_cart_tick	an enabled hopper cart sucks in after each track step and at the end of its tick, until one attempt a tick takes something
 MinecartHopper.suckInItems	port	crates/sunrise-gameplay/src/game/blocks/machines/mod.rs::Game::hopper_cart_suck	container above first, then item entities at the hopper and the cart's box
 MinecartTNT.explode	port	crates/sunrise-gameplay/src/game/entities/minecarts/save_lending_server.rs::ServerGame::explode_cart	power 4 plus speed, with the cart gone before the blast; gap: minor: the saved explosion power and speed factor are not applied
 MinecartTNT.handleEntityEvent	port	crates/sunrise-client-gameplay/src/game/entities/minecarts_client.rs::Game::remote_tnt_cart_event	event 70 sets the client's fuse to 80

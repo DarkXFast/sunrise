@@ -156,6 +156,8 @@ pub struct Minecart {
     pub explosion_speed_factor: f32,
     /// Hopper minecarts: an unpowered activator rail enables them.
     pub enabled: bool,
+    /// `MinecartHopper.consumedItemThisFrame`: the cart has sucked in its one item this tick.
+    pub consumed_item: bool,
     /// Chest minecarts: the loot table rolled into `items` on load, saved
     /// again while the items are still that roll.
     pub loot: Option<sunrise_sim::save::PendingContainerLoot>,
@@ -197,6 +199,14 @@ pub struct Minecart {
 /// `EntityType.MINECART`'s `sized(0.98F, 0.7F)`: float dimensions, widened.
 pub const WIDTH: f64 = 0.98_f32 as f64;
 pub const HEIGHT: f64 = 0.7_f32 as f64;
+/// The box `EntityType.MINECART`'s dimensions give a cart at `p`.
+fn vanilla_cart_bounds(p: Vec3) -> Aabb {
+    let w = WIDTH / 2.0;
+    Aabb::new(
+        Vec3::new(p.x - w, p.y, p.z - w),
+        Vec3::new(p.x + w, p.y + HEIGHT, p.z + w),
+    )
+}
 /// `EntityEvent.TNT_PRIME`. `MinecartTNT.primeFuse` broadcasts it;
 /// `MinecartTNT.handleEntityEvent` answers by calling `primeFuse`.
 pub const TNT_PRIME_EVENT: i8 = 70;
@@ -386,6 +396,58 @@ impl Shape {
             Self::NorthEast => (n, e),
         }
     }
+    /// `NewMinecartBehavior.isDecending`: the movement goes down the shape's rise.
+    pub fn is_descending(self, movement: Vec3) -> bool {
+        match self {
+            Self::AscendingEast => movement.x < 0.0,
+            Self::AscendingWest => movement.x > 0.0,
+            Self::AscendingNorth => movement.z > 0.0,
+            Self::AscendingSouth => movement.z < 0.0,
+            _ => false,
+        }
+    }
+    /// `NewMinecartBehavior.adjustToRails`: where the rail at `pos` puts a cart at `from` moving at `velocity`, and its yaw before `isFlipped`; curves project onto the segment between exits.
+    pub fn snap(self, pos: [i32; 3], from: Vec3, velocity: Vec3) -> (Vec3, f32) {
+        let (e0, e1) = self.exits();
+        let exit =
+            |e: [i32; 3]| Vec3::new(f64::from(e[0]), f64::from(e[1]), f64::from(e[2])).scale(0.5);
+        let mut position = from;
+        let (exit0, exit1) = (exit(e0), exit(e1));
+        let center = Vec3::new(
+            f64::from(pos[0]) + 0.5,
+            f64::from(pos[1]),
+            f64::from(pos[2]) + 0.5,
+        );
+        let mut out = Vec3::new(exit0.x, 0.0, exit0.z);
+        let mut into = Vec3::new(exit1.x, 0.0, exit1.z);
+        if velocity.length() > f64::from(1.0e-5_f32) && velocity.dot(out) < velocity.dot(into)
+            || self.is_descending(into)
+        {
+            std::mem::swap(&mut out, &mut into);
+        }
+        let mut yaw = 180.0 - java_degrees(out.z, out.x) as f32;
+        if exit0.x != exit1.x && exit0.z != exit1.z {
+            let along = exit1.subtract(exit0);
+            let from = position.subtract(center).subtract(exit0);
+            let projected = along.scale(along.dot(from) / along.dot(along));
+            position = center.add_vector(exit0).add_vector(projected);
+            yaw = 180.0 - java_degrees(projected.z, projected.x) as f32;
+        } else {
+            if exit0.z != exit1.z {
+                position.x = center.x;
+            }
+            if exit0.x != exit1.x {
+                position.z = center.z;
+            }
+            position.y = center.y;
+        }
+        position.y += if self.is_slope() {
+            center.add_vector(into).distance(position) + 0.1
+        } else {
+            0.1
+        };
+        (position, yaw)
+    }
 }
 pub struct Rail {
     pub name: Arc<str>,
@@ -450,6 +512,7 @@ impl Minecart {
             explosion_power: DEFAULT_EXPLOSION_POWER,
             explosion_speed_factor: DEFAULT_EXPLOSION_SPEED_FACTOR,
             enabled: true,
+            consumed_item: false,
             loot: None,
             first_tick: true,
             in_water: false,
@@ -469,12 +532,12 @@ impl Minecart {
     pub(in crate::game) const DIMENSIONS: [f32; 3] = [0.98, 0.7, 0.595];
     /// The box of this cart were its position `p`.
     pub fn bounds_at(&self, p: Vec3) -> Aabb {
-        let w = WIDTH / 2.0;
-        let vanilla = Aabb::new(
-            Vec3::new(p.x - w, p.y, p.z - w),
-            Vec3::new(p.x + w, p.y + HEIGHT, p.z + w),
-        );
-        sunrise_sim::pose::SizeAnswer::sized_box(self.size_answer, Self::DIMENSIONS, p, vanilla)
+        sunrise_sim::pose::SizeAnswer::sized_box(
+            self.size_answer,
+            Self::DIMENSIONS,
+            p,
+            vanilla_cart_bounds(p),
+        )
     }
     /// `Entity::applyEffectsFromBlocks`: resets unlit fire to 0 unless it grew during the pass.
     pub fn settle_fire(&mut self, before: i32) {
@@ -1021,6 +1084,44 @@ pub trait MinecartRailGameExt<'g>: crate::game::SideGame<'g> {
         self.enabled_feature_ids()
             .iter()
             .any(|f| f == "minecraft:minecart_improvements")
+    }
+
+    /// Where `MinecartItem.useOn` puts a cart on the rail at `pos`; none without a rail.
+    fn minecart_item_position(
+        &self,
+        lp: &crate::game::Turn<Self::TurnSide>,
+        pos: [i32; 3],
+    ) -> Option<Vec3> {
+        let rail = self.rail(lp, None, pos[0], pos[1], pos[2])?;
+        let offset = if rail.shape.is_slope() { 0.5 } else { 0.0 };
+        Some(Vec3::new(
+            f64::from(pos[0]) + 0.5,
+            f64::from(pos[1]) + 0.0625 + offset,
+            f64::from(pos[2]) + 0.5,
+        ))
+    }
+
+    /// `MinecartItem.useOn` under `minecart_improvements`: a cart is in the box of the new one at `at`, which `AbstractMinecart.createMinecart` has already snapped to its rail. `cart_bounds` reads a cart's box from this side's store.
+    fn minecart_item_blocked(
+        &self,
+        lp: &crate::game::Turn<Self::TurnSide>,
+        at: Vec3,
+        cart_bounds: impl Fn(EntityKey) -> Option<Aabb>,
+    ) -> bool {
+        if !self.minecart_improvements() {
+            return false;
+        }
+        let pos = self.rail_block(lp, at, true);
+        let snapped = self
+            .rail(lp, None, pos[0], pos[1], pos[2])
+            .map_or(at, |rail| rail.shape.snap(pos, at, Vec3::ZERO).0);
+        let bounds = vanilla_cart_bounds(snapped);
+        lp.common
+            .lv
+            .bodies
+            .carts
+            .iter()
+            .any(|(key, _)| cart_bounds(key).is_some_and(|cart| cart.intersects(bounds)))
     }
 }
 impl<'g, G: crate::game::SideGame<'g>> MinecartRailGameExt<'g> for G {}
