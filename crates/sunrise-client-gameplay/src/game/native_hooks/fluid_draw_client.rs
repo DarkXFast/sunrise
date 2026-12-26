@@ -149,12 +149,20 @@ mod tests {
                     game.client.title.0 = None;
                     let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
                     game.connect_local(lp, pipe, "Steve").unwrap();
+                    let remote = game.client.remote.as_mut().unwrap();
+                    remote.logged_in = true;
+                    remote.entity_id = 7;
+                    remote.profile = 42;
+                    game.bind_local_replica(mod_api::EntityId::new(7).unwrap(), 42, true)
+                        .expect("the local player is admitted");
                     game.client.settings.file.set(
                         "advancedItemTooltips",
                         sunrise_client::options_file::V::Bool(true),
                     );
                     let advanced = game.options_advanced_tooltips();
                     let player = game.client_local_player().map(|player| player.uuid());
+                    assert!(advanced);
+                    assert_eq!(player, Some(42));
 
                     let at = game.at_ref(lp);
                     let host: &dyn mod_api::Host = &at;
