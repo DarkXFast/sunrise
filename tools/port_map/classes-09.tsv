@@ -150,7 +150,7 @@ IdenticalMerger.forMergedIndexes	port	crates/sunrise-core/src/geometry/shape/joi
 IndirectMerger.<init>	skip:java		list wrapper constructor
 IndirectMerger.forMergedIndexes	port	crates/sunrise-core/src/geometry/shape/join.rs::merge
 IndirectMerger.getList	skip:java		list accessor
-MinecartCollisionContext	missing		`game/entities/minecarts.rs::move_cart` has no exclusion for the block a rail rests on or the slope block of an ascending rail, so a cart's move collides with them as with any other block
+MinecartCollisionContext	port	crates/sunrise-world/src/collision_context.rs::CollisionContext::passing	minecart_moves_server.rs::blocks_cart_passes finds the block below the rail and the one a slope climbs to
 NonOverlappingMerger.forMergedIndexes	port	crates/sunrise-core/src/geometry/shape/join.rs::merge
 NonOverlappingMerger.forNonSwappedIndexes	port	crates/sunrise-core/src/geometry/shape/join.rs::merge
 NonOverlappingMerger.getDouble	skip:java		list accessor
