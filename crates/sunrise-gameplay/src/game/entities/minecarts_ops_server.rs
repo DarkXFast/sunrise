@@ -465,6 +465,8 @@ impl ServerGame<'_> {
                 let Some(slots) = lp.common.lv.bodies.carts.get(key).map(|c| c.items.len()) else {
                     return true;
                 };
+                // The name goes with the row the kill takes.
+                let drop = self.cart_drop(lp, kind, id);
                 let _save_lease = SaveGateLease::enter();
                 if self.kill_vehicle_object(lp, target) && !creative {
                     self.entity_killed_event(lp, at, false);
@@ -474,7 +476,7 @@ impl ServerGame<'_> {
                         .rules
                         .bool_at(sunrise_game_data::gamerules::vanilla::ENTITY_DROPS)
                     {
-                        self.spawn_item_own(lp, self.cart_drop(lp, kind, id), at, 10);
+                        self.spawn_item_own(lp, drop, at, 10);
                         self.drop_vehicle_contents(lp, at, &vec![None; slots]);
                         // ...and angers the piglins that see the player who broke it.
                         self.cart_destroy_angers(lp, hit, kind);
