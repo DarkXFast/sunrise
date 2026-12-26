@@ -1,0 +1,1 @@
+sunrise-client-gameplay game::client_side::recipe_book::tests::remote_recipe_highlights_are_acknowledged_once_when_shown lib daily resources
