@@ -13,6 +13,7 @@ use sunrise_game_data::scoreboard::pushable_by;
 use sunrise_gameplay_common::game::commands_common::Target;
 use sunrise_gameplay_common::game::minecarts::CART_KEY_Y;
 use sunrise_gameplay_common::game::minecarts::CartKind;
+use sunrise_gameplay_common::game::minecarts::CartType;
 use sunrise_gameplay_common::game::minecarts::Minecart;
 use sunrise_gameplay_common::game::minecarts::Rail;
 use sunrise_gameplay_common::game::minecarts::Shape;
@@ -541,7 +542,7 @@ impl crate::game::ServerGame<'_> {
         };
         let writes = self.body_step_on(
             lp,
-            (id, c.kind.id()),
+            (id, c.id()),
             (position, c.bounds_at(position)),
             &c.ground,
             &mut velocity,
@@ -1905,7 +1906,7 @@ impl crate::game::ServerGame<'_> {
             base,
             cold,
             bounds,
-            FamilyBody::for_kind(kind),
+            FamilyBody::for_entity(kind, false, false),
             &[],
             true,
             raw,
@@ -1924,7 +1925,7 @@ impl crate::game::ServerGame<'_> {
         hit: &Hit,
         stack: &ItemStack,
     ) -> bool {
-        let Some(kind) = CartKind::from_id(&stack.item) else {
+        let Some(cart) = CartType::placed_by(&stack.item) else {
             return false;
         };
         let Some(at) = self.minecart_item_position(lp, hit.pos) else {
@@ -1934,8 +1935,8 @@ impl crate::game::ServerGame<'_> {
         let Some(entity_id) = EntityId::new(self.server.next_entity) else {
             return false;
         };
-        let new = self.create_minecart(lp, entity_id, kind, at, stack, true);
-        if self.new_cart_blocked(lp, &new) {
+        let new = self.create_minecart(lp, entity_id, cart, at, stack, true);
+        if !cart.placed_bare() && self.new_cart_blocked(lp, &new) {
             self.server.use_failed = true;
             return true;
         }
@@ -1948,7 +1949,7 @@ impl crate::game::ServerGame<'_> {
             .insert((hit.pos[0] >> 4, hit.pos[2] >> 4));
         self.lan_add_joined(lp, key);
         if self.server.serving.is_some() || self.common.options.dedicated.is_some() {
-            self.native_vehicle_create(lp, kind.id(), [at.x, at.y, at.z]);
+            self.native_vehicle_create(lp, cart.id(), [at.x, at.y, at.z]);
         }
         let below = lp
             .common
@@ -2586,7 +2587,7 @@ impl crate::game::ServerGame<'_> {
         #[cfg_attr(not(feature = "state-digest"), allow(unused_variables))]
         let (Some(id), Some(kind)) = (
             cart_id(lp, key),
-            lp.common.lv.bodies.carts.get(key).map(|c| c.kind.id()),
+            lp.common.lv.bodies.carts.get(key).map(|c| c.id()),
         ) else {
             return false;
         };
@@ -2617,7 +2618,7 @@ impl crate::game::ServerGame<'_> {
     ) -> sunrise_game_data::Result<()> {
         let (Some(id), Some(kind)) = (
             cart_id(lp, key),
-            lp.common.lv.bodies.carts.get(key).map(|c| c.kind.id()),
+            lp.common.lv.bodies.carts.get(key).map(|c| c.id()),
         ) else {
             return Ok(());
         };
