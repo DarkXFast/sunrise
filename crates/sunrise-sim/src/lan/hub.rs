@@ -4835,6 +4835,7 @@ pub(super) mod tests {
     mod body_respawn_tests;
     mod carried_check_tests;
     mod cave_air_tests;
+    mod chat_visibility_tests;
     mod collision_exclusion_tests;
     mod collision_part_tests;
     mod connection_group_sync_tests;
