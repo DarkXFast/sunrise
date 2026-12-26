@@ -205,7 +205,8 @@ pub struct ModContainer {
     /// Whether the block entity's `setItem` leaves out `setChanged()`, as `HopperBlockEntity.setItem`
     /// does and `BaseContainerBlockEntity.setItem` does not. `/item` and `/loot replace` then write
     /// the slot without telling comparators, `contents_changed`, or chunk dirty tracking (so a chunk
-    /// with no other change is not marked unsaved, matching Java). The callers that call
+    /// with no other change is not marked unsaved, matching Java); a loot table the write rolls
+    /// first marks nothing either, and an open menu still shows the slot. The callers that call
     /// `setChanged()` themselves are unchanged: `/loot insert`, hoppers, droppers and menus.
     /// `false` announces every write.
     pub silent_set_item: bool,
@@ -214,6 +215,7 @@ pub struct ModContainer {
     /// `/loot` and `execute if items` answer that the block is not a container,
     /// `LevelRandomHost::container_signal` reads 0, and removing the block scatters nothing
     /// (`BlockEntity.preRemoveSideEffects`), so drop the contents from `pre_remove_side_effects`.
+    /// It has no loot table either: a `LootTable` field in its data is the mod's own.
     /// Hoppers, droppers and crafters still reach the slots through the block's item handler.
     /// `false` makes it a `Container`.
     pub handler_only: bool,

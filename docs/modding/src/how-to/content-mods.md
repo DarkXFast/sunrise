@@ -1514,10 +1514,12 @@ Two flags, both `false` by default, say how the block entity differs from a Java
 `BaseContainerBlockEntity`:
 
 - `silent_set_item`: its `setItem` leaves out `setChanged()`, as a hopper's does. `/item` and
-  `/loot replace` then write a slot without updating comparators or marking the chunk unsaved.
+  `/loot replace` then write a slot without updating comparators or marking the chunk unsaved. An
+  open menu still shows the write.
 - `handler_only`: it is no Java `Container`; the slots only back its menu, `ITEMS` and `STORAGE`.
   `/item`, `/loot` and `execute if items` answer that the block is not a container, and breaking the
-  block drops nothing: drop the contents from `pre_remove_side_effects`.
+  block drops nothing: drop the contents from `pre_remove_side_effects`. It has no loot table: a
+  `LootTable` field in its data is the mod's own.
 
 ```rust,ignore
 ModContainer { slots: 5, ..Default::default() }.with_handler_only(true)

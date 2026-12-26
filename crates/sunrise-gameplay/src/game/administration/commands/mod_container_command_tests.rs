@@ -6,25 +6,56 @@ use crate::game::native_entity_refs::tests::{
 };
 use crate::game::server_side::ServerTurn;
 use crate::game::server_side::commands_server::clone_writes_tests::run;
+use crate::game::server_side::native_menus::tests::watched_guest;
+use crate::game::server_side::players::ServerPlayers;
 use mod_api::{
-    AnalogOutputEvent, Block, BlockEntityPart, BlockPart, BlocksEvent, HasAnalogOutputEvent, Hooks,
-    ITEMS, LevelHost, LevelRandomHost, ModContainer, ModEntry, Mods, Registrar,
-    RegistrationContext, STORAGE, ServerHost,
+    AnalogOutputEvent, Block, BlockEntityPart, BlockPart, BlocksEvent, ContentsChangedEvent,
+    HasAnalogOutputEvent, Hooks, ITEMS, LevelHost, LevelRandomHost, MenuPart, MenuSlotChangedEvent,
+    ModContainer, ModEntry, Mods, PreRemoveSideEffectsEvent, Registrar, RegistrationContext,
+    STORAGE, ServerHost,
 };
+use std::sync::{Arc, Mutex, PoisonError};
+use sunrise_core::nbt::Tag;
 use sunrise_core::position::{BlockPos, ChunkPos};
 use sunrise_core::ticks::{TickArea, TickTypeId};
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+use sunrise_gameplay_common::game::server_side::native_menus::tests::sent;
 use sunrise_gameplay_common::game::{Dim, GameGameExt1 as _, SideGame as _};
+use sunrise_gameplay_common::world_biomes;
 use sunrise_items::items::ItemStack;
+use sunrise_level::chunk::PendingContainerLoot;
+use sunrise_level::containers::{BlockEntity, ModMenuType};
+use sunrise_protocol::packets::play::Clientbound;
+use sunrise_sim::lan::menu::Slots;
 
 type Game<'a> = crate::game::ServerGame<'a>;
 
 const PLAIN: &str = "containerflags:plain";
 const SILENT: &str = "containerflags:silent";
 const HANDLER: &str = "containerflags:handler";
+const MENU: &str = "containerflags:menu";
+const TABLE: &str = "minecraft:chests/simple_dungeon";
 const COBBLESTONE: &str =
     "loot {pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:cobblestone\"}]}]}";
+
+/// What the fixture's parts heard since the last [`heard`].
+#[derive(Debug, PartialEq)]
+enum Heard {
+    ContentsChanged,
+    MenuSlot(usize, Option<(String, u32)>),
+    Removed { stacks: usize },
+}
+static HEARD: Mutex<Vec<Heard>> = Mutex::new(Vec::new());
+fn hear(what: Heard) {
+    HEARD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(what);
+}
+fn heard() -> Vec<Heard> {
+    std::mem::take(&mut *HEARD.lock().unwrap_or_else(PoisonError::into_inner))
+}
 
 /// Three blocks whose comparator output is the vanilla read of their five slots.
 #[derive(Clone)]
@@ -37,6 +68,7 @@ impl Hooks for Machines {
             .blocks(&[PLAIN, SILENT, HANDLER])
             .build();
         r.block_entity_part(&kind, self.clone()).unwrap();
+        r.menu_part(MENU, self.clone());
         let slots = ModContainer {
             slots: 5,
             faces: std::array::from_fn(|_| (0..5).collect()),
@@ -63,7 +95,31 @@ impl Hooks for Machines {
     }
 }
 #[mod_api::sunrise_part]
-impl BlockEntityPart for Machines {}
+impl BlockEntityPart for Machines {
+    fn pre_remove_side_effects(
+        &self,
+        _: &mut dyn LevelRandomHost,
+        event: &mut PreRemoveSideEffectsEvent<'_>,
+    ) {
+        let slots = 0..event.entity.item_slots() as u32;
+        let stacks = slots
+            .filter(|&slot| event.entity.item_slot(slot).is_some())
+            .count();
+        hear(Heard::Removed { stacks });
+    }
+}
+#[mod_api::sunrise_part]
+impl MenuPart for Machines {
+    fn menu_slot_changed(&self, _: &mut dyn ServerHost, event: &mut MenuSlotChangedEvent<'_>) {
+        for change in event.changed {
+            let after = change.after.as_ref().map(|stack| {
+                let item = mod_api::__private::item_key_id(stack.item()).unwrap();
+                (item.to_owned(), stack.count())
+            });
+            hear(Heard::MenuSlot(change.slot, after));
+        }
+    }
+}
 #[mod_api::sunrise_part]
 impl BlockPart for Machines {
     fn has_analog_output(&self, _: &dyn LevelHost, event: &mut HasAnalogOutputEvent) {
@@ -72,6 +128,9 @@ impl BlockPart for Machines {
     fn analog_output(&self, host: &mut dyn LevelRandomHost, event: &mut AnalogOutputEvent) {
         let pos = [event.pos.x, event.pos.y, event.pos.z];
         event.output = host.container_signal(pos).unwrap();
+    }
+    fn contents_changed(&self, _: &mut dyn ServerHost, _: &mut ContentsChangedEvent) {
+        hear(Heard::ContentsChanged);
     }
 }
 
@@ -363,6 +422,247 @@ fn a_level_frozen_before_its_first_tick_knows_its_mod_containers() {
                 "item replace block 2 64 4 container.0 with minecraft:stone",
             );
             assert_eq!(first(lp, [2, 64, 4]), stack("minecraft:stone", 1));
+        },
+    );
+}
+
+/// Whether the chunk of every block here is marked unsaved.
+fn unsaved(lp: &ServerTurn) -> bool {
+    lp.common.lv.world.modified.contains(&(0, 0))
+}
+
+/// Opens the block at `pos` as `MENU` for the watched guest.
+fn open_menu(game: &mut Game<'_>, lp: &mut ServerTurn, pos: (i32, i32, i32)) {
+    let kind: &'static ModMenuType = Box::leak(Box::new(ModMenuType {
+        id: MENU,
+        owner: "containerflags",
+        slots: 5,
+        player_inventory: true,
+        player_equipment: false,
+        data_slots: 0,
+        owned_slots: None,
+        results: Vec::new(),
+        inputs: Vec::new(),
+        crafting: None,
+        links: None,
+    }));
+    let host = game.server.lan.as_mut().unwrap();
+    host.hub.open_container(
+        &lp.common.lv.world,
+        1,
+        "minecraft:hopper",
+        Tag::String("test".into()),
+        pos,
+        Slots::Block(pos),
+        vec![None; 5],
+        None,
+        &mut ServerPlayers::new(&mut game.server.players, &mut lp.common.pl, &mut lp.pl),
+    );
+    host.hub.guests.update(0, |guest| {
+        guest.menu.as_mut().unwrap().mod_type = Some(kind);
+    });
+}
+
+/// `AbstractContainerMenu.broadcastChanges` reads the slots every tick, whether or not `setChanged()` ran.
+#[test]
+#[ignore = "daily"]
+fn an_open_menu_sees_a_silent_set_item() {
+    with_machines("an_open_menu_sees_a_silent_set_item", |game, lp| {
+        let rx = watched_guest(game, lp);
+        for (x, block, announces) in [(2, PLAIN, true), (4, SILENT, false)] {
+            let comparator = Comparator::beside(game, lp, block, x);
+            open_menu(game, lp, (x, 64, 4));
+            for (command, item) in [
+                (
+                    format!("item replace block {x} 64 4 container.3 with minecraft:stone 64"),
+                    ("minecraft:stone".to_owned(), 64),
+                ),
+                (
+                    format!("loot replace block {x} 64 4 container.3 {COBBLESTONE}"),
+                    ("minecraft:cobblestone".to_owned(), 1),
+                ),
+            ] {
+                comparator.tick(game, lp);
+                lp.common.lv.world.modified.clear();
+                heard();
+                rx.try_iter().for_each(drop);
+                ok(game, lp, &command);
+                let mut expected = vec![Heard::MenuSlot(3, Some(item))];
+                if announces {
+                    expected.insert(0, Heard::ContentsChanged);
+                }
+                assert_eq!(heard(), expected, "{block}: {command}");
+                assert_eq!(comparator.woken(game, lp), announces, "{block}: {command}");
+                assert_eq!(unsaved(lp), announces, "{block}: {command}");
+
+                let hub = &mut game.server.lan.as_mut().unwrap().hub;
+                let world = &lp.common.lv.world;
+                hub.sync_containers(lp.lv.hub_level(), world, &mut game.server.players);
+                let packets = sent(&rx).into_iter();
+                let sent = packets
+                    .filter(|packet| {
+                        matches!(packet, Clientbound::ContainerSetSlot(set) if set.slot == 3)
+                    })
+                    .count();
+                assert_eq!(sent, 1, "{block}: {command}: the slot reaches the client");
+                assert_eq!(
+                    unsaved(lp),
+                    announces,
+                    "{block}: the broadcast saves nothing"
+                );
+            }
+        }
+    });
+}
+
+/// `unpackLootTable` calls no `setChanged()` itself, and `LootTable.fill` writes through `setItem`.
+#[test]
+#[ignore = "daily"]
+fn a_silent_set_item_rolls_its_loot_without_an_unsaved_chunk() {
+    with_machines(
+        "a_silent_set_item_rolls_its_loot_without_an_unsaved_chunk",
+        |game, lp| {
+            ok(game, lp, "setblock 30 64 4 minecraft:barrel");
+            for (x, block, announces) in [
+                (2, PLAIN, true),
+                (4, SILENT, false),
+                (6, "minecraft:hopper", false),
+                (8, "minecraft:dropper", true),
+            ] {
+                let key = (x, 64, 4);
+                for command in [
+                    format!("item replace block {x} 64 4 container.0 with minecraft:stone"),
+                    format!("loot replace block {x} 64 4 container.0 {COBBLESTONE}"),
+                    // `getItem` rolls the table as well, and writes nothing else to this block.
+                    format!(
+                        "item replace block 30 64 4 container.0 from block {x} 64 4 container.0"
+                    ),
+                ] {
+                    run(game, lp, &format!("setblock {x} 64 4 minecraft:air"));
+                    ok(
+                        game,
+                        lp,
+                        &format!(
+                            "setblock {x} 64 4 {block}{{LootTable:\"{TABLE}\",LootTableSeed:42L}}"
+                        ),
+                    );
+                    assert!(game.block_loot_pending(lp, key), "{block}: a table waits");
+                    lp.common.lv.world.modified.clear();
+                    ok(game, lp, &command);
+                    assert!(!game.block_loot_pending(lp, key), "{block}: {command}");
+                    let entity = lp.common.lv.world.block_entities.get(&key).unwrap();
+                    let rolled = entity.slots().iter().skip(1).flatten().count();
+                    assert!(rolled > 0, "{block}: {command}: the roll fills the slots");
+                    assert_eq!(unsaved(lp), announces, "{block}: {command}");
+                }
+            }
+        },
+    );
+}
+
+/// Only a `RandomizableContainer` has a loot table: slots that are only an item handler never roll one.
+#[test]
+#[ignore = "daily"]
+fn handler_only_slots_never_roll_loot() {
+    with_machines("handler_only_slots_never_roll_loot", |game, lp| {
+        let air = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:air")
+            .unwrap();
+        for (x, block, container) in [(2, PLAIN, true), (4, HANDLER, false)] {
+            let key = (x, 64, 4);
+            let place =
+                format!("setblock {x} 64 4 {block}{{LootTable:\"{TABLE}\",LootTableSeed:42L}}");
+            ok(game, lp, &place);
+            assert_eq!(game.block_loot_pending(lp, key), container, "{block}");
+            let (_, said) = run(game, lp, &format!("data get block {x} 64 4 LootTable"));
+            assert!(
+                said.as_ref().is_some_and(|said| said.contains(TABLE)),
+                "{block}: the field stays in its data: {said:?}"
+            );
+
+            // A table left waiting beside the block, whatever put it there.
+            lp.common.lv.world.with_chunk_extras(key, |extras| {
+                let table = PendingContainerLoot {
+                    table: Tag::String(TABLE.into()),
+                    seed: Some(Tag::Long(42)),
+                };
+                extras.pending_loot.insert(key, table);
+            });
+            heard();
+            game.level_set(lp, [x, 64, 4], air).unwrap();
+            let [Heard::Removed { stacks }] = heard()[..] else {
+                panic!("{block}: removed once")
+            };
+            assert_eq!(stacks > 0, container, "{block}: rolled on removal");
+            assert!(!game.block_loot_pending(lp, key), "{block}: the table goes");
+        }
+    });
+}
+
+/// Saves the level, drops the chunk and loads it back from its region file.
+fn save_and_reload(game: &mut Game<'_>, lp: &mut ServerTurn) {
+    game.save_level(lp, true).unwrap();
+    let registry = game.pack.assets.registry;
+    let mut chunk = lp
+        .lv
+        .save
+        .0
+        .load(0, 0, registry, world_biomes!(game))
+        .unwrap();
+    let world = &mut lp.common.lv.world;
+    world.unload_chunk((0, 0)).unwrap();
+    world.block_entities.unload_column((0, 0));
+    world.install_chunk_block_entities(&mut chunk);
+    world.chunks.insert((0, 0), Arc::new(chunk));
+}
+
+/// `/save-all flush`, `/item replace block`, reload: a hopper is as it was saved, a chest keeps the item.
+#[test]
+#[ignore = "daily"]
+fn a_silent_set_item_is_lost_with_an_unchanged_chunk() {
+    with_machines(
+        "a_silent_set_item_is_lost_with_an_unchanged_chunk",
+        |game, lp| {
+            let key = (2, 64, 4);
+            for (block, announces) in [
+                ("minecraft:hopper", false),
+                ("minecraft:chest", true),
+                (SILENT, false),
+                (PLAIN, true),
+            ] {
+                let item = "item replace block 2 64 4 container.0 with minecraft:diamond 3";
+                let written = stack("minecraft:diamond", 3);
+
+                run(game, lp, "setblock 2 64 4 minecraft:air");
+                ok(game, lp, &format!("setblock 2 64 4 {block}"));
+                save_and_reload(game, lp);
+                assert!(!unsaved(lp), "{block}: saved");
+                ok(game, lp, item);
+                assert_eq!(first(lp, [2, 64, 4]), written, "{block}");
+                save_and_reload(game, lp);
+                let kept = if announces { written.clone() } else { None };
+                assert_eq!(first(lp, [2, 64, 4]), kept, "{block}: after the reload");
+
+                // The table the write rolled waits again.
+                run(game, lp, "setblock 2 64 4 minecraft:air");
+                let table = format!("{{LootTable:\"{TABLE}\",LootTableSeed:42L}}");
+                ok(game, lp, &format!("setblock 2 64 4 {block}{table}"));
+                save_and_reload(game, lp);
+                assert!(game.block_loot_pending(lp, key), "{block}: a table waits");
+                ok(game, lp, item);
+                assert!(!game.block_loot_pending(lp, key), "{block}: rolled");
+                save_and_reload(game, lp);
+                assert_eq!(
+                    game.block_loot_pending(lp, key),
+                    !announces,
+                    "{block}: the table after the reload"
+                );
+            }
+            let entity = lp.common.lv.world.block_entities.get(&key);
+            assert!(matches!(entity, Some(BlockEntity::Mod(_))));
         },
     );
 }

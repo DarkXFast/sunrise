@@ -140,21 +140,11 @@ impl crate::game::ServerGame<'_> {
         // `ChiseledBookShelfBlockEntity.setItem`: the slot written is the one
         // `updateState` takes, even when its occupancy does not change.
         let mut shelf_slot = None;
-        let is_hopper = sunrise_game_data::block_entity_types::factory_block(
-            &self
-                .common
-                .res
-                .facts()
-                .get(lp.common.lv.world.block(p[0], p[1], p[2]))
-                .name,
-        ) == "minecraft:hopper";
-        let silent_mod_container = lp
-            .common
-            .lv
-            .world
-            .block_entities
-            .mod_container(lp.common.lv.world.block(p[0], p[1], p[2]).0)
-            .is_some_and(|c| c.silent_set_item);
+        let silent = sunrise_gameplay_common::game::container_loot_level::silent_set_item(
+            &lp.common.lv.world,
+            self.common.res.facts(),
+            key,
+        );
         match lp.common.lv.world.block_entities.get_mut(&key) {
             Some(BlockEntity::Furnace(f)) if i == 0 => {
                 // `AbstractFurnaceBlockEntity.setItem`: only calls `setChanged()`
@@ -194,21 +184,14 @@ impl crate::game::ServerGame<'_> {
             }
             Some(BlockEntity::Mod(m)) => {
                 *m.item_slot_mut(i) = stack;
-                // A `setItem` that omits `setChanged()`, as the hopper's below:
-                // neither wakes comparators nor marks the chunk unsaved.
-                if silent_mod_container {
-                    return true;
-                }
-            }
-            Some(BlockEntity::Chest(slots)) if is_hopper => {
-                // `HopperBlockEntity.setItem`: writes the slot without calling
-                // `setChanged()`, so neither adjacent comparators nor chunk
-                // dirty tracking (`markUnsaved`) are triggered.
-                slots[i] = stack;
-                return true;
             }
             Some(entity) => entity.slots_mut()[i] = stack,
             None => return false,
+        }
+        // Without `setChanged()` only `AbstractContainerMenu.broadcastChanges` sees the write.
+        if silent {
+            self.notify_written_block_menu(lp, key);
+            return true;
         }
         if let Some(slot) = shelf_slot {
             self.chiseled_bookshelf_update_state(lp, p, slot);

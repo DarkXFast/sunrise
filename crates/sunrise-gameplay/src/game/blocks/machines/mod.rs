@@ -360,8 +360,14 @@ impl ServerGame<'_> {
                 b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
             });
         }
-        // A write outside any transaction (a hopper, `/item replace`): committed writes are
-        // reported once at their root commit instead.
+        self.notify_written_block_menu(lp, pos);
+    }
+    /// Tells the menus open on `pos` of a write outside any transaction; a root commit reports its own writes.
+    pub(in crate::game::server_side) fn notify_written_block_menu(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+    ) {
         if self.transaction_lifecycle() == mod_api::TransactionLifecycle::None {
             self.notify_block_menu_slot_changed(lp, pos, |_, _| None);
         }

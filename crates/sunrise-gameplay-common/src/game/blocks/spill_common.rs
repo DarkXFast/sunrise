@@ -1279,7 +1279,11 @@ impl GameLevel<'_> {
         mut from: RemovalRow<'_>,
     ) -> RemovingBlockEntity {
         let key = (pos.x, pos.y, pos.z);
+        let container = self.world.block_entities.mod_container(old.0).cloned();
+        // Slots that are only an item handler are no `Container`: they have no loot table to roll.
+        let handler_only = container.as_ref().is_some_and(|c| c.handler_only);
         match &mut from {
+            _ if handler_only => {}
             RemovalRow::Placed => {
                 self.unpack_loot(super::container_loot_level::LootTarget::Block(key), None);
             }
@@ -1370,9 +1374,9 @@ impl GameLevel<'_> {
         // declared slot, even if its empty storage hasn't been materialized. Slots that are only
         // an item handler are the mod's to drop.
         let kind = if let Some(BlockEntity::Mod(m)) = entity
-            && let Some(container) = self.world.block_entities.mod_container(old.0)
+            && let Some(container) = &container
         {
-            if container.handler_only {
+            if handler_only {
                 PreRemove::Nothing
             } else {
                 PreRemove::Contents {
