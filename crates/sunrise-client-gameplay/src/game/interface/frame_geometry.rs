@@ -861,7 +861,14 @@ mod celestial_body_tests {
         );
         assert_eq!(
             missing_celestial_warning_messages(&atlas.sprites, MOON, 18, &mut state),
-            first
+            vec![
+                format!(
+                    "Sunrise: resource generation 18 is missing sky sprite '{SUN}' from the GUI atlas"
+                ),
+                format!(
+                    "Sunrise: resource generation 18 is missing sky sprite '{MOON}' from the GUI atlas"
+                ),
+            ]
         );
     }
 }

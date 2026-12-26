@@ -557,11 +557,15 @@ impl Environment {
         let sun_angle = body_float("visual/sun_angle");
         let moon_angle = body_float("visual/moon_angle");
         let star_brightness = body_float("visual/star_brightness");
-        if sun_angle.is_none()
-            && moon_angle.is_none()
-            && star_brightness.is_none()
-            && let Some(level) = at.level
-        {
+        let any_body_attribute_has_non_weather_layer = [
+            "visual/sun_angle",
+            "visual/moon_angle",
+            "visual/star_brightness",
+        ]
+        .into_iter()
+        .filter_map(attribute)
+        .any(|attribute| self.system.has_non_weather_layer(attribute));
+        if !any_body_attribute_has_non_weather_layer && let Some(level) = at.level {
             let warning = {
                 let mut warned = self
                     .warned_unresolved_sky_levels
