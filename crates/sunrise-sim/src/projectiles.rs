@@ -1981,9 +1981,15 @@ impl Projectile {
         // the ray's contact point belongs to Hit, not the bullet's position.
         if impact && self.bullet_hurt.is_none() {
             if let Some((who, at)) = best {
+                if !matches!(&self.kind, ProjectileKind::ShulkerBullet { .. }) {
+                    *pos = at;
+                }
                 return (false, Hit::Entity { who, at });
             }
             if let Some((at, cell, face)) = block {
+                if !matches!(&self.kind, ProjectileKind::ShulkerBullet { .. }) {
+                    *pos = at;
+                }
                 return (
                     false,
                     Hit::Block {
@@ -4593,6 +4599,32 @@ mod tests {
             "{hit:?}"
         );
         assert_eq!(entity.pos, destination);
+
+        let mut snowball = Rig::new(ProjectileKind::Snowball, start, None);
+        snowball.no_gravity = true;
+        snowball.vel = Vec3::new(1.5, 0.0, 0.0);
+        let (keep, hit) = snowball.tick(&Wall(Vec::new()));
+        assert!(!keep, "a snowball block hit discards it");
+        assert!(matches!(hit, Hit::Block { .. }), "{hit:?}");
+        assert_eq!(snowball.pos, Vec3::new(1.0, start.y, start.z));
+
+        let target = Aabb::new(
+            Vec3::new(1.0, start.y - 0.5, 0.0),
+            Vec3::new(1.25, start.y + 0.5, 1.0),
+        );
+        let mut snowball = Rig::new(ProjectileKind::Snowball, start, None);
+        snowball.no_gravity = true;
+        snowball.vel = Vec3::new(1.5, 0.0, 0.0);
+        let (keep, hit) = snowball.tick(&Empty(vec![(Who::Mob(7), target)]));
+        assert!(!keep, "a snowball entity hit discards it");
+        let Hit::Entity {
+            who: Who::Mob(7),
+            at,
+        } = hit
+        else {
+            panic!("expected a snowball entity hit, got {hit:?}");
+        };
+        assert_eq!(snowball.pos, at);
     }
 
     /// Vanilla 26.3 `ShulkerBullet.tick` rotation witness recorded by `tools/test_shulker_bullet_parity.py`.
