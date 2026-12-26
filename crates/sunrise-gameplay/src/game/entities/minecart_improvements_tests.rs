@@ -1,4 +1,4 @@
-//! `minecart_improvements` against the old movement: where a moving hopper minecart sucks items in (`MinecartHopper.makeStepAlongTrack`), and whether a minecart item goes on a rail another cart stands on (`MinecartItem.useOn`).
+//! `minecart_improvements` against the old movement: where a moving hopper minecart sucks items in (`MinecartHopper.makeStepAlongTrack`), whether a minecart item goes on a rail another cart stands on (`MinecartItem.useOn`), and where a new cart starts (`AbstractMinecart.createMinecart`).
 use super::{
     ServerGame, lava_cauldron_contact_tests::with_new_minecarts,
     native_entity_refs::tests::with_resident_game,
@@ -246,6 +246,105 @@ fn a_minecart_item_fails_on_a_rail_another_cart_is_on() {
     });
 }
 
+/// Put a dispenser at `pos` facing south, holding a minecart.
+fn set_minecart_dispenser(game: &ServerGame<'_>, lp: &mut ServerTurn, pos: [i32; 3]) {
+    let facing = [("facing", "south")];
+    set_block(game, lp, pos, "minecraft:dispenser", &facing);
+    let mut slots = vec![None; 9];
+    slots[0] = Some(ItemStack::new("minecraft:minecart", 1));
+    lp.common
+        .lv
+        .world
+        .block_entities
+        .insert(pos.into(), BlockEntity::Chest(slots));
+}
+
+/// The newest cart stands at `expected.0` from the corner of the rail at `rail`, with the yaw and pitch `expected.1`.
+fn assert_new_cart(
+    game: &ServerGame<'_>,
+    lp: &ServerTurn,
+    rail: [i32; 3],
+    expected: ([f64; 3], [f32; 2]),
+    shape: &str,
+) {
+    let store = &lp.common.lv.store;
+    let carts = lp.common.lv.bodies.carts.iter();
+    let base = carts
+        .filter_map(|(key, _)| store.base(key))
+        .find(|base| base.id.get() == game.server.next_entity)
+        .expect("a new cart");
+    let [x, y, z] = expected.0;
+    let at = Vec3::new(
+        f64::from(rail[0]) + x,
+        f64::from(rail[1]) + y,
+        f64::from(rail[2]) + z,
+    );
+    assert!(
+        base.position().distance(at) < 1.0e-9,
+        "{shape}: {:?} is not {at:?}",
+        base.position()
+    );
+    assert_eq!([base.yaw, base.pitch], expected.1, "{shape}");
+}
+
+/// With the experiment on, `AbstractMinecart.createMinecart` puts a new cart on its rail, turned along it, before the cart is in the level: no tick is needed. Without it, the cart stays where the item or the dispenser put it, unturned. The dispensers' values are a vanilla 26.3 server's.
+#[test]
+#[ignore = "daily"]
+fn a_new_minecart_starts_on_its_rail_with_the_experiment_on() {
+    with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            let shapes = [
+                ("north_south", 0.1, [0.5, 0.1, 0.625], [270.0, 0.0]),
+                ("east_west", 0.1, [0.5, 0.1, 0.5], [0.0, 0.0]),
+                ("ascending_east", 0.6, [0.5, 0.6, 0.5], [0.0, -45.0]),
+                ("ascending_west", 0.6, [0.5, 0.6, 0.5], [0.0, 45.0]),
+                ("ascending_north", 0.6, [0.5, 0.725, 0.625], [90.0, -45.0]),
+                ("ascending_south", 0.6, [0.5, 0.475, 0.625], [270.0, -45.0]),
+                ("south_east", 0.1, [0.6875, 0.1, 0.8125], [225.0, 0.0]),
+                ("south_west", 0.1, [0.3125, 0.1, 0.8125], [315.0, 0.0]),
+                ("north_west", 0.1, [0.1875, 0.1, 0.3125], [45.0, 0.0]),
+                ("north_east", 0.1, [0.8125, 0.1, 0.3125], [135.0, 0.0]),
+            ];
+            let placed_shapes = [
+                ("north_south", 0.0625, [0.5, 0.1, 0.5], [270.0, 0.0]),
+                ("ascending_south", 0.5625, [0.5, 0.6, 0.5], [270.0, -45.0]),
+                ("south_east", 0.0625, [0.75, 0.1, 0.75], [225.0, 0.0]),
+            ];
+            for improved in [false, true] {
+                if improved {
+                    with_new_minecarts(game);
+                }
+                let z = if improved { 8 } else { 1 };
+                for (x, (shape, y, snapped, turned)) in (0..).zip(shapes) {
+                    let rail = [x, 64, z + 1];
+                    set_block(game, lp, rail, "minecraft:rail", &[("shape", shape)]);
+                    set_minecart_dispenser(game, lp, [x, 64, z]);
+                    let state = lp.common.lv.world.block(x, 64, z);
+                    game.dispense_from(lp, BlockPos::new(x, 64, z), state)
+                        .unwrap();
+                    let expected = if improved {
+                        (snapped, turned)
+                    } else {
+                        ([0.5, y, 0.625], [0.0, 0.0])
+                    };
+                    assert_new_cart(game, lp, rail, expected, shape);
+                }
+                for (x, (shape, y, snapped, turned)) in (0..).step_by(4).zip(placed_shapes) {
+                    let away = Vec3::new(2.5, 0.0625, 0.5);
+                    let placed = use_minecart(game, lp, [x, z + 4], false, shape, away);
+                    assert_eq!(placed, PLACED);
+                    let expected = if improved {
+                        (snapped, turned)
+                    } else {
+                        ([0.5, y, 0.5], [0.0, 0.0])
+                    };
+                    assert_new_cart(game, lp, [x, 64, z + 4], expected, shape);
+                }
+            }
+        });
+    });
+}
+
 /// `MinecartDispenseItemBehavior` has no overlap test, with the experiment or without.
 #[test]
 #[ignore = "daily"]
@@ -262,15 +361,7 @@ fn a_dispenser_stacks_minecarts_with_the_experiment_on() {
                 at,
                 Vec3::ZERO,
             );
-            let facing = [("facing", "south")];
-            set_block(game, lp, [4, 64, 3], "minecraft:dispenser", &facing);
-            let mut slots = vec![None; 9];
-            slots[0] = Some(ItemStack::new("minecraft:minecart", 1));
-            lp.common
-                .lv
-                .world
-                .block_entities
-                .insert((4, 64, 3), BlockEntity::Chest(slots));
+            set_minecart_dispenser(game, lp, [4, 64, 3]);
             let pos = BlockPos::new(4, 64, 3);
             let state = lp.common.lv.world.block(4, 64, 3);
             game.dispense_from(lp, pos, state).unwrap();

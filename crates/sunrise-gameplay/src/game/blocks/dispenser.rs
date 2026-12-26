@@ -1558,6 +1558,7 @@ impl crate::game::ServerGame<'_> {
             &stack,
             false,
         );
+        let at = self.snap_new_cart(lp, key);
         self.lan_add_joined(lp, key);
         if self.server.serving.is_some() || self.common.options.dedicated.is_some() {
             self.native_vehicle_create(lp, kind.id(), [at.x, at.y, at.z]);

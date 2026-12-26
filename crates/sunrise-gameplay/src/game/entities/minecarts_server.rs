@@ -1908,6 +1908,30 @@ impl crate::game::ServerGame<'_> {
         self.sync_cart_slots(lp, key);
         key
     }
+    /// Under `minecart_improvements` the new cart `key` starts on the rail it is over, turned along it, before it joins the level. Returns where it stands.
+    pub(in crate::game::server_side) fn snap_new_cart(
+        &mut self,
+        lp: &mut ServerTurn,
+        key: EntityKey,
+    ) -> Vec3 {
+        let at = cart_position(lp, key);
+        if !self.minecart_improvements() {
+            return at;
+        }
+        let pos = self.rail_block(lp, at, true);
+        let Some(rail) = self.rail(lp, cart_id(lp, key), pos[0], pos[1], pos[2]) else {
+            return at;
+        };
+        let Some(mut c) = lp.common.lv.bodies.carts.get(key).cloned() else {
+            return at;
+        };
+        self.adjust_cart_to_rails(lp, key, &mut c, pos, rail.shape);
+        self.put_cart_pose(lp, key, &c);
+        if let Some(stored) = lp.common.lv.bodies.carts.get_mut(key) {
+            *stored = c;
+        }
+        cart_position(lp, key)
+    }
     /// Use a minecart item on the clicked rail.
     pub(in crate::game::server_side) fn place_minecart(
         &mut self,
@@ -1957,6 +1981,7 @@ impl crate::game::ServerGame<'_> {
             stack,
             true,
         );
+        let at = self.snap_new_cart(lp, key);
         self.lan_add_joined(lp, key);
         if self.server.serving.is_some() || self.common.options.dedicated.is_some() {
             self.native_vehicle_create(lp, kind.id(), [at.x, at.y, at.z]);
