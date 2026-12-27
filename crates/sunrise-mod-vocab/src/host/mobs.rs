@@ -50,6 +50,25 @@ pub trait MobsBackend {
     /// client, and for the dragon (no navigation).
     fn mob_is_done(&self, mob: MobRef) -> Option<bool>;
     /// Side: server.
+    /// `PathNavigation.createPath(target, accuracy) != null`: dry-run check
+    /// whether the mob's pathfinder produces a non-null path to `at` with
+    /// `accuracy` (floored to a non-negative integer reach range), without
+    /// starting, replacing, or mutating the mob's active navigation state.
+    ///
+    /// Implements vanilla's path-presence predicate (`createPath(...) != null`),
+    /// not reachability (`path.canReach()`): when the destination is loaded and
+    /// the pathfinder returns a valid partial fallback path (whose `reached` is
+    /// false), this returns `Some(true)`. Returns `Some(false)` when no path
+    /// can be created (for example, an unloaded ground destination, below world
+    /// bottom, ineligible navigation state, or no passable start/node). Reuses
+    /// an active unfinished path whose target matches the prepared destination,
+    /// as vanilla `PathNavigation.createPath` does.
+    ///
+    /// Returns `None` for a stale, removed, or unavailable mob, the dragon (no
+    /// navigation), on a client, or for non-finite/out-of-range coordinates or
+    /// non-finite/negative `accuracy`.
+    fn mob_can_path_to(&self, mob: MobRef, at: [f64; 3], accuracy: f32) -> Option<bool>;
+    /// Side: server.
     /// `PathNavigation.getSpeedModifier`: the multiplier the current path
     /// is followed at (1.0 is the mob's normal speed; 0 until a path sets
     /// one). This is not the mob's movement-speed attribute. None for a

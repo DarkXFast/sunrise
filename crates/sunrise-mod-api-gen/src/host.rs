@@ -122,6 +122,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "mob_goals",
     "mob_target_goals",
     "mob_is_done",
+    "mob_can_path_to",
     "mob_navigation_speed",
     "mob_pathfinding_malus",
     "mob_is_aggressive",

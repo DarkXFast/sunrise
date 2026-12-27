@@ -4193,6 +4193,7 @@ server = [
     "MobsBackend::mob_can_float",
     "MobsBackend::mob_can_open_doors",
     "MobsBackend::mob_can_pass_doors",
+    "MobsBackend::mob_can_path_to",
     "MobsBackend::mob_can_pick_up_loot",
     "MobsBackend::mob_goals",
     "MobsBackend::mob_has_restriction",
