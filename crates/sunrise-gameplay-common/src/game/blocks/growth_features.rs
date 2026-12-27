@@ -28,35 +28,31 @@ pub(in crate::game) type Built = (
 pub(in crate::game) static LAST_BUILT: std::sync::Mutex<Option<Built>> =
     std::sync::Mutex::new(None);
 
+/// Let go of the last bundle built, for a preload no world used.
+pub(in crate::game) fn forget_live_features() {
+    *LAST_BUILT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// The feature registry for a world with `overrides`: the cached one when the
 /// last build had the same ones, else a fresh build (which is then cached).
-pub(in crate::game) fn live_features_for(
-    options: &super::Options,
-    pack: &super::PackResources,
+pub fn live_features_for(
+    resources: &std::path::Path,
+    registry: &'static sunrise_world::registry::BlockRegistry,
+    source: &sunrise_assets::resource_source::ResourceSource,
     overrides: &sunrise_world::worldgen::overrides::WorldgenOverrides,
 ) -> std::result::Result<Option<Arc<LiveFeatures>>, String> {
     let mut last = LAST_BUILT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((dir, built_from, features)) = last.as_ref()
-        && *dir == options.resources
+        && *dir == resources
         && built_from == overrides
     {
         return Ok(Some(features.clone()));
     }
-    let built = build_live_features(
-        &options.resources,
-        pack.assets.registry,
-        &pack.data_changes,
-        overrides,
-    )?
-    .map(Arc::new);
+    let built = build_live_features(resources, registry, source, overrides)?.map(Arc::new);
     if let Some(features) = &built {
-        *last = Some((
-            options.resources.clone(),
-            overrides.clone(),
-            features.clone(),
-        ));
+        *last = Some((resources.to_owned(), overrides.clone(), features.clone()));
     }
     Ok(built)
 }
@@ -72,7 +68,8 @@ pub fn install_live_features(
     overrides: &sunrise_world::worldgen::overrides::WorldgenOverrides,
 ) {
     let started = std::time::Instant::now();
-    match live_features_for(options, pack, overrides) {
+    let registry = pack.assets.registry;
+    match live_features_for(&options.resources, registry, &pack.data_changes, overrides) {
         Ok(Some(features)) => {
             res.behaviours().set_live_features(features);
             log::info!("Sunrise: live features ready in {:?}", started.elapsed());
