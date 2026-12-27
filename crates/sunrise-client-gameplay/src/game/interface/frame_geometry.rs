@@ -9,8 +9,11 @@ fn visible_main_hand_source_slot(
     visible_slot: usize,
     selected_slot: usize,
     hand_replaced: bool,
+    visible_generation: u64,
+    current_generation: u64,
 ) -> Option<usize> {
-    (!hand_replaced && visible_slot == selected_slot).then_some(visible_slot)
+    (!hand_replaced && visible_slot == selected_slot && visible_generation == current_generation)
+        .then_some(visible_slot)
 }
 
 #[cfg(test)]
@@ -18,10 +21,12 @@ mod visible_main_hand_source_tests {
     use super::*;
 
     #[test]
-    fn a_replaced_or_different_visible_hand_has_no_selected_slot_provenance() {
-        assert_eq!(visible_main_hand_source_slot(4, 4, false), Some(4));
-        assert_eq!(visible_main_hand_source_slot(4, 4, true), None);
-        assert_eq!(visible_main_hand_source_slot(3, 4, false), None);
+    fn equal_valued_replacement_invalidates_stale_visible_hand_provenance() {
+        assert_eq!(visible_main_hand_source_slot(4, 4, false, 7, 7), Some(4));
+        assert_eq!(visible_main_hand_source_slot(4, 4, true, 7, 7), None);
+        // A value-equal replacement advances the slot generation before the visible snapshot.
+        assert_eq!(visible_main_hand_source_slot(4, 4, false, 7, 8), None);
+        assert_eq!(visible_main_hand_source_slot(3, 4, false, 7, 7), None);
     }
 }
 
@@ -406,6 +411,8 @@ impl crate::game::ClientGame<'_> {
                     visible_slot,
                     lp.common.pl.selected,
                     self.client.hands_replaced[0],
+                    self.client.visible_main_hand_slot_generation,
+                    self.client.main_hand_slot_generation,
                 )
             } else {
                 None

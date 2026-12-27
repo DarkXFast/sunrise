@@ -1715,6 +1715,10 @@ pub struct ClientState {
     /// LocalPlayer (joining, respawning, changing dimension) starts at 0.
     pub sway: sunrise_client::first_person::HandSway,
     pub visible_hands: [(usize, Option<ItemStack>); 2],
+    /// Current and displayed generations of the selected main-hand slot. Server slot updates
+    /// advance the current generation even when the incoming stack is value-equal.
+    pub(in crate::game::client_side) main_hand_slot_generation: u64,
+    pub(in crate::game::client_side) visible_main_hand_slot_generation: u64,
     /// Whether the main and off hand's slots were set to a new stack that
     /// the hand doesn't show yet (`Game::hand_stack_replaced`).
     pub(in crate::game::client_side) hands_replaced: [bool; 2],
@@ -2452,6 +2456,8 @@ impl ClientState {
             heights: Default::default(),
             sway: Default::default(),
             visible_hands: [(0, None), (0, None)],
+            main_hand_slot_generation: 0,
+            visible_main_hand_slot_generation: 0,
             hands_replaced: [false; 2],
             reequip_main_slot: 0,
             hand_strength: Default::default(),
