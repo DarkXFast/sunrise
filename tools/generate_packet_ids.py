@@ -75,7 +75,7 @@ def main(argv=None):
     report = json.loads(args.report.read_text(encoding="utf-8"))
     text = render(report, lab.version_info())
     if args.check:
-        if not args.out.is_file() or args.out.read_bytes() != text.encode("utf-8"):
+        if not args.out.is_file() or args.out.read_text(encoding="utf-8") != text:
             print(f"{args.out} is stale; run python3 tools/generate_packet_ids.py", file=sys.stderr)
             return 1
         return 0
