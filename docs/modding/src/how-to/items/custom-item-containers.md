@@ -100,6 +100,16 @@ if let Some(charge) = stack.shared(&CHARGE) {
 
 A crafting recipe has no `ServerHost`; in `CraftingRecipeKind::remaining_items` use `charge.mutate_in_craft(context, &CHARGE, ..)`. A block entity type keeps the value through placing and breaking with [`ImplicitComponentInput::shared` and `ImplicitComponentOutput::set_shared`](../../concepts/parts/block-entity-types.md#implicit-component-callbacks).
 
+If the Java component type also calls `cacheEncoding()`, add `.cached_encoding(key)`, where `key` names what the Java value's `equals` and `hashCode` compare. A save then writes the form first saved for that key, so a change in place that leaves the key alone is not saved until the entry leaves the cache, as in Java:
+
+```rust,ignore
+ComponentType::new("mymod:engine")
+    .shared_value()
+    .cached_encoding(EncodingKey::Fields(vec!["serial".into()]))
+```
+
+`EncodingKey::Value` compares the whole value, so every change is saved.
+
 Define one shared `BundleConfig` for the container's component id, capacity multiplier (`1` =
 64 normal items, `4` = 256, `8` = 512, etc.), and optional item tag filter:
 

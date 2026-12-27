@@ -1,0 +1,3 @@
+# PACKAGE TEST TARGET daily REASON
+sunrise-gameplay game::server_side::encoder_cache_tests::saves_and_data_reads_of_a_component_that_did_not_opt_in_write_its_value lib daily resources
+sunrise-gameplay game::server_side::encoder_cache_tests::saves_and_data_reads_reuse_the_first_encoding_until_another_world_opens lib daily resources

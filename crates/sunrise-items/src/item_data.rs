@@ -17,6 +17,8 @@ mod wire_patch;
 use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
 use persistence::encode_persistent_components;
+pub mod encoder_cache;
+use encoder_cache::{EncoderCache, keyed_patch};
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
@@ -2678,7 +2680,7 @@ pub fn live_component_patch_matching(
 /// An explicit snapshot of persistable components, including overrides equal to the item's default.
 /// Persistent stacks use [`encode_components`] with the loaded catalog instead.
 pub fn component_snapshot(stack: &ItemStack) -> Option<Tag> {
-    encode_persistent_components(stack, true, &|_| true)
+    encode_persistent_components(stack, true, &|_| true, &raw_template_tag)
 }
 
 /// `ItemStack.getComponents`: the item's prototype with the stack's patch over it.
@@ -2723,7 +2725,7 @@ pub fn encode_extra_components_matching(
     stack: &ItemStack,
     selector: impl Fn(&str) -> bool,
 ) -> Option<Tag> {
-    encode_persistent_components(stack, false, &selector)
+    encode_persistent_components(stack, false, &selector, &raw_template_tag)
 }
 
 fn keep_component_patch_entry(
@@ -2764,8 +2766,14 @@ pub fn component_patch_filter<'a>(
 
 /// The saved `DataComponentPatch.CODEC`, compared against the loaded prototype.
 /// Nested templates retain their raw patches, including redundant entries and removals.
+/// Components registered with `ComponentType::cached_encoding` go through the encoder cache.
 pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
-    let mut components = encode_persistent_components(stack, true, &|_| true)?;
+    let cached = EncoderCache::takes_part();
+    let mut components = if cached {
+        keyed_patch(stack)?
+    } else {
+        component_snapshot(stack)?
+    };
     if let Tag::Compound(entries) = &mut components {
         let keep = component_patch_filter(stack, items);
         entries.retain(|id, _| {
@@ -2778,6 +2786,9 @@ pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Opti
         if entries.is_empty() {
             return None;
         }
+    }
+    if cached {
+        items.encoder_cache().encode_patch(stack, &mut components);
     }
     Some(components)
 }

@@ -6,7 +6,8 @@
 /// [`ComponentType::per_stack_instance_identity`] when the component carries a per-stack
 /// instance identifier that must not prevent stacking or duplicate across split/clone copies.
 /// [`ComponentType::shared_value`] is for a value that copies of a stack share and a mod changes
-/// in place.
+/// in place, and [`ComponentType::cached_encoding`] for one that Java saves through its encoder
+/// cache.
 #[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
 #[non_exhaustive]
 pub struct ComponentType {
@@ -33,6 +34,29 @@ pub struct ComponentType {
     /// - **Equality:** stacks still compare by value, so a newly set value is sent where it
     ///   differs from the last one sent.
     pub shared_value: bool,
+    /// Opt-in `DataComponentType.Builder.cacheEncoding()`, with what its cache compares of a value:
+    /// - **Saving:** saved stacks (inventories, containers, item entities, `/data get`) write the
+    ///   form first saved for an equal key, even after the value has changed. Only a changed key,
+    ///   or the entry's loss, saves the value as it is.
+    /// - **Lifetime:** the cache holds the 512 entries used last, shared with the built-in
+    ///   components that Java caches. It survives `/reload`, starts empty with each world and is
+    ///   never saved.
+    /// - **Scope:** the key decides nothing else. Reads, packets, stacking and slot updates use
+    ///   the value, and so does [`ItemStack::to_nbt`](crate::ItemStack::to_nbt).
+    pub cached_encoding: Option<EncodingKey>,
+}
+
+/// What the encoder cache compares of a component's value: the fields that the Java value's
+/// `equals` and `hashCode` read ([`ComponentType::cached_encoding`]).
+#[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum EncodingKey {
+    /// The whole value, as a Java record compares.
+    Value,
+    /// These fields of a compound value, by their saved names; one that is absent equals only
+    /// another absent one. Values that differ only in other fields share one saved form. A value
+    /// that is no compound is compared whole.
+    Fields(Vec<String>),
 }
 
 impl ComponentType {
@@ -42,6 +66,7 @@ impl ComponentType {
             id: id.into(),
             per_stack_instance_identity: false,
             shared_value: false,
+            cached_encoding: None,
         }
     }
 
@@ -54,6 +79,12 @@ impl ComponentType {
     /// Share this component type's values between copies of a stack.
     pub fn shared_value(mut self) -> Self {
         self.shared_value = true;
+        self
+    }
+
+    /// Save this component type's values through the encoder cache, keyed by `key`.
+    pub fn cached_encoding(mut self, key: EncodingKey) -> Self {
+        self.cached_encoding = Some(key);
         self
     }
 }
