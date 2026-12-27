@@ -1,5 +1,5 @@
-//! Static, unsynced loot function and condition map-codec registries.
-use crate::{Identifier, LootParamsView, LootStackEditor, RandomSource, Tags};
+//! Static, unsynced loot function, condition and slot-source map-codec registries.
+use crate::{Identifier, ItemStack, LootParamsView, LootStackEditor, RandomSource, Tags};
 use std::sync::Arc;
 #[path = "loot_types/owned.rs"]
 pub(crate) mod owned;
@@ -66,4 +66,43 @@ pub trait ModLootCondition: Send + Sync + 'static {
     }
     /// Test this decoded rule using only its context's random source.
     fn test(&self, context: &mut dyn LootTypeContext) -> Result<bool, String>;
+}
+
+/// A map codec in `Registries.SLOT_SOURCE_TYPE`, registered before data loads.
+/// Decodes each slot source JSON object once at load time into a bound [`ModSlotSource`].
+/// The same registration serves loot tables, item modifiers, and execute.
+pub trait ModSlotSourceCodec: Send + Sync + 'static {
+    /// Decode one slot source object once at load/bind time, not resolve time.
+    /// Unknown fields are retained for this codec. A failure refuses the candidate
+    /// generation naming the type; previous loot data stays active.
+    fn decode(&self, data: &serde_json::Value) -> Result<Arc<dyn ModSlotSource>, String>;
+}
+
+/// A decoded, immutable slot source bound to one resource entry.
+/// Shared between rolls and commands; do not retain random state.
+pub trait ModSlotSource: Send + Sync + 'static {
+    /// Parameters this decoded source reads (`LootContextUser.getReferencedContextParams`).
+    /// Missing parameters warn at load and stay absent at runtime.
+    fn referenced_context_params(&self) -> Vec<Identifier> {
+        Vec::new()
+    }
+    /// Answer the addressed stacks in stable order across calls so filter/limit
+    /// composition stays deterministic. Empty means no stacks, not an error.
+    /// Missing entity, position, or other context the source needs answers empty,
+    /// not an error. Unknown network or storage answers empty.
+    fn resolve(&self, context: &dyn SlotSourceContext) -> Result<Vec<Option<ItemStack>>, String>;
+}
+
+/// Facts a bound slot source may read while resolving.
+/// This borrow cannot be retained. Loot params are present on a loot roll and
+/// absent on an execute command that supplies only live entity and position.
+pub trait SlotSourceContext {
+    /// Loot parameters when this resolution is a loot roll; `None` for execute.
+    fn params(&self) -> Option<LootParamsView<'_>>;
+    /// Origin entity id when the caller has one; missing answers empty at resolve.
+    fn entity(&self) -> Option<&str>;
+    /// Origin position when the caller has one; missing answers empty at resolve.
+    fn position(&self) -> Option<(f64, f64, f64)>;
+    /// Authoritative merged tags of this evaluation.
+    fn tags(&self) -> &dyn Tags;
 }

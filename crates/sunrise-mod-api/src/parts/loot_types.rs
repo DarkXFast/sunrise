@@ -10,6 +10,16 @@ const BUILTIN_NEOFORGE_LOOT_CONDITIONS: &[&str] = &[
     "neoforge:can_item_perform_ability",
 ];
 
+/// Vanilla slot source types. Used when the startup snapshot omits `minecraft:slot_source_type`.
+const BUILTIN_SLOT_SOURCE_TYPES: &[&str] = &[
+    "minecraft:group",
+    "minecraft:filtered",
+    "minecraft:limit_slots",
+    "minecraft:slot_range",
+    "minecraft:contents",
+    "minecraft:empty",
+];
+
 impl PartRegistrar {
     fn loot_type_id(&mut self, id: &crate::Identifier, condition: bool) -> Option<String> {
         let id = id.to_string();
@@ -46,6 +56,32 @@ impl PartRegistrar {
         }
         Some(id)
     }
+
+    fn slot_source_type_id(&mut self, id: &crate::Identifier) -> Option<String> {
+        let id = id.to_string();
+        let builtin = BUILTIN_SLOT_SOURCE_TYPES.contains(&id.as_str())
+            || self.has_builtin_entry("minecraft:slot_source_type", &id);
+        if builtin {
+            self.refused.push(format!(
+                "mod {} claimed built-in slot source type {id}",
+                self.mod_id
+            ));
+            return None;
+        }
+        if let Some(previous) = self
+            .slot_source_types
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.owner)
+        {
+            self.refused.push(format!(
+                "slot source type {id} registered by both {previous} and {}",
+                self.mod_id
+            ));
+            return None;
+        }
+        Some(id)
+    }
 }
 impl LootTypesRegistrar for PartRegistrar {
     fn add_loot_function_type(
@@ -75,6 +111,24 @@ impl LootTypesRegistrar for PartRegistrar {
             return;
         };
         self.loot_condition_types.push(LootConditionTypeInfo {
+            id,
+            owner: self.mod_id,
+            callback_owner: mod_vocab::__private::parts_installation::callback_owner_for_index(
+                self.mod_id,
+                self.mod_index,
+            ),
+            codec,
+        });
+    }
+    fn add_slot_source_type(
+        &mut self,
+        id: &crate::Identifier,
+        codec: Arc<dyn crate::ModSlotSourceCodec>,
+    ) {
+        let Some(id) = self.slot_source_type_id(id) else {
+            return;
+        };
+        self.slot_source_types.push(SlotSourceTypeInfo {
             id,
             owner: self.mod_id,
             callback_owner: mod_vocab::__private::parts_installation::callback_owner_for_index(

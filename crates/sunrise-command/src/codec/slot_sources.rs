@@ -62,7 +62,20 @@ fn positive_int(t: &Tag) -> Result<(), String> {
     }
     Ok(())
 }
+fn registered_slot_source(id: &str) -> bool {
+    mod_vocab::__private::slot_source_type_declarations()
+        .iter()
+        .any(|(known, _)| known == id)
+}
+
 fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
+    if let Tag::Compound(map) = t
+        && let Some(name) = get(map, "type").and_then(as_string)
+        && let Some(id) = parse_identifier(&name)
+        && registered_slot_source(&id)
+    {
+        return Ok(());
+    }
     dispatch(t, reg, "minecraft:slot_source_type", &|id, map, t| {
         match id {
             "minecraft:contents" => {

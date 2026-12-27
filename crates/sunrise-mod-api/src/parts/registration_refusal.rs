@@ -146,6 +146,7 @@ impl PartRegistrar {
             loot_modifier_serializers,
             loot_function_types,
             loot_condition_types,
+            slot_source_types,
             dimensions,
             chunk_generators,
             biome_sources,

@@ -1,18 +1,20 @@
-//! Direct, owner-scoped adapters for the two loot map-codec registries.
+//! Direct, owner-scoped adapters for the loot and slot-source map-codec registries.
 use super::api_values::loot_values::{LootParamRows, loot_params, loot_stack_editor};
 #[cfg(test)]
 #[path = "loot_types/tests.rs"]
 mod tests;
 use mod_api::{
-    BlockKey, DamageTypeKey, FluidKey, Identifier, ItemKey, ModLootCondition,
-    ModLootConditionCodec, ModLootFunction, ModLootFunctionCodec, TagKey, TagMembers, Tags,
+    BlockKey, DamageTypeKey, FluidKey, Identifier, ItemKey, ItemStack, ModLootCondition,
+    ModLootConditionCodec, ModLootFunction, ModLootFunctionCodec, ModSlotSource,
+    ModSlotSourceCodec, SlotSourceContext, TagKey, TagMembers, Tags,
 };
 use std::sync::Arc;
 use sunrise_core::fast_hash::FxHashMap;
 use sunrise_world::loot::{
     self,
     access::{
-        LootError, LootParam, LootRegisteredCondition, LootRegisteredFunction, RegisteredCall,
+        LootError, LootParam, LootRegisteredCondition, LootRegisteredFunction,
+        LootRegisteredSlotSource, RegisteredCall, RegisteredSlotCopy, SlotSourceCall,
     },
     bind::{DecodedRule, LootRegistry},
     types::{InvalidBound, RollRandom},
@@ -22,6 +24,7 @@ use sunrise_world::rows::{RegistryRows, RowRegistry, TagMembership};
 fn codecs_from(
     functions: Vec<(String, Arc<dyn ModLootFunctionCodec>)>,
     conditions: Vec<(String, Arc<dyn ModLootConditionCodec>)>,
+    slot_sources: Vec<(String, Arc<dyn ModSlotSourceCodec>)>,
 ) -> Codecs {
     Codecs {
         functions: functions
@@ -38,12 +41,20 @@ fn codecs_from(
                     )
             })
             .collect(),
+        slot_sources: slot_sources
+            .into_iter()
+            .filter(|(id, _)| loot::kinds::SlotSourceKind::from_id(id).is_none())
+            .collect(),
     }
 }
 
 fn codecs() -> Codecs {
     let (functions, conditions) = mod_api::__private::loot_type_declarations();
-    codecs_from(functions, conditions)
+    codecs_from(
+        functions,
+        conditions,
+        mod_api::__private::slot_source_type_declarations(),
+    )
 }
 
 /// The same codec table for a K-P1 `LootGeneration::bind`, whose rules run over loot facts and the selected stream.
@@ -54,11 +65,13 @@ pub fn registry() -> Arc<dyn LootRegistry> {
 /// Returns `None` when no non-vanilla mod loot codecs are registered, avoiding map and `Arc` allocations.
 pub fn optional_registry() -> Option<Arc<dyn LootRegistry>> {
     let (functions, conditions) = mod_api::__private::loot_type_declarations();
-    if functions.is_empty() && conditions.is_empty() {
+    let slot_sources = mod_api::__private::slot_source_type_declarations();
+    if functions.is_empty() && conditions.is_empty() && slot_sources.is_empty() {
         return None;
     }
-    let codecs = codecs_from(functions, conditions);
-    if codecs.functions.is_empty() && codecs.conditions.is_empty() {
+    let codecs = codecs_from(functions, conditions, slot_sources);
+    if codecs.functions.is_empty() && codecs.conditions.is_empty() && codecs.slot_sources.is_empty()
+    {
         return None;
     }
     Some(Arc::new(codecs))
@@ -67,6 +80,7 @@ pub fn optional_registry() -> Option<Arc<dyn LootRegistry>> {
 struct Codecs {
     functions: FxHashMap<String, Arc<dyn ModLootFunctionCodec>>, // LOOKUP
     conditions: FxHashMap<String, Arc<dyn ModLootConditionCodec>>, // LOOKUP
+    slot_sources: FxHashMap<String, Arc<dyn ModSlotSourceCodec>>, // LOOKUP
 }
 impl Codecs {
     fn contains(&self, kind: &str, function: bool) -> bool {
@@ -103,6 +117,17 @@ impl Codecs {
             .ok_or_else(|| format!("unknown loot condition type {kind}"))?;
         codec.decode(data)
     }
+    fn slot_source(
+        &self,
+        kind: &str,
+        data: &serde_json::Value,
+    ) -> Result<Arc<dyn ModSlotSource>, String> {
+        let codec = self
+            .slot_sources
+            .get(kind)
+            .ok_or_else(|| format!("unknown slot source type {kind}"))?;
+        codec.decode(data)
+    }
 }
 impl LootRegistry for Codecs {
     fn contains(&self, kind: &str, function: bool) -> bool {
@@ -136,6 +161,83 @@ impl LootRegistry for Codecs {
             rule: Arc::new(FactsCondition { rule }),
             referenced_params: referenced(&params),
         })
+    }
+    fn contains_slot_source(&self, kind: &str) -> bool {
+        self.slot_sources.contains_key(kind)
+    }
+    fn decode_slot_source(
+        &self,
+        kind: &str,
+        data: &serde_json::Value,
+    ) -> Result<DecodedRule<dyn LootRegisteredSlotSource>, String> {
+        let rule = self.slot_source(kind, data)?;
+        let params = rule.referenced_context_params();
+        known_params(&params)?;
+        Ok(DecodedRule {
+            rule: Arc::new(FactsSlotSource { rule }),
+            referenced_params: referenced(&params),
+        })
+    }
+}
+
+/// A registered slot source run over K-P1 facts.
+/// Execute still addresses live [`sunrise_world`] slots; this bridge serves loot rolls.
+struct FactsSlotSource {
+    rule: Arc<dyn ModSlotSource>,
+}
+impl LootRegisteredSlotSource for FactsSlotSource {
+    fn provide(
+        &self,
+        call: SlotSourceCall<'_>,
+    ) -> Result<Vec<Option<RegisteredSlotCopy>>, LootError> {
+        let parts = LootParamRows::new(call.facts, call.rows, call.reads)?;
+        let context = SlotFactsContext {
+            parts: &parts,
+            facts: call.facts,
+            rows: call.rows,
+            tags: RowTags(call.rows),
+        };
+        let stacks = self.rule.resolve(&context).map_err(LootError::Registered)?;
+        stacks
+            .into_iter()
+            .map(|slot| slot.map(slot_copy).transpose())
+            .collect()
+    }
+}
+
+fn slot_copy(stack: ItemStack) -> Result<RegisteredSlotCopy, LootError> {
+    let item = mod_api::__private::item_key_id(stack.item())
+        .ok_or_else(|| LootError::Registered("slot source named an unknown item".into()))?;
+    Ok(RegisteredSlotCopy {
+        item: item.to_owned(),
+        count: stack.count() as i32,
+        damage: stack.damage() as i32,
+    })
+}
+
+struct SlotFactsContext<'c> {
+    parts: &'c LootParamRows<'c>,
+    facts: &'c loot::access::LootFacts<'c>,
+    rows: &'c dyn loot::access::LootRegistries,
+    tags: RowTags<'c>,
+}
+impl SlotSourceContext for SlotFactsContext<'_> {
+    fn params(&self) -> Option<mod_api::LootParamsView<'_>> {
+        Some(loot_params(self.parts))
+    }
+    fn entity(&self) -> Option<&str> {
+        let this = self.facts.this.as_ref()?;
+        self.rows
+            .id_of(sunrise_world::rows::RowRegistry::ENTITY_TYPE, this.row.0)
+            .map(Identifier::as_str)
+    }
+    fn position(&self) -> Option<(f64, f64, f64)> {
+        self.facts
+            .origin
+            .map(|origin| (origin.x, origin.y, origin.z))
+    }
+    fn tags(&self) -> &dyn Tags {
+        &self.tags
     }
 }
 
@@ -906,5 +1008,449 @@ mod registered_facts_tests {
             RandomSource::next_long(&mut random),
             RandomSource::next_long(&mut LegacyRandom::new(5))
         );
+    }
+}
+
+#[cfg(test)]
+mod slot_source_bridge_tests {
+    use super::*;
+    use mod_api::{
+        Hooks, Identifier, ItemStack, ModEntry, ModSlotSource, ModSlotSourceCodec, Registrar,
+        RegistrationContext, SlotSourceContext,
+    };
+    use serde_json::json;
+    use std::sync::Arc;
+    use sunrise_core::{geometry::Vec3, position::BlockPos, random::LegacyRandom};
+    use sunrise_game_data::tags::{RegistrySource, TagGeneration, TagSources};
+    use sunrise_items::{
+        items::Items,
+        loot_caps::{ItemCaps, ItemRegistries},
+    };
+    use sunrise_world::loot::{
+        access::{
+            BlockFacts, BlockPropertyKind, ClockLayout, ClockValues, EnvAttr, EnvValue,
+            HolderSetRef, LevelFacts, LootBlockDefinition, LootEffects, LootEntityFacts,
+            LootEntityReads, LootError, LootFacts, LootLevelReads, LootOps, LootStreams, MapId,
+            MapSpec, ParamSet, SlotSourceCall, WeatherFacts,
+        },
+        bind::{GenerationSources, LootGeneration, LootRegistry, NamedFamily, NamedValues},
+        eval::roll_root,
+        kinds::RegistryKind,
+    };
+    use sunrise_world::rows::{BlockRow, RegistryRows, RowRegistry};
+
+    struct NetworkCodec;
+    struct NetworkSource {
+        network: String,
+    }
+    impl ModSlotSourceCodec for NetworkCodec {
+        fn decode(&self, data: &serde_json::Value) -> Result<Arc<dyn ModSlotSource>, String> {
+            let network = data["network"]
+                .as_str()
+                .ok_or_else(|| "missing network".to_owned())?
+                .to_owned();
+            Ok(Arc::new(NetworkSource { network }))
+        }
+    }
+    impl ModSlotSource for NetworkSource {
+        fn resolve(
+            &self,
+            context: &dyn SlotSourceContext,
+        ) -> Result<Vec<Option<ItemStack>>, String> {
+            if context.entity().is_none() || context.position().is_none() {
+                return Ok(Vec::new());
+            }
+            if self.network != "main" {
+                return Ok(Vec::new());
+            }
+            let key = mod_api::__private::item_key("minecraft:stick")
+                .ok_or_else(|| "stick is not resolved".to_owned())?;
+            Ok(vec![ItemStack::new(key, 2), None, ItemStack::new(key, 1)])
+        }
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for NetworkCodec {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            r.item_key("minecraft:stick");
+            r.register_slot_source_type(
+                &Identifier::parse("example:network_slot").unwrap(),
+                NetworkCodec,
+            );
+        }
+    }
+
+    struct NoBlock(Identifier);
+    impl LootBlockDefinition for NoBlock {
+        fn id(&self) -> &Identifier {
+            &self.0
+        }
+        fn property(&self, _: &str) -> Option<BlockPropertyKind<'_>> {
+            None
+        }
+    }
+    struct Reads {
+        clocks: ClockValues,
+        level: Identifier,
+        block: NoBlock,
+    }
+    impl Reads {
+        fn new() -> Self {
+            let layout = ClockLayout::builtin();
+            let totals: Arc<[i64]> = layout.ids().map(|_| 0).collect();
+            Self {
+                clocks: ClockValues::new(layout, totals).unwrap(),
+                level: Identifier::parse("test:level").unwrap(),
+                block: NoBlock(Identifier::parse("minecraft:air").unwrap()),
+            }
+        }
+    }
+    impl LootLevelReads for Reads {
+        fn level(&self) -> LevelFacts<'_> {
+            LevelFacts {
+                id: &self.level,
+                game_time: 0,
+                day_time: 0,
+            }
+        }
+        fn clocks(&self) -> &ClockValues {
+            &self.clocks
+        }
+        fn weather(&self) -> WeatherFacts {
+            WeatherFacts {
+                raining: false,
+                thundering: false,
+            }
+        }
+        fn block(&self, _: BlockPos) -> BlockFacts<'_> {
+            BlockFacts {
+                block: BlockRow(0),
+                properties: &[],
+                definition: &self.block,
+                entity: None,
+            }
+        }
+        fn biome_in(&self, _: BlockPos, _: HolderSetRef) -> bool {
+            false
+        }
+        fn env(&self, _: EnvAttr, _: Vec3) -> EnvValue {
+            EnvValue::Bool(false)
+        }
+        fn storage(&self, _: &Identifier) -> Option<&dyn sunrise_world::loot::access::LootNbtRead> {
+            None
+        }
+        fn score(&self, _: &str, _: &str) -> Option<i32> {
+            None
+        }
+    }
+    struct NoEffects;
+    impl LootEffects for NoEffects {
+        fn nearest_structure(
+            &mut self,
+            _: HolderSetRef,
+            _: BlockPos,
+            _: i32,
+            _: bool,
+        ) -> Option<BlockPos> {
+            None
+        }
+        fn create_map(&mut self, _: MapSpec) -> Result<MapId, LootError> {
+            Err(LootError::Effect("no maps".into()))
+        }
+    }
+    struct Beast;
+    impl LootEntityReads for Beast {
+        fn kind_facts(&self) -> sunrise_world::loot::access::EntityKindFacts<'_> {
+            Default::default()
+        }
+        fn equipment(
+            &self,
+            _: sunrise_core::equipment_slot::EquipmentSlot,
+        ) -> Option<&dyn sunrise_world::loot::LootStackAccess> {
+            None
+        }
+        fn effects(&self) -> &dyn sunrise_world::loot::access::LootEffectsRead {
+            &Quiet
+        }
+        fn vehicle(&self) -> Option<LootEntityFacts<'_>> {
+            None
+        }
+        fn passenger(&self) -> Option<LootEntityFacts<'_>> {
+            None
+        }
+        fn targeted(&self) -> Option<LootEntityFacts<'_>> {
+            None
+        }
+        fn nbt(&self) -> Option<&dyn sunrise_world::loot::access::LootNbtRead> {
+            None
+        }
+        fn slots(
+            &self,
+            _: sunrise_world::loot::access::SlotRange,
+        ) -> &dyn sunrise_world::loot::access::LootSlotSource {
+            &Quiet
+        }
+        fn team(&self) -> Option<&str> {
+            None
+        }
+        fn score(&self, _: &str) -> Option<i32> {
+            None
+        }
+    }
+    struct Quiet;
+    impl sunrise_world::loot::access::LootEffectsRead for Quiet {
+        fn effect(&self, _: &Identifier) -> Option<sunrise_world::loot::access::EffectFacts> {
+            None
+        }
+    }
+    impl sunrise_world::loot::access::LootSlotSource for Quiet {
+        fn stack(&self, _: i32) -> Option<&dyn sunrise_world::loot::LootStackAccess> {
+            None
+        }
+    }
+
+    fn ids(names: &[&str]) -> Vec<Identifier> {
+        names
+            .iter()
+            .map(|name| Identifier::parse(name).unwrap())
+            .collect()
+    }
+    fn generation() -> TagGeneration {
+        let entities = ["test:machine"];
+        let items = ["minecraft:stick"];
+        let rows = [
+            (RowRegistry::ENTITY_TYPE, &entities[..]),
+            (RowRegistry::ITEM, &items[..]),
+        ]
+        .into_iter()
+        .flat_map(|(registry, names)| {
+            names
+                .iter()
+                .enumerate()
+                .map(move |(row, name)| (registry, *name, row as u32))
+        });
+        let source = |names: &[&str]| RegistrySource {
+            ids: ids(names),
+            tags: Vec::new(),
+        };
+        TagGeneration::bind_with_rows(
+            rows,
+            &TagSources {
+                entity_type: source(&entities),
+                item: source(&items),
+                ..TagSources::default()
+            },
+        )
+    }
+    struct Sources<'a> {
+        rows: &'a TagGeneration,
+        rules: Arc<dyn LootRegistry>,
+    }
+    impl GenerationSources for Sources<'_> {
+        fn rows(&self) -> &dyn RegistryRows {
+            self.rows
+        }
+        fn has_entry(&self, _: RegistryKind, _: &Identifier) -> bool {
+            false
+        }
+        fn has_tag(&self, _: RegistryKind, _: &Identifier) -> bool {
+            false
+        }
+        fn has_row_tag(&self, _: RowRegistry, _: &Identifier) -> bool {
+            false
+        }
+        fn has_param_set(&self, _: &Identifier) -> bool {
+            false
+        }
+        fn registered(&self) -> Option<&dyn LootRegistry> {
+            Some(&*self.rules)
+        }
+    }
+
+    fn facts<'a>(beast: &'a Beast, present: bool) -> LootFacts<'a> {
+        LootFacts {
+            set: ParamSet::default(),
+            origin: present.then_some(Vec3::new(1.0, 2.0, 3.0)),
+            this: present.then_some(LootEntityFacts {
+                row: sunrise_world::rows::EntityTypeRow(0),
+                uuid: [0; 4],
+                pos: Vec3::new(1.0, 2.0, 3.0),
+                flags: Default::default(),
+                lazy: beast,
+            }),
+            interacting: None,
+            attacker: None,
+            direct_attacker: None,
+            last_damage_player: None,
+            damage: None,
+            tool: None,
+            explosion_radius: None,
+            block: None,
+            enchantment_level: None,
+            luck: 0.0,
+            target: None,
+            tool_extra: None,
+            enchantment_active: None,
+            container: None,
+        }
+    }
+
+    fn with_network<R>(f: impl FnOnce() -> R) -> R {
+        let mut out = None;
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new("example", Box::new(NetworkCodec))].into(),
+            || {
+                mod_platform::__private::part_tests::install_parts_fixture(
+                    mod_api::__private::mods(),
+                )
+                .unwrap();
+                mod_api::__private::resolve_items(["minecraft:stick"]).unwrap();
+                out = Some(f());
+            },
+        );
+        out.unwrap()
+    }
+
+    fn copies(network: &str, present: bool) -> Vec<Option<(String, i32)>> {
+        let decoded = registry()
+            .decode_slot_source(
+                "example:network_slot",
+                &json!({"type":"example:network_slot","network":network}),
+            )
+            .unwrap();
+        let generation = generation();
+        let registries = ItemRegistries::bind(&generation);
+        let reads = Reads::new();
+        let beast = Beast;
+        let facts = facts(&beast, present);
+        decoded
+            .rule
+            .provide(SlotSourceCall {
+                facts: &facts,
+                rows: &registries,
+                reads: &reads,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|slot| slot.map(|copy| (copy.item, copy.count)))
+            .collect()
+    }
+
+    #[test]
+    fn a_registered_slot_source_decodes_and_resolves_in_stable_order_twice() {
+        with_network(|| {
+            let first = copies("main", true);
+            let second = copies("main", true);
+            assert_eq!(
+                first,
+                vec![
+                    Some(("minecraft:stick".into(), 2)),
+                    None,
+                    Some(("minecraft:stick".into(), 1)),
+                ]
+            );
+            assert_eq!(first, second);
+        });
+    }
+
+    #[test]
+    fn missing_slot_source_context_and_unknown_network_answer_empty() {
+        with_network(|| {
+            assert!(copies("main", false).is_empty());
+            assert!(copies("missing", true).is_empty());
+        });
+    }
+
+    #[test]
+    fn nested_limit_keeps_registered_slot_source_order() {
+        with_network(|| {
+            let generation = generation();
+            let registries = ItemRegistries::bind(&generation);
+            let items = Items::for_tests(Default::default());
+            let caps = ItemCaps::new(&items, &registries);
+            let id = Identifier::parse("example:table").unwrap();
+            let mut named = NamedValues::default();
+            named.insert(
+                NamedFamily::Table,
+                &id,
+                json!({"pools":[{"rolls":1,"entries":[{
+                    "type":"minecraft:slots",
+                    "slot_source":{
+                        "type":"minecraft:limit_slots",
+                        "limit":2,
+                        "slot_source":{"type":"example:network_slot","network":"main"}
+                    }
+                }]}]}),
+            );
+            let loot = LootGeneration::bind(
+                &named,
+                &Sources {
+                    rows: &generation,
+                    rules: registry(),
+                },
+            )
+            .unwrap();
+            let reads = Reads::new();
+            let mut effects = NoEffects;
+            let mut random = LegacyRandom::new(1);
+            let beast = Beast;
+            let facts = facts(&beast, true);
+            let stacks = roll_root(
+                &loot,
+                loot.table_id(&id).unwrap(),
+                LootStreams::Given(&mut random),
+                LootOps {
+                    facts: &facts,
+                    reads: &reads,
+                    items: &caps,
+                    dynamic: None,
+                    effects: &mut effects,
+                },
+            )
+            .unwrap()
+            .stacks;
+            let counts: Vec<u32> = stacks.iter().map(|stack| stack.count).collect();
+            assert_eq!(counts, vec![2]);
+        });
+    }
+
+    #[test]
+    fn unknown_slot_source_type_refuses_bind_naming_the_type() {
+        with_network(|| {
+            let generation = generation();
+            let mut named = NamedValues::default();
+            named.insert(
+                NamedFamily::SlotSource,
+                &Identifier::parse("example:missing").unwrap(),
+                json!({"type":"example:missing"}),
+            );
+            let err = LootGeneration::bind(
+                &named,
+                &Sources {
+                    rows: &generation,
+                    rules: registry(),
+                },
+            )
+            .err()
+            .expect("unknown slot source type should refuse bind");
+            let text = err.to_string();
+            assert!(text.contains("example:missing"), "{text}");
+        });
+    }
+
+    #[test]
+    fn decode_error_refuses_naming_the_slot_source_type() {
+        with_network(|| {
+            let err = registry()
+                .decode_slot_source(
+                    "example:network_slot",
+                    &json!({"type":"example:network_slot"}),
+                )
+                .err()
+                .expect("decode error should refuse naming the slot source type");
+            assert!(
+                err.contains("missing network") || err.contains("example"),
+                "{err}"
+            );
+        });
     }
 }

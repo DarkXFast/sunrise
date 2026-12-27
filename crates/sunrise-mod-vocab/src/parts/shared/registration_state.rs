@@ -83,6 +83,7 @@ pub(crate) struct Installed {
         Vec<crate::parts::loot_modifiers::LootModifierSerializerInfo>,
     pub(crate) loot_function_types: Vec<crate::parts::loot_types::LootFunctionTypeInfo>,
     pub(crate) loot_condition_types: Vec<crate::parts::loot_types::LootConditionTypeInfo>,
+    pub(crate) slot_source_types: Vec<crate::parts::loot_types::SlotSourceTypeInfo>,
     pub(crate) dimensions: Vec<crate::world::dimension::DimensionInfo>,
     /// The world clocks the mods registered, as `namespace:path` ids.
     pub(crate) world_clocks: Vec<Box<str>>,

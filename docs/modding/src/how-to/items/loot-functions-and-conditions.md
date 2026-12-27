@@ -281,6 +281,29 @@ UTF-16 payloads are retained. Both evaluators use the same path parser and merge
 implementation. Like `set` and `insert`, append and merge refuse writes beyond
 the existing 512-level NBT budget before creating any target parents.
 
+## Slot sources
+
+Register a map codec once in the static `SLOT_SOURCE_TYPE` registry. The same
+registration serves loot tables, item modifiers, and execute:
+
+```rust,ignore
+fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+    r.register_slot_source_type(&Identifier::parse("example:network_slot").unwrap(), NetworkSlot);
+}
+```
+
+Duplicates refuse registration, naming both owners, and built-in vanilla slot
+source types cannot be replaced. The data form is an object with `type` and the
+codec's own fields. `decode` runs once at load/bind time into an immutable bound
+`ModSlotSource`. `resolve` answers the addressed stacks in stable order; empty
+means no stacks, not an error. Missing entity or position answers empty.
+
+Loot bind and slot-source validation accept a registered type and refuse an
+unknown one, naming it. A bound source nested in vanilla `group`, `filtered` or
+`limit_slots` keeps that vanilla order. Execute still addresses live slots, so a
+registered source that only answers stacks is not yet a write target for
+`/execute` or `/item`. Command admission accepts a registered type id.
+
 ## Container loot
 
 To inspect or edit rolled container loot after table-load changes and before shuffle, splitting and placement,

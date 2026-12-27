@@ -580,6 +580,16 @@ impl<'a> LootItems for ItemCaps<'a> {
     }
 
     /// A fresh candidate carrying everything the view reads.
+    fn from_slot_copy(
+        &self,
+        copy: &sunrise_world::loot::access::RegisteredSlotCopy,
+    ) -> Result<LootCandidate, LootError> {
+        let mut candidate = LootCandidate::from_item(copy.item.as_str(), copy.count);
+        candidate.set_damage(copy.damage);
+        Ok(candidate)
+    }
+
+    /// A fresh candidate carrying everything the view reads.
     fn from_view(&self, view: &dyn LootStackAccess) -> Result<LootCandidate, LootError> {
         let mut c = LootCandidate::from_item(view.item_id(), view.count());
         c.set_components(view.components().to_vec());
