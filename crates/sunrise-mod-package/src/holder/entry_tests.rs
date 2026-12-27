@@ -116,6 +116,15 @@ fn launch_roots_resolve_symlinked_ancestors_for_publish_and_acquire() {
 }
 #[cfg(unix)]
 #[test]
+fn launch_roots_refuse_symlinked_selected_root() {
+    let (root, reference, _file, mut context) = fixture();
+    let selected = root.path().join("selected");
+    std::os::unix::fs::symlink(&context.game_dir, &selected).unwrap();
+    context.game_dir = selected;
+    assert!(reference.acquire(&context).is_err());
+}
+#[cfg(unix)]
+#[test]
 #[ignore = "daily"]
 fn every_fresh_lease_and_retained_metadata_fd_survives_closed_stdio() {
     use std::os::fd::AsRawFd;

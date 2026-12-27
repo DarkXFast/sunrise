@@ -34,12 +34,24 @@ fn roots(context: &ModSelectionContext) -> io::Result<[[u64; 2]; 2]> {
                 ),
             ));
         }
-        let canonical = path.canonicalize().map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("resolve launch directory {}: {error}", path.display()),
-            )
-        })?;
+        let resolve = |path: &Path| {
+            path.canonicalize().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("resolve launch directory {}: {error}", path.display()),
+                )
+            })
+        };
+        let canonical = match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => resolve(parent)?.join(name),
+            (None, None) => resolve(path)?,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "launch directory has no parent or final component",
+                ));
+            }
+        };
         let directory = open_directory(&canonical).map_err(|error| {
             let error = lease_error(error);
             io::Error::new(
