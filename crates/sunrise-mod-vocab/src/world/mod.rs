@@ -1,6 +1,7 @@
 //! Levels, chunks, dimensions, spawning, fluids as world state and the vocabulary the world speaks.
 
 pub(crate) mod advancement_progress;
+pub(crate) mod block_state_provider_type;
 pub(crate) mod placement_modifier;
 pub(crate) mod pool_element;
 pub(crate) mod scoreboard;

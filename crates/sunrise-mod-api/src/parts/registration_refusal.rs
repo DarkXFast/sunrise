@@ -143,6 +143,7 @@ impl PartRegistrar {
             pos_rule_test_types,
             feature_types,
             placement_modifier_types,
+            block_state_provider_types,
             loot_modifier_serializers,
             loot_function_types,
             loot_condition_types,
