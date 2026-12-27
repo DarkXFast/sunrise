@@ -295,7 +295,9 @@ mod tests {
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect();
+        assert_eq!(&data[12..64], &[0.0; 52], "Globals and Projection padding");
         let projection = Mat4::from_cols_slice(&data[64..80]);
+        assert_eq!(&data[80..128], &[0.0; 48], "Projection padding");
         let model_view = Mat4::from_cols_slice(&data[128..144]);
         assert_eq!(&data[160..164], &[1.0; 4], "ColorModulator");
         let shrink = 1.0 - 1.0 / 256.0;
