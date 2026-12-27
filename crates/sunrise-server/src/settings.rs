@@ -439,6 +439,9 @@ mod tests {
             assert!(crate::HELP.contains(name), "help omits live setting {name}");
         }
 
+        assert!(crate::HELP.contains(
+            "a running server applies difficulty, default game mode, whitelist, the message of the day and\n              player limit at once; backup and update settings are live through the supervisor."
+        ));
         assert!(
             live_line("server", "view_distance", &toml::Value::Integer(8)).is_none(),
             "view distance is restart-only"
