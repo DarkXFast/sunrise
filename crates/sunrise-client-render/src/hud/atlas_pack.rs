@@ -397,7 +397,7 @@ impl HudAtlas {
         }
         images.push(("sunrise/white".into(), 4, 4, vec![255; 64]));
         images.push((MISSING_GLYPH_SPRITE.into(), 5, 8, missing_glyph_rgba()));
-        for image in crate::mark_sprite::image() {
+        for image in crate::mark_sprite::image().chain(crate::creative_page_sprites::images()) {
             if !images.iter().any(|i| i.0 == image.0) {
                 images.push(image);
             }

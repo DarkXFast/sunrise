@@ -21,6 +21,17 @@ impl crate::game::ClientGame<'_> {
         let creative = self.client.screen == Screen::Creative;
         let search = creative && self.client.creative_screen.0.tab().search;
         self.client.creative_ignore_text = false;
+        // Fabric turns the page before any other key handling, the search box's included.
+        if creative && !self.mod_browser_typing() {
+            let step = match raw {
+                KeyCode::PageUp => Some(-1),
+                KeyCode::PageDown => Some(1),
+                _ => None,
+            };
+            if step.is_some_and(|step| self.turn_creative_page(step)) {
+                return Ok(true);
+            }
+        }
         let binding = sunrise_client::keybinds::key_name(raw);
         let chat = binding == Some(self.client.settings.keys.get("key.chat"));
         if creative
