@@ -30,6 +30,7 @@ impl crate::game::ServerGame<'_> {
         ctx: &Context,
     ) -> R<i32> {
         let keep_empty = ctx.literals.iter().any(|literal| literal == "replace");
+        let tool_is_named = ctx.get("tool").is_some() || ctx.has("mainhand") || ctx.has("offhand");
         // The drops.
         let (drops, table): (Vec<ItemStack>, Option<String>) = match id {
             "loot.loot" | "loot.fish" => {
@@ -65,7 +66,7 @@ impl crate::game::ServerGame<'_> {
                         .ok_or_else(|| err("argument.resource_or_id.failed_to_parse", &[&table]))?;
                     (&*named, table_id)
                 };
-                let held = if fishing {
+                let held = if fishing && tool_is_named {
                     self.tool_stack(lp, ctx)?
                 } else {
                     None
@@ -173,7 +174,11 @@ impl crate::game::ServerGame<'_> {
                 else {
                     return Err(err("commands.drop.no_loot_table.block", &[&name]));
                 };
-                let tool = self.tool_stack(lp, ctx)?;
+                let tool = if tool_is_named {
+                    self.tool_stack(lp, ctx)?
+                } else {
+                    None
+                };
                 let key = (p[0], p[1], p[2]);
                 let recorded = if !lp.common.lv.world.block_entities.contains_key(&key)
                     && let Some(saved) = self.block_entity_nbt(lp, p)
