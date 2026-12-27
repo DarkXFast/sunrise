@@ -178,7 +178,7 @@ pub struct ServerLevel {
     pub chunk_ticking: ChunkTickingLevelState,
     /// Entity portal processes and cooldowns belong to this level's entities.
     pub portal_states: PortalLevelState,
-    pub hoppers: HashMap<(i32, i32, i32), HopperState>,
+    pub hoppers: sunrise_core::fast_hash::FxHashMap<(i32, i32, i32), HopperState>, // LOOKUP
     pub(in crate::game::server_side) lectern_pulses: Vec<((i32, i32, i32), i32)>,
     pub lid_openers: HashMap<(i32, i32, i32), i32>,
     pub(in crate::game::server_side) lid_opener_entities:
@@ -2637,7 +2637,7 @@ fn new_level_record(
     let tick_chunks = Default::default();
     let chunk_ticking = Default::default();
     let portal_states = Default::default();
-    let hoppers = HashMap::new();
+    let hoppers = sunrise_core::fast_hash::FxHashMap::default(); // LOOKUP
     let persist = Default::default();
     let lid_openers = HashMap::new();
     let lid_opener_entities = Default::default();

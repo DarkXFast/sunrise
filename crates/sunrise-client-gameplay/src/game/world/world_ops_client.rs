@@ -206,7 +206,7 @@ impl crate::game::ClientGame<'_> {
         let side = client_game_side!(lp; self, self.client_side_meta(&lp.common, &lp.pl));
 
         let mut scratch_gateways = Default::default();
-        let mut scratch_hoppers = HashMap::new();
+        let mut scratch_hoppers = sunrise_core::fast_hash::FxHashMap::default(); // LOOKUP
         let mut scratch_rand_sequences =
             sunrise_items::random_sequences::RandomSequences::default();
         let mut client_spill = sunrise_gameplay_common::game::spill_common::Spill::default();
