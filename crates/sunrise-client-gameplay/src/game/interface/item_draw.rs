@@ -643,7 +643,7 @@ impl<'g> crate::game::ClientGame<'g> {
     ) -> OwnerState {
         self.player_owner_with_source_slot(lp, stack, None)
     }
-    fn player_owner_with_source_slot(
+    pub(in crate::game::client_side) fn player_owner_with_source_slot(
         &self,
         lp: &crate::game::ClientTurn,
         stack: Option<&ItemStack>,
@@ -1811,6 +1811,12 @@ pub(in crate::game) mod tests {
             Some(&selected),
             Some(&cloned_from_selected_slot),
             Some(4),
+            4,
+        ));
+        assert!(!is_selected_stack(
+            Some(&selected),
+            Some(&cloned_from_selected_slot),
+            None,
             4,
         ));
         assert!(!is_selected_stack(

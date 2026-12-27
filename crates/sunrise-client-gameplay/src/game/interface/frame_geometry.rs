@@ -5,6 +5,26 @@ use sunrise_client::{gfx::CelestialBody, mobs::ModelNormals};
 use sunrise_gameplay_common::game::maps::map_id;
 use sunrise_gameplay_common::game::native_hooks::camera_math::hand_pose_matrix;
 
+fn visible_main_hand_source_slot(
+    visible_slot: usize,
+    selected_slot: usize,
+    hand_replaced: bool,
+) -> Option<usize> {
+    (!hand_replaced && visible_slot == selected_slot).then_some(visible_slot)
+}
+
+#[cfg(test)]
+mod visible_main_hand_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_or_different_visible_hand_has_no_selected_slot_provenance() {
+        assert_eq!(visible_main_hand_source_slot(4, 4, false), Some(4));
+        assert_eq!(visible_main_hand_source_slot(4, 4, true), None);
+        assert_eq!(visible_main_hand_source_slot(3, 4, false), None);
+    }
+}
+
 impl crate::game::ClientGame<'_> {
     /// Stored local and remote display positions, keeping the furthest stage on each cell.
     pub fn crack_stages(&self) -> Vec<([i32; 3], u32)> {
@@ -277,8 +297,8 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .is_some_and(|p| p.auto_spin_attack_ticks > 0);
         let items = self.visible_hand_items();
-        let off_hand_empty = items[1].is_none();
-        for (i, (hand, item)) in Hand::BOTH.into_iter().zip(items).enumerate() {
+        let off_hand_empty = items[1].1.is_none();
+        for (i, (hand, (visible_slot, item))) in Hand::BOTH.into_iter().zip(items).enumerate() {
             if !shown[i] {
                 continue;
             }
@@ -381,7 +401,16 @@ impl crate::game::ClientGame<'_> {
                 }
                 continue;
             }
-            let mut owner = self.player_owner(lp, Some(&stack));
+            let source_slot = if hand == Hand::Main {
+                visible_main_hand_source_slot(
+                    visible_slot,
+                    lp.common.pl.selected,
+                    self.client.hands_replaced[0],
+                )
+            } else {
+                None
+            };
+            let mut owner = self.player_owner_with_source_slot(lp, Some(&stack), source_slot);
             owner.entity_id = u32::try_from(self.own_entity_id(lp)).ok();
             // The other hand may hold an equal stack: only the used
             // hand's item is in use, only the main hand's selected.

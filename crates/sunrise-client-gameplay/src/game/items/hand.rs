@@ -661,11 +661,19 @@ impl crate::game::ClientGame<'_> {
             using,
         )
     }
-    /// The visible main- and off-hand items.
-    pub(in crate::game::client_side) fn visible_hand_items(&self) -> [Option<ItemStack>; 2] {
+    /// The visible main- and off-hand slot provenance and items.
+    pub(in crate::game::client_side) fn visible_hand_items(
+        &self,
+    ) -> [(usize, Option<ItemStack>); 2] {
         [
-            self.client.visible_hands[0].1.clone(),
-            self.client.visible_hands[1].1.clone(),
+            (
+                self.client.visible_hands[0].0,
+                self.client.visible_hands[0].1.clone(),
+            ),
+            (
+                self.client.visible_hands[1].0,
+                self.client.visible_hands[1].1.clone(),
+            ),
         ]
     }
 }
