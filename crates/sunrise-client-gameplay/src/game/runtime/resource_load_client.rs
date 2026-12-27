@@ -98,12 +98,9 @@ impl CorePresentation for ClientCorePresentation {
         })
         .map_err(|e| e.to_string())
     }
-    fn visibility(
-        root: &Path,
-        registry: &'static BlockRegistry,
-    ) -> std::result::Result<FaceVisibility, String> {
+    fn visibility(root: &Path, assets: &Assets) -> std::result::Result<FaceVisibility, String> {
         startup::time("core.visibility", || {
-            models::load_visibility(root, registry)
+            models::load_visibility_with_tags(root, assets.registry, &assets.block_tags)
         })
         .map_err(|e| e.to_string())
     }

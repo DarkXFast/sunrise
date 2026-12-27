@@ -12,12 +12,7 @@ use crate::{
     Result, assets::Assets, collisions::SceneCollisions, living_attributes::attribute_error,
     mobs::LivingLend, store::entity_store::SyncBits, world::World,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-    path::Path,
-    sync::Arc,
-};
+use std::{collections::BTreeSet, io, path::Path, sync::Arc};
 use sunrise_core::{
     geometry::{Aabb, Direction, Vec3, VoxelShape, traverse_blocks, trig},
     position::BlockPos,
