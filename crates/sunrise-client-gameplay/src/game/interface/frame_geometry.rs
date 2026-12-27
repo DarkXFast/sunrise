@@ -10,10 +10,12 @@ fn visible_main_hand_source_slot(
     selected_slot: usize,
     hand_replaced: bool,
     visible_generation: u64,
-    current_generation: u64,
+    current_generation: Option<u64>,
 ) -> Option<usize> {
-    (!hand_replaced && visible_slot == selected_slot && visible_generation == current_generation)
-        .then_some(visible_slot)
+    (!hand_replaced
+        && visible_slot == selected_slot
+        && current_generation == Some(visible_generation))
+    .then_some(visible_slot)
 }
 
 #[cfg(test)]
@@ -21,12 +23,31 @@ mod visible_main_hand_source_tests {
     use super::*;
 
     #[test]
-    fn equal_valued_replacement_invalidates_stale_visible_hand_provenance() {
-        assert_eq!(visible_main_hand_source_slot(4, 4, false, 7, 7), Some(4));
-        assert_eq!(visible_main_hand_source_slot(4, 4, true, 7, 7), None);
-        // A value-equal replacement advances the slot generation before the visible snapshot.
-        assert_eq!(visible_main_hand_source_slot(4, 4, false, 7, 8), None);
-        assert_eq!(visible_main_hand_source_slot(3, 4, false, 7, 7), None);
+    fn unselected_slot_update_invalidates_provenance_before_reselection() {
+        let visible = sunrise_items::items::ItemStack::new("minecraft:stick", 1);
+        let replacement = sunrise_items::items::ItemStack::new("minecraft:stick", 1);
+        assert_eq!(visible, replacement);
+        assert!(!std::ptr::eq(&visible, &replacement));
+
+        let mut generations = [0; 9];
+        let visible_generation = generations[4];
+        assert_eq!(
+            visible_main_hand_source_slot(4, 5, false, visible_generation, Some(generations[4])),
+            None,
+        );
+
+        crate::game::client_side::advance_hotbar_slot_generation(&mut generations, 4);
+        // The old slot is selected again before the visible-hand clone is refreshed.
+        assert_eq!(
+            visible_main_hand_source_slot(4, 4, false, visible_generation, Some(generations[4])),
+            None,
+        );
+        assert_eq!(
+            visible_main_hand_source_slot(4, 4, false, generations[4], Some(generations[4])),
+            Some(4),
+        );
+        assert_eq!(visible_main_hand_source_slot(4, 4, true, 1, Some(1)), None);
+        assert_eq!(visible_main_hand_source_slot(3, 4, false, 1, Some(1)), None);
     }
 }
 
@@ -412,7 +433,10 @@ impl crate::game::ClientGame<'_> {
                     lp.common.pl.selected,
                     self.client.hands_replaced[0],
                     self.client.visible_main_hand_slot_generation,
-                    self.client.main_hand_slot_generation,
+                    self.client
+                        .hotbar_slot_generations
+                        .get(visible_slot)
+                        .copied(),
                 )
             } else {
                 None

@@ -1316,6 +1316,15 @@ pub(in crate::game::client_side) struct FrameScratch {
     pub(in crate::game::client_side) outline: Vec<[f64; 6]>,
 }
 
+pub(in crate::game::client_side) fn advance_hotbar_slot_generation(
+    generations: &mut [u64; 9],
+    slot: usize,
+) {
+    if let Some(generation) = generations.get_mut(slot) {
+        *generation = generation.wrapping_add(1);
+    }
+}
+
 pub struct ClientState {
     /// The replicas this client holds: wire ids, keys, serials and their client-only columns.
     pub replicas: replicas::ReplicaRegistry,
@@ -1715,9 +1724,9 @@ pub struct ClientState {
     /// LocalPlayer (joining, respawning, changing dimension) starts at 0.
     pub sway: sunrise_client::first_person::HandSway,
     pub visible_hands: [(usize, Option<ItemStack>); 2],
-    /// Current and displayed generations of the selected main-hand slot. Server slot updates
-    /// advance the current generation even when the incoming stack is value-equal.
-    pub(in crate::game::client_side) main_hand_slot_generation: u64,
+    /// The latest authoritative generation for each hotbar slot.
+    pub(in crate::game::client_side) hotbar_slot_generations: [u64; 9],
+    /// Generation of the hotbar slot copied into the visible main-hand snapshot.
     pub(in crate::game::client_side) visible_main_hand_slot_generation: u64,
     /// Whether the main and off hand's slots were set to a new stack that
     /// the hand doesn't show yet (`Game::hand_stack_replaced`).
@@ -2456,7 +2465,7 @@ impl ClientState {
             heights: Default::default(),
             sway: Default::default(),
             visible_hands: [(0, None), (0, None)],
-            main_hand_slot_generation: 0,
+            hotbar_slot_generations: [0; 9],
             visible_main_hand_slot_generation: 0,
             hands_replaced: [false; 2],
             reequip_main_slot: 0,

@@ -364,7 +364,12 @@ impl crate::game::ClientGame<'_> {
     fn show_hand_snapshot(&mut self, hand: usize, next: &(usize, Option<ItemStack>)) {
         self.client.visible_hands[hand] = next.clone();
         if hand == 0 {
-            self.client.visible_main_hand_slot_generation = self.client.main_hand_slot_generation;
+            self.client.visible_main_hand_slot_generation = self
+                .client
+                .hotbar_slot_generations
+                .get(next.0)
+                .copied()
+                .unwrap_or_default();
         }
     }
 
