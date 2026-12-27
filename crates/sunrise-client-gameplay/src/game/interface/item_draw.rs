@@ -502,10 +502,16 @@ pub(in crate::game) fn owner_at(position: [f64; 3], yaw: f32, entity_type: &str)
     }
 }
 
-fn is_selected_stack(selected: Option<&ItemStack>, stack: Option<&ItemStack>) -> bool {
-    selected
-        .zip(stack)
-        .is_some_and(|(selected, stack)| std::ptr::eq(selected, stack))
+fn is_selected_stack(
+    selected: Option<&ItemStack>,
+    stack: Option<&ItemStack>,
+    source_slot: Option<usize>,
+    selected_slot: usize,
+) -> bool {
+    selected.zip(stack).is_some_and(|(selected, stack)| {
+        // `slot_view` clones stacks for drawing; the source slot preserves identity there.
+        std::ptr::eq(selected, stack) || (source_slot == Some(selected_slot) && selected == stack)
+    })
 }
 
 /// `UseDuration` of a stack (`Item.getUseDuration`): 72000 for drawn items
@@ -635,6 +641,14 @@ impl<'g> crate::game::ClientGame<'g> {
         lp: &crate::game::ClientTurn,
         stack: Option<&ItemStack>,
     ) -> OwnerState {
+        self.player_owner_with_source_slot(lp, stack, None)
+    }
+    fn player_owner_with_source_slot(
+        &self,
+        lp: &crate::game::ClientTurn,
+        stack: Option<&ItemStack>,
+        source_slot: Option<usize>,
+    ) -> OwnerState {
         let position = lp
             .common
             .pl
@@ -675,6 +689,8 @@ impl<'g> crate::game::ClientGame<'g> {
                 .get(lp.common.pl.selected)
                 .and_then(Option::as_ref),
             stack,
+            source_slot,
+            lp.common.pl.selected,
         );
         owner.is_carried = owner.is_selected;
         owner
@@ -853,6 +869,41 @@ impl<'g> crate::game::ClientGame<'g> {
         seed: i32,
         head_skins: Option<&HeadSkinJournal>,
     ) {
+        self.draw_item_model_with_source_slot(lp, batch, stack, [x, y], seed, head_skins, None);
+    }
+
+    /// Draw a GUI stack copied from `source_slot`, preserving its inventory provenance.
+    pub(in crate::game) fn draw_item_model_from_slot(
+        &self,
+        lp: &crate::game::ClientTurn,
+        batch: &mut HudBatch,
+        stack: &ItemStack,
+        source_slot: usize,
+        x: f32,
+        y: f32,
+        seed: i32,
+    ) {
+        self.draw_item_model_with_source_slot(
+            lp,
+            batch,
+            stack,
+            [x, y],
+            seed,
+            None,
+            Some(source_slot),
+        );
+    }
+
+    fn draw_item_model_with_source_slot(
+        &self,
+        lp: &crate::game::ClientTurn,
+        batch: &mut HudBatch,
+        stack: &ItemStack,
+        [x, y]: [f32; 2],
+        seed: i32,
+        head_skins: Option<&HeadSkinJournal>,
+        source_slot: Option<usize>,
+    ) {
         // E3: on a memo hit, avoid constructing `OwnerState`/`LevelState` unless this stack
         // is actively in use (where `player_owner` must run to dispatch `native_use_duration`).
         let stack_in_use = lp
@@ -868,7 +919,7 @@ impl<'g> crate::game::ClientGame<'g> {
         } else {
             false
         };
-        let owner = self.player_owner(lp, Some(stack));
+        let owner = self.player_owner_with_source_slot(lp, Some(stack), source_slot);
         self.draw_item_model_with_owner_and_skins_inner(
             lp,
             batch,
@@ -1740,18 +1791,42 @@ pub(in crate::game) mod tests {
     use serde_json::json;
 
     #[test]
-    fn selected_item_model_owner_requires_the_same_stack_reference() {
+    fn selected_item_model_owner_tracks_clone_from_selected_hotbar_slot() {
         let selected = ItemStack::new("minecraft:stick", 1);
         let equal_but_distinct = ItemStack::new("minecraft:stick", 1);
+        let cloned_from_selected_slot = selected.clone();
+        let cloned_from_other_slot = equal_but_distinct.clone();
 
         assert_eq!(selected, equal_but_distinct);
-        assert!(is_selected_stack(Some(&selected), Some(&selected)));
+        assert_eq!(selected, cloned_from_selected_slot);
+        assert!(!std::ptr::eq(&selected, &cloned_from_selected_slot));
+        assert!(is_selected_stack(Some(&selected), Some(&selected), None, 4));
         assert!(!is_selected_stack(
             Some(&selected),
-            Some(&equal_but_distinct)
+            Some(&equal_but_distinct),
+            None,
+            4,
         ));
-        assert!(!is_selected_stack(Some(&selected), None));
-        assert!(!is_selected_stack(None, Some(&selected)));
+        assert!(is_selected_stack(
+            Some(&selected),
+            Some(&cloned_from_selected_slot),
+            Some(4),
+            4,
+        ));
+        assert!(!is_selected_stack(
+            Some(&selected),
+            Some(&cloned_from_selected_slot),
+            Some(3),
+            4,
+        ));
+        assert!(!is_selected_stack(
+            Some(&selected),
+            Some(&cloned_from_other_slot),
+            Some(3),
+            4,
+        ));
+        assert!(!is_selected_stack(Some(&selected), None, None, 4));
+        assert!(!is_selected_stack(None, Some(&selected), None, 4));
     }
 
     /// The resolver skips a mod that leaves `item_model_property` at its default;
