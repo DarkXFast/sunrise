@@ -128,6 +128,7 @@ impl PartRegistrar {
             entity_attribute_modifications,
             attributes,
             attribute_widenings,
+            creative_tabs,
             spawn_placements,
             biome_regions,
             biome_modifiers,

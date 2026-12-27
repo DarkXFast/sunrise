@@ -958,6 +958,21 @@ lang file's `itemGroup.<mod id>.<file name>` (`creative_tab/gems.json` →
 the other tabs hold, so a mod item on no tab (none lists it and no listener adds it) is
 not in it.
 
+A code mod can declare a tab of its own with `Registrar::declare_creative_tab`.
+Only both-side packages may declare one, so the client and server catalogs agree.
+The tab joins the catalog at load; fill it from `build_creative_mode_tab_contents`
+like any vanilla tab. Ordering is relative (`TabOrder::After` / `Before` an
+anchor tab id). An empty declared tab still shows.
+
+```rust
+registrar.declare_creative_tab(CreativeTab {
+    id: "example:cedar_works".into(),
+    title: "Cedar Works".into(),
+    icon: "example:cedar_log".into(),
+    order: TabOrder::After("minecraft:building_blocks".into()),
+})?;
+```
+
 A file only makes new tabs. To edit a registered tab's contents, listen to
 `build_creative_mode_tab_contents` (NeoForge's `BuildCreativeModeTabContentsEvent`). It fires for every tab on the
 logical side building its catalog. Match `event.tab` (for example, `minecraft:ingredients`)

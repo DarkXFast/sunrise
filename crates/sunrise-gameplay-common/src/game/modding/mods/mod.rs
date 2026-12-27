@@ -571,6 +571,7 @@ impl DeclarationFailures {
             let key = match refusal.kind {
                 DeclarationKind::Block => "sunrise.mods.declaration.block",
                 DeclarationKind::Item => "sunrise.mods.declaration.item",
+                DeclarationKind::CreativeTab => "sunrise.mods.declaration.creative_tab",
             };
             let detail = match &refusal.error {
                 DeclarationError::RegistrationClosed { id } => {
@@ -644,6 +645,20 @@ impl NativeDeclared {
     }
 }
 
+/// Process-lifetime owner keys for declaration batches. Registration stores
+/// mod ids as owned strings; the batch map keys them for the load.
+fn intern_declaration_owner(id: &str) -> &'static str {
+    use std::sync::Mutex;
+    static OWNERS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut owners = OWNERS.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(existing) = owners.iter().copied().find(|known| *known == id) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    owners.push(leaked);
+    leaked
+}
+
 /// The same native declarations serve startup and every pack reload.
 pub fn native_declared() -> std::borrow::Cow<'static, NativeDeclared> {
     let collect = || {
@@ -695,6 +710,30 @@ pub fn native_declared() -> std::borrow::Cow<'static, NativeDeclared> {
                 batch.items.push(bucket.validate_local().unwrap());
             }
             batch.fluids.push(fluid);
+        }
+        for declaration in mod_api::__private::creative_tab_declarations() {
+            let owner = intern_declaration_owner(&declaration.mod_id);
+            let order = match &declaration.order {
+                mod_api::TabOrder::Before(anchor) => {
+                    sunrise_mod_package::content::CreativeTabOrder::Before(anchor.clone())
+                }
+                mod_api::TabOrder::After(anchor) => {
+                    sunrise_mod_package::content::CreativeTabOrder::After(anchor.clone())
+                }
+            };
+            declared
+                .batches
+                .entry(owner)
+                .or_default()
+                .creative_tabs
+                .push(sunrise_mod_package::content::CreativeTab {
+                    id: declaration.id.clone(),
+                    title: declaration.title.clone(),
+                    icon: declaration.icon.clone(),
+                    items: Vec::new(),
+                    order: Some(order),
+                    declared_by: Some(declaration.mod_id.clone()),
+                });
         }
         declared
     };

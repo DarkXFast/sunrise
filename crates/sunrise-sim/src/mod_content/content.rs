@@ -820,6 +820,7 @@ pub struct DeclaredContent {
     pub items: Vec<LocalDeclaration<Item>>,
     pub types: Vec<BlockEntityType>,
     pub fluids: Vec<FluidLook>,
+    pub creative_tabs: Vec<CreativeTab>,
 }
 
 /// Join code declarations to their manifest owner, even when no files were admitted.
@@ -917,6 +918,16 @@ pub fn accept_declared(
         if already_refused || errors.len() != before {
             continue;
         }
+        let other_tabs: Vec<(String, String)> = mods
+            .iter()
+            .filter(|m| m.id != id)
+            .flat_map(|m| {
+                m.content
+                    .creative_tabs
+                    .iter()
+                    .map(|known| (known.id.clone(), m.id.clone()))
+            })
+            .collect();
         let target = if let Some(i) = existing {
             let target = &mut mods[i].content;
             target.blocks = content.blocks;
@@ -951,6 +962,32 @@ pub fn accept_declared(
                 }
                 None => target.fluids.push(fluid.clone()),
             }
+        }
+        for tab in &batch.creative_tabs {
+            let tab_id = tab.id.as_str();
+            if let Some((_, owner)) = other_tabs.iter().find(|(known_id, _)| known_id == tab_id) {
+                errors.push(DeclarationRefusal::new(
+                    id,
+                    DeclarationKind::CreativeTab,
+                    DeclarationError::Rejected {
+                        id: tab_id.to_owned(),
+                        reason: format!("declared twice (already declared by mod {})", owner),
+                    },
+                ));
+                continue;
+            }
+            if target.creative_tabs.iter().any(|known| known.id == tab_id) {
+                errors.push(DeclarationRefusal::new(
+                    id,
+                    DeclarationKind::CreativeTab,
+                    DeclarationError::Rejected {
+                        id: tab_id.to_owned(),
+                        reason: "declared twice".into(),
+                    },
+                ));
+                continue;
+            }
+            target.creative_tabs.push(tab.clone());
         }
     }
     match namespace_error {
