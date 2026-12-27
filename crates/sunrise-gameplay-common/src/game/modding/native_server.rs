@@ -80,21 +80,31 @@ pub(in crate::game) fn usage_nodes(
         if greedy_seen {
             return Err(format!("`{usage}`: a text argument must be last"));
         }
-        let (inner, optional) = if let Some(w) = word.strip_prefix('<') {
-            (w.strip_suffix('>'), false)
-        } else if let Some(w) = word.strip_prefix('[') {
-            (w.strip_suffix(']'), true)
-        } else {
+        let argument = word
+            .strip_prefix('<')
+            .and_then(|w| w.strip_suffix('>'))
+            .map(|inner| (inner, false))
+            .or_else(|| {
+                word.strip_prefix('[')
+                    .and_then(|w| w.strip_suffix(']'))
+                    .map(|inner| (inner, true))
+            })
+            .filter(|(inner, _)| inner.contains(':'));
+        let Some((inner, optional)) = argument else {
             if optional_seen {
                 return Err(format!("`{usage}`: `{word}` follows an optional argument"));
             }
-            if !argument_kinds::command_word(word) {
+            // `=` forces a token to be a literal when it would otherwise collide with the
+            // `<name:kind>` and `[name:kind]` argument forms. Doubling it spells a literal that
+            // begins with `=`.
+            let literal = word.strip_prefix('=').unwrap_or(word);
+            if !argument_kinds::command_word(literal) {
                 return Err(format!("`{usage}`: `{word}` is not a command word"));
             }
-            out.push((word.to_owned(), json!({"type": "literal"}), false));
+            out.push((literal.to_owned(), json!({"type": "literal"}), false));
             continue;
         };
-        let Some((name, kind)) = inner.and_then(|w| w.split_once(':')) else {
+        let Some((name, kind)) = inner.split_once(':') else {
             return Err(format!("`{usage}`: `{word}` is not `<name:kind>`"));
         };
         if client
@@ -2352,8 +2362,11 @@ pub mod tests {
             mod_api::Command::new("d <x:integer>"),
             mod_api::Command::new("d <x:word>"),
         ]);
-        assert_eq!(problems.len(), 6, "{problems:?}");
-        assert_eq!(levels.keys().collect::<Vec<_>>(), ["d"]);
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert_eq!(levels.len(), 2);
+        assert!(levels.contains_key("Bad"));
+        assert!(levels.contains_key("d"));
+        assert_eq!(t["children"]["Bad"]["type"], "literal");
         assert_eq!(
             t["children"]["d"]["children"]["x"]["parser"],
             "brigadier:integer"
@@ -2690,7 +2703,19 @@ pub mod tests {
         assert_eq!(levels.keys().collect::<Vec<_>>(), ["/set"]);
         assert_eq!(t["children"]["/set"]["type"], "literal");
         assert_eq!(t["children"]["/set"]["children"]["x"]["type"], "argument");
-        for accepted in ["//x", "/", "/ <x:word>", "a /b", "a /"] {
+        for accepted in [
+            "//x",
+            "/",
+            "/ <x:word>",
+            "a /b",
+            "a /",
+            "<",
+            "[",
+            "<literal",
+            "[literal",
+            "<literal>",
+            "[literal]",
+        ] {
             let (_, levels, problems) = tree(&[mod_api::Command::new(accepted)]);
             assert!(!levels.is_empty(), "{accepted}: {problems:?}");
             assert!(problems.is_empty(), "{accepted}: {problems:?}");
@@ -2709,6 +2734,51 @@ pub mod tests {
                 .executable()
                 .is_err()
         );
+    }
+
+    #[cfg(test)]
+    /// A leading `=` escapes a literal that has the spelling of an argument usage.
+    #[test]
+    fn argument_shaped_tokens_can_be_registered_as_literals() {
+        let (tree, levels, problems) = tree(&[
+            mod_api::Command::new("=<x:word>"),
+            mod_api::Command::new("=<x:word> =[optional:word]"),
+            mod_api::Command::new("==equals"),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(levels.len(), 2);
+        assert!(levels.contains_key("<x:word>"));
+        assert!(levels.contains_key("=equals"));
+        assert_eq!(tree["children"]["<x:word>"]["type"], "literal");
+        assert_eq!(
+            tree["children"]["<x:word>"]["children"]["[optional:word]"]["type"],
+            "literal"
+        );
+
+        let mut dispatcher = Dispatcher::new();
+        register_dispatcher(
+            &mut dispatcher,
+            &tree,
+            "native_mod_command",
+            &HashMap::new(),
+        );
+        let registries = sunrise_command::Registries::default();
+        let parsed = dispatcher.parse("<x:word> [optional:word]", &registries);
+        let (context, _) = parsed
+            .executable()
+            .expect("argument-shaped literal spellings parse exactly");
+        assert_eq!(context.literals, ["<x:word>", "[optional:word]"]);
+        assert!(context.get("x").is_none());
+        for (input, expected) in [("<x:", "<x:word>"), ("<x:word> [opt", "[optional:word]")] {
+            let parsed = dispatcher.parse(input, &registries);
+            let (_, suggestions) = dispatcher.suggestions(&parsed, input.len(), &registries);
+            assert!(
+                suggestions
+                    .iter()
+                    .any(|suggestion| suggestion.text == expected),
+                "{input}: {suggestions:?}"
+            );
+        }
     }
 
     #[cfg(test)]

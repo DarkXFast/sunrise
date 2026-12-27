@@ -69,6 +69,9 @@ case, punctuation, non-ASCII characters, and slashes. Parsing is case-sensitive;
 matches case-insensitively and suggests the registered spelling. Chat removes one leading slash
 before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is invoked
 by typing `//set stone` in chat.
+Usage tokens matching `<name:kind>` or `[name:kind]` are arguments. Prefix one with `=` to
+register it as a literal: `=<x:word>` registers `<x:word>`, and `==equals` registers `=equals`.
+Other punctuation spellings are literal tokens directly.
 
 The server parses and checks permissions before resolving arguments or calling the
 executor. Omitted optional arguments are absent, including an omitted optional

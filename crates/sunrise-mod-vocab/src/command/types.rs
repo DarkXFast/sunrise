@@ -55,6 +55,10 @@ pub fn split_client_command_registration(
 /// slash before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is
 /// invoked by typing `//set stone` in chat.
 ///
+/// Tokens matching the argument forms `<name:kind>` or `[name:kind]` are arguments. Prefix one
+/// with `=` to register that spelling as a literal instead: `=<x:word>` registers `<x:word>`, and
+/// `==equals` registers `=equals`. Other punctuation spellings are literal tokens directly.
+///
 /// A usage is words followed by arguments `<name:kind>`, with optional arguments
 /// last in brackets `[name:kind]`:
 /// `pay <player:player> <amount:integer>`, `balance [player:player]`,
