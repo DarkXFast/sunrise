@@ -65,6 +65,19 @@ use sunrise_sim::{
 /// `permissions`).
 pub(in crate::game) const LEVELS: [&str; 5] = ["", "moderators", "gamemasters", "admins", "owners"];
 
+fn argument_usage(word: &str) -> Option<(&str, bool)> {
+    let argument = word
+        .strip_prefix('<')
+        .and_then(|w| w.strip_suffix('>'))
+        .map(|inner| (inner, false))
+        .or_else(|| {
+            word.strip_prefix('[')
+                .and_then(|w| w.strip_suffix(']'))
+                .map(|inner| (inner, true))
+        });
+    argument.filter(|(inner, _)| inner.contains(':'))
+}
+
 /// One parsed word of a usage: its key in the tree and its node, without
 /// children.
 pub(in crate::game) fn usage_nodes(
@@ -80,24 +93,17 @@ pub(in crate::game) fn usage_nodes(
         if greedy_seen {
             return Err(format!("`{usage}`: a text argument must be last"));
         }
-        let argument = word
-            .strip_prefix('<')
-            .and_then(|w| w.strip_suffix('>'))
-            .map(|inner| (inner, false))
-            .or_else(|| {
-                word.strip_prefix('[')
-                    .and_then(|w| w.strip_suffix(']'))
-                    .map(|inner| (inner, true))
-            })
-            .filter(|(inner, _)| inner.contains(':'));
+        let argument = argument_usage(word);
         let Some((inner, optional)) = argument else {
             if optional_seen {
                 return Err(format!("`{usage}`: `{word}` follows an optional argument"));
             }
-            // `=` forces a token to be a literal when it would otherwise collide with the
-            // `<name:kind>` and `[name:kind]` argument forms. Doubling it spells a literal that
-            // begins with `=`.
-            let literal = word.strip_prefix('=').unwrap_or(word);
+            // `=` escapes an argument-shaped token. Other literals beginning with `=` keep their
+            // spelling; another leading `=` can be doubled before an argument-shaped token.
+            let literal = word
+                .strip_prefix('=')
+                .filter(|escaped| argument_usage(escaped.trim_start_matches('=')).is_some())
+                .unwrap_or(word);
             if !argument_kinds::command_word(literal) {
                 return Err(format!("`{usage}`: `{word}` is not a command word"));
             }
@@ -2743,13 +2749,17 @@ pub mod tests {
         let (tree, levels, problems) = tree(&[
             mod_api::Command::new("=<x:word>"),
             mod_api::Command::new("=<x:word> =[optional:word]"),
-            mod_api::Command::new("==equals"),
+            mod_api::Command::new("=help"),
+            mod_api::Command::new("==<x:word>"),
         ]);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(levels.len(), 2);
+        assert_eq!(levels.len(), 3);
         assert!(levels.contains_key("<x:word>"));
-        assert!(levels.contains_key("=equals"));
+        assert!(levels.contains_key("=help"));
+        assert!(levels.contains_key("=<x:word>"));
         assert_eq!(tree["children"]["<x:word>"]["type"], "literal");
+        assert_eq!(tree["children"]["=help"]["type"], "literal");
+        assert_eq!(tree["children"]["=<x:word>"]["type"], "literal");
         assert_eq!(
             tree["children"]["<x:word>"]["children"]["[optional:word]"]["type"],
             "literal"
@@ -2769,6 +2779,13 @@ pub mod tests {
             .expect("argument-shaped literal spellings parse exactly");
         assert_eq!(context.literals, ["<x:word>", "[optional:word]"]);
         assert!(context.get("x").is_none());
+        for input in ["=help", "=<x:word>"] {
+            let parsed = dispatcher.parse(input, &registries);
+            let (context, _) = parsed
+                .executable()
+                .expect("ordinary equals literals keep their spelling");
+            assert_eq!(context.literals, [input]);
+        }
         for (input, expected) in [("<x:", "<x:word>"), ("<x:word> [opt", "[optional:word]")] {
             let parsed = dispatcher.parse(input, &registries);
             let (_, suggestions) = dispatcher.suggestions(&parsed, input.len(), &registries);

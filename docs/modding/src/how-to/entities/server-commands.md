@@ -70,8 +70,9 @@ matches case-insensitively and suggests the registered spelling. Chat removes on
 before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is invoked
 by typing `//set stone` in chat.
 Usage tokens matching `<name:kind>` or `[name:kind]` are arguments. Prefix one with `=` to
-register it as a literal: `=<x:word>` registers `<x:word>`, and `==equals` registers `=equals`.
-Other punctuation spellings are literal tokens directly.
+register it as a literal: `=<x:word>` registers `<x:word>`. Ordinary literals such as `=help`
+keep their spelling. To register a literal beginning with `=` that would otherwise be an
+argument, add another `=`: `==<x:word>` registers `=<x:word>`.
 
 The server parses and checks permissions before resolving arguments or calling the
 executor. Omitted optional arguments are absent, including an omitted optional

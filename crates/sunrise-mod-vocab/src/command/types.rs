@@ -56,8 +56,9 @@ pub fn split_client_command_registration(
 /// invoked by typing `//set stone` in chat.
 ///
 /// Tokens matching the argument forms `<name:kind>` or `[name:kind]` are arguments. Prefix one
-/// with `=` to register that spelling as a literal instead: `=<x:word>` registers `<x:word>`, and
-/// `==equals` registers `=equals`. Other punctuation spellings are literal tokens directly.
+/// with `=` to register that spelling as a literal: `=<x:word>` registers `<x:word>`. Ordinary
+/// literals such as `=help` keep their spelling. To register a literal beginning with `=` that
+/// would otherwise be an argument, add another `=`: `==<x:word>` registers `=<x:word>`.
 ///
 /// A usage is words followed by arguments `<name:kind>`, with optional arguments
 /// last in brackets `[name:kind]`:
