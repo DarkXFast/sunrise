@@ -2969,5 +2969,9 @@ use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
 mod furnace_take_tests_server;
 
 #[cfg(test)]
+#[path = "lan_crafting/clear_command_tests_server.rs"]
+mod clear_command_tests_server;
+
+#[cfg(test)]
 #[path = "lan_crafting/recipe_award_tests_server.rs"]
 mod recipe_award_tests_server;
