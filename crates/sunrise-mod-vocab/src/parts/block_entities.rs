@@ -53,6 +53,23 @@ pub struct RegisteredBlockEntityTransform {
     pub step: Arc<dyn crate::BlockEntityTransform>,
 }
 
+/// One retained menu title callback, with its owner and session-wide panic state.
+// no wire: native callback and process-local enablement.
+// exhaustive: internal engine registration record in parts::block_entities.
+pub struct RegisteredBlockEntityMenuTitle {
+    /// The mod that registered this callback and its quarantine state.
+    pub owner: crate::callback_owner::CallbackOwner,
+    /// The callback that names the menu.
+    pub title: Arc<dyn crate::BlockEntityMenuTitle>,
+}
+
+// hidden: the engine reads the installed callback, while mods declare it on the type builder.
+/// Return the menu title callback registered for a block entity type ID.
+#[doc(hidden)]
+pub fn block_entity_menu_title(id: &str) -> Option<&'static RegisteredBlockEntityMenuTitle> {
+    installed()?.block_entity_menu_titles.get(id)
+}
+
 /// The state-only selection supplied by the owning type builder.
 // no wire: native registration callback.
 // hidden: mods give the selector through the type builder; the engine stores this form.
@@ -342,6 +359,7 @@ impl dyn Registrar + '_ {
             blocks: Vec::new(),
             implicit_components: Vec::new(),
             implicit_hooks: Default::default(),
+            menu_title: None,
         }
     }
     /// Attach a Part to a registered native type, including one another mod declares later.
@@ -464,6 +482,12 @@ pub trait BlockEntitiesRegistrar {
         &mut self,
         key: crate::BlockEntityTypeKey,
         hooks: BlockEntityImplicitHooks,
+    );
+    /// Set the menu title callback of a type declared by this mod.
+    fn set_block_entity_menu_title(
+        &mut self,
+        key: crate::BlockEntityTypeKey,
+        title: Arc<dyn crate::BlockEntityMenuTitle>,
     );
     // hidden: the type builder calls it; mods select tickers on the builder.
     #[doc(hidden)]

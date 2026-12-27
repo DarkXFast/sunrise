@@ -186,19 +186,18 @@ impl crate::game::ServerGame<'_> {
                 custom(second).as_deref(),
             ),
             Slots::Block(k) => {
-                // A mod block's container is named after its block
-                // (`Block.getDescriptionId`).
-                let key = match sunrise_level::containers::default_name_key(name) {
-                    Some(key) => key.to_owned(),
-                    None if self.common.mod_menu_at(&lp.common, k).is_some() => {
-                        format!("block.{}", name.replace(':', "."))
-                    }
-                    None => return MenuOpen::NoProvider,
+                let Some(key) = self.default_menu_name_key(lp, k, name) else {
+                    return MenuOpen::NoProvider;
                 };
                 sunrise_level::containers::display_name(custom(k).as_deref(), &key)
             }
             // Opened by a mod (`open_menu`), never here.
             Slots::Native => return MenuOpen::NoProvider,
+        };
+        // Asked at the notice or once the menu is built, as vanilla asks `getDisplayName`.
+        let display_name = |game: &Self, lp: &crate::game::server_side::ServerTurn| match slots {
+            Slots::Block(k) => game.mod_menu_title(lp, k),
+            _ => None,
         };
         let Some(host) = self.server.lan.as_ref() else {
             return MenuOpen::Refused;
@@ -334,6 +333,7 @@ impl crate::game::ServerGame<'_> {
                     return MenuOpen::Stale;
                 }
                 if locked {
+                    let title = display_name(game, lp).unwrap_or_else(|| title.clone());
                     let Some(host) = game.server.lan.as_mut() else {
                         return MenuOpen::Refused;
                     };
@@ -455,6 +455,7 @@ impl crate::game::ServerGame<'_> {
                     }
                     _ => None,
                 };
+                let title = display_name(game, lp).unwrap_or(title);
                 if lp.common.lv.world.block_entities.generation(&pos) != generation {
                     if let Some(container) = previous_window
                         && let Some(host) = game.server.lan.as_mut()
