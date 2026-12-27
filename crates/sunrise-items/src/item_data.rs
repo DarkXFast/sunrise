@@ -18,7 +18,7 @@ use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
 use persistence::encode_persistent_components;
 pub mod encoder_cache;
-use encoder_cache::{EncoderCache, keyed_patch};
+use encoder_cache::{EncoderCache, Reads, keyed_patch};
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
@@ -2770,7 +2770,7 @@ pub fn component_patch_filter<'a>(
 pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
     let cached = EncoderCache::takes_part();
     let mut components = if cached {
-        keyed_patch(stack)?
+        keyed_patch(stack, Reads::Equals)?
     } else {
         component_snapshot(stack)?
     };

@@ -47,7 +47,9 @@ pub struct ComponentType {
 }
 
 /// What the encoder cache compares of a component's value: the fields that the Java value's
-/// `equals` and `hashCode` read ([`ComponentType::cached_encoding`]).
+/// `equals` and `hashCode` read ([`ComponentType::cached_encoding`]). They read the same ones, both
+/// of the value as it is now, unless [`EncodingKey::hashed_by`] or
+/// [`EncodingKey::hashed_at_creation`] says otherwise.
 #[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
 #[non_exhaustive]
 pub enum EncodingKey {
@@ -57,6 +59,59 @@ pub enum EncodingKey {
     /// another absent one. Values that differ only in other fields share one saved form. A value
     /// that is no compound is compared whole.
     Fields(Vec<String>),
+    /// A value whose `hashCode` reads other fields than its `equals`, or reads them only once. Build
+    /// it with [`EncodingKey::hashed_by`] and [`EncodingKey::hashed_at_creation`].
+    HashedApart {
+        /// The fields that `equals` compares, None for the whole value.
+        equals: Option<Vec<String>>,
+        /// The fields that `hashCode` reads, None for those of `equals`.
+        hash: Option<Vec<String>>,
+        /// Whether the hash is the one the value had when it was made.
+        at_creation: bool,
+    },
+}
+
+impl EncodingKey {
+    /// This key for a value whose `hashCode` reads only `fields`, as `ItemStack`'s leaves out the
+    /// count that its `matches` compares. The cache finds an entry by the hash its value had when
+    /// it was saved, then compares the value as it is now, so a field changed in place that only
+    /// `equals` reads still finds the form saved before the change. Such an entry also answers
+    /// another value that equals the changed one.
+    pub fn hashed_by<S: Into<String>>(self, fields: impl IntoIterator<Item = S>) -> Self {
+        let (equals, _, at_creation) = self.into_parts();
+        Self::HashedApart {
+            equals,
+            hash: Some(fields.into_iter().map(Into::into).collect()),
+            at_creation,
+        }
+    }
+
+    /// This key for a class that computes its hash once, in its constructor, while `equals` reads
+    /// the value as it is now. A [`shared_value`](ComponentType::shared_value) then keeps its first
+    /// hash through every [`SharedComponent::mutate`](crate::SharedComponent::mutate), so once
+    /// saved it finds that form whatever changes in it. A value set anew, or read from a save or a
+    /// packet, is a new object with a hash of its own. Without `shared_value` nothing changes in
+    /// place, and this has no effect.
+    pub fn hashed_at_creation(self) -> Self {
+        let (equals, hash, _) = self.into_parts();
+        Self::HashedApart {
+            equals,
+            hash,
+            at_creation: true,
+        }
+    }
+
+    fn into_parts(self) -> (Option<Vec<String>>, Option<Vec<String>>, bool) {
+        match self {
+            Self::Value => (None, None, false),
+            Self::Fields(names) => (Some(names), None, false),
+            Self::HashedApart {
+                equals,
+                hash,
+                at_creation,
+            } => (equals, hash, at_creation),
+        }
+    }
 }
 
 impl ComponentType {

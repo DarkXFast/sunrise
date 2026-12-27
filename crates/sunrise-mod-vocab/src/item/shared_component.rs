@@ -44,14 +44,21 @@ impl Shared for SharedValue {
 #[derive(Debug)]
 struct SharedValue {
     id: ComponentId,
-    value: RwLock<Tag>,
+    held: RwLock<Held>,
+}
+
+#[derive(Debug)]
+struct Held {
+    value: Tag,
+    /// The first value, once [`SharedComponent::mutate`] has replaced it.
+    first: Option<Tag>,
 }
 
 impl SharedComponent {
     fn new(id: ComponentId, value: Tag) -> Self {
         Self(Arc::new(SharedValue {
             id,
-            value: RwLock::new(value),
+            held: RwLock::new(Held { value, first: None }),
         }))
     }
 
@@ -62,12 +69,12 @@ impl SharedComponent {
 
     /// The value now, as NBT.
     pub fn value(&self) -> Tag {
-        self.0
-            .shared()
-            .value
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.held().value.clone()
+    }
+
+    fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
+        let held = self.0.shared().held.read();
+        held.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The value now, through its descriptor. None for another component's descriptor or a value
@@ -128,12 +135,10 @@ impl SharedComponent {
             })?;
         edit(&mut value);
         let value = component.encode(value);
-        *self
-            .0
-            .shared()
-            .value
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = value;
+        let held = self.0.shared().held.write();
+        let mut held = held.unwrap_or_else(PoisonError::into_inner);
+        let before = std::mem::replace(&mut held.value, value);
+        held.first.get_or_insert(before);
         Ok(())
     }
 }
@@ -264,6 +269,12 @@ pub fn new_shared_component(id: &str, value: &Tag) -> Option<SharedComponent> {
         let id = find_id(ids, id)?;
         Some(SharedComponent::new(id.clone(), value.clone()))
     })
+}
+
+/// The value `shared` was made with, which a hash computed in a Java constructor reads.
+pub fn first_shared_value(shared: &SharedComponent) -> Tag {
+    let held = shared.held();
+    held.first.as_ref().unwrap_or(&held.value).clone()
 }
 
 fn find_id<'a>(ids: &'a [ComponentId], id: &str) -> Option<&'a ComponentId> {

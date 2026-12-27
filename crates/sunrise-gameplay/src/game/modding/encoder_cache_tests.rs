@@ -162,3 +162,141 @@ fn saves_and_data_reads_of_a_component_that_did_not_opt_in_write_its_value() {
         assert_eq!(game.common.res.items().encoder_cache().len(), 0);
     });
 }
+
+const STEW: &str = "test:stew";
+
+/// A held stack, whose Java `equals` compares it all and whose `hashCode` leaves the count out. One of 0 is empty and saves as `{}`.
+struct Stew;
+impl mod_api::Component for Stew {
+    type Value = i32;
+    fn id(&self) -> &str {
+        STEW
+    }
+    fn decode(&self, value: &Tag) -> Option<i32> {
+        match (value, value.get("count")) {
+            (Tag::Compound(_), None) => Some(0),
+            (_, Some(Tag::Int(count))) => Some(*count),
+            _ => None,
+        }
+    }
+    fn encode(&self, count: i32) -> Tag {
+        if count == 0 {
+            return Tag::Compound(Default::default());
+        }
+        Tag::compound([
+            ("id", Tag::String("test:mushrooms".into())),
+            ("components", Tag::compound([("hot", Tag::Int(1))])),
+            ("count", Tag::Int(count)),
+        ])
+    }
+}
+
+/// Drop a stone that holds a stew of `count` and answer the stew's shared value.
+fn drop_stew(
+    game: &mut crate::game::ServerGame<'_>,
+    lp: &mut ServerTurn,
+    count: i32,
+) -> mod_api::SharedComponent {
+    let nbt = format!(
+        r#"{{Item:{{id:"minecraft:stone",count:1,components:{{"{STEW}":{{id:"test:mushrooms",components:{{hot:1}},count:{count}}}}}}}}}"#
+    );
+    let Some(Target::Item(item)) = game
+        .summon_with_nbt(lp, "minecraft:item", [8.5, 65.0, 8.5], &nbt)
+        .unwrap()
+    else {
+        panic!("the summon answers the item");
+    };
+    let key = resolve_entity_key(&lp.common.lv.store, item).unwrap();
+    let stack = &lp.common.lv.bodies.items.get(key).unwrap().stack;
+    stack.data().unwrap().shared().get(STEW).unwrap().clone()
+}
+
+/// The stew counts of the dropped stones, in the order they dropped, as loading their saved chunk reads them.
+fn reloaded_counts(game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn) -> Vec<i32> {
+    let saved = game.entity_chunks(lp, &std::iter::once((0, 0)).collect(), false);
+    saved[0]
+        .1
+        .iter()
+        .filter_map(|entity| sunrise_items::item_nbt::item_from_nbt(entity.get("Item")?))
+        .map(|stack| {
+            let value = stack.data().unwrap().value(STEW).unwrap().into_owned();
+            mod_api::Component::decode(&Stew, &value).unwrap()
+        })
+        .collect()
+}
+
+fn set_count(
+    game: &mut crate::game::ServerGame<'_>,
+    lp: &mut ServerTurn,
+    stew: &mod_api::SharedComponent,
+    to: i32,
+) {
+    stew.mutate(&mut ServerAt { g: game, lp }, &Stew, |count| *count = to)
+        .unwrap();
+}
+
+/// Run `test` in a new world where stews are shared and saved through the encoder cache by `key`.
+fn with_stews(
+    key: EncodingKey,
+    test: impl FnOnce(&mut crate::game::ServerGame<'_>, &mut ServerTurn),
+) {
+    mod_api::testing::with_shared_components(&[STEW], || {
+        with_cached_encodings_for_tests(&[(STEW, key)], || {
+            let _publication = sunrise_sim::datapack_net::isolate_server_publication();
+            with_uncached_game(|game| {
+                game.with_turn(|game, lp| {
+                    open_world(game, lp);
+                    let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
+                    let chunk = std::sync::Arc::new(chunk);
+                    lp.common.lv.world.chunks.insert((0, 0), chunk);
+                    test(game, lp);
+                });
+            });
+        });
+    });
+}
+
+/// A stew saved with 4 whose count then falls to 3 in place still saves as 4, and so does another stew of 3 that was never saved before; one of 2 saves as itself, whether it was there all along or came after.
+#[test]
+#[ignore = "daily"]
+fn a_save_finds_an_entry_by_its_first_hash_and_compares_the_value_as_it_is_now() {
+    let counts_after = |key: EncodingKey| {
+        let mut out = Vec::new();
+        with_stews(key, |game, lp| {
+            let stew = drop_stew(game, lp, 4);
+            drop_stew(game, lp, 2);
+            assert_eq!(reloaded_counts(game, lp), [4, 2]);
+            set_count(game, lp, &stew, 3);
+            drop_stew(game, lp, 3);
+            drop_stew(game, lp, 2);
+            out = reloaded_counts(game, lp);
+            assert_eq!(reloaded_counts(game, lp), out);
+        });
+        out
+    };
+    let without_count = EncodingKey::Value.hashed_by(["id", "components"]);
+    assert_eq!(counts_after(without_count), [4, 2, 4, 2]);
+    assert_eq!(counts_after(EncodingKey::Value), [3, 2, 3, 2]);
+}
+
+/// A stew saved with 1 and then emptied in place still saves as 1 where its hash was made at its creation; one emptied before any save, or with a live hash, saves empty.
+#[test]
+#[ignore = "daily"]
+fn a_save_finds_an_emptied_value_by_the_hash_of_its_creation() {
+    let emptied = |key: EncodingKey, saved_first: bool| {
+        let mut out = Vec::new();
+        with_stews(key, |game, lp| {
+            let stew = drop_stew(game, lp, 1);
+            if saved_first {
+                assert_eq!(reloaded_counts(game, lp), [1]);
+            }
+            set_count(game, lp, &stew, 0);
+            out = reloaded_counts(game, lp);
+        });
+        out
+    };
+    let live = || EncodingKey::Value.hashed_by(["id", "components"]);
+    assert_eq!(emptied(live().hashed_at_creation(), true), [1]);
+    assert_eq!(emptied(live().hashed_at_creation(), false), [0]);
+    assert_eq!(emptied(live(), true), [0]);
+}

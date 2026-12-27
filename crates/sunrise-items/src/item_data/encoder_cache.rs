@@ -1,6 +1,6 @@
 //! `EncoderCache`: the encoded form of recently saved component values.
 use super::*;
-use mod_vocab::{ComponentId, EncodingKey};
+use mod_vocab::{__private::first_shared_value, ComponentId, EncodingKey};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -118,10 +118,25 @@ pub fn with_cached_encodings_for_tests<R>(
     f()
 }
 
-/// What `EncoderCache.Key` compares of `value`.
-fn key_of(value: &Tag, key: &EncodingKey) -> Tag {
-    match (key, value) {
-        (EncodingKey::Fields(names), Tag::Compound(fields)) => Tag::Compound(
+/// Which method of a component's Java value a key stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reads {
+    Equals,
+    HashCode,
+}
+
+/// What `reads` takes of `value`.
+fn key_of(value: &Tag, key: &EncodingKey, reads: Reads) -> Tag {
+    let names = match key {
+        EncodingKey::Fields(names) => Some(names),
+        EncodingKey::HashedApart { equals, hash, .. } => hash
+            .as_ref()
+            .filter(|_| reads == Reads::HashCode)
+            .or(equals.as_ref()),
+        _ => None,
+    };
+    match (names, value) {
+        (Some(names), Tag::Compound(fields)) => Tag::Compound(
             names
                 .iter()
                 .filter_map(|name| Some((name.as_str().into(), fields.get_str(name)?.clone())))
@@ -131,10 +146,38 @@ fn key_of(value: &Tag, key: &EncodingKey) -> Tag {
     }
 }
 
-fn key_for(id: &str, value: &Tag) -> Option<Tag> {
+fn key_for(id: &str, value: &Tag, reads: Reads) -> Option<Tag> {
     with_registered(|types| {
         let (_, key) = types.iter().find(|(known, _)| known.as_str() == id)?;
-        Some(key_of(value, key))
+        Some(key_of(value, key, reads))
+    })
+}
+
+/// What `hashCode` takes of the component `id` of `stack`, whose value is `value`.
+fn hash_key(stack: &ItemStack, id: &str, value: &Tag) -> Option<Tag> {
+    let at_creation = with_registered(|types| {
+        types.iter().any(|(known, key)| {
+            known.as_str() == id
+                && matches!(
+                    key,
+                    EncodingKey::HashedApart {
+                        at_creation: true,
+                        ..
+                    }
+                )
+        })
+    });
+    let shared = stack.data().and_then(|data| data.shared.get(id));
+    let first = shared.filter(|_| at_creation).map(first_shared_value);
+    key_for(id, first.as_ref().unwrap_or(value), Reads::HashCode)
+}
+
+/// Whether any component's `hashCode` reads something else than its `equals`.
+fn any_hashed_apart() -> bool {
+    with_registered(|types| {
+        types
+            .iter()
+            .any(|(_, key)| matches!(key, EncodingKey::HashedApart { .. }))
     })
 }
 
@@ -142,6 +185,8 @@ fn key_for(id: &str, value: &Tag) -> Option<Tag> {
 #[derive(Debug)]
 enum Cached {
     Shared(SharedComponent),
+    /// The stack whose component holds other stacks, and so their shared values.
+    Holder(Box<ItemStack>),
     Key(Tag),
 }
 
@@ -157,7 +202,10 @@ impl Entry {
     fn matches(&self, id: &str, key: &Tag) -> bool {
         &*self.id == id
             && match &self.value {
-                Cached::Shared(shared) => key_for(id, &shared.value()).as_ref() == Some(key),
+                Cached::Shared(shared) => {
+                    key_for(id, &shared.value(), Reads::Equals).as_ref() == Some(key)
+                }
+                Cached::Holder(stack) => holder_key(stack, id, Reads::Equals).as_ref() == Some(key),
                 Cached::Key(cached) => cached == key,
             }
     }
@@ -178,6 +226,7 @@ impl Entries {
             .by_hash
             .get_mut(&hash)?
             .iter_mut()
+            .rev() // Guava chains a new entry first, so it answers for an older one that came to equal it.
             .find(|entry| entry.matches(id, key))?;
         self.uses += 1;
         self.by_use.remove(&entry.used);
@@ -244,14 +293,20 @@ impl EncoderCache {
     }
 
     fn encode(&self, stack: &ItemStack, id: &str, value: &mut Tag) {
-        let own = key_for(id, value);
+        let own = key_for(id, value, Reads::Equals);
         let built_in = own.is_none();
         if built_in && CACHED_BUILT_INS.binary_search(&id).is_err() {
             return;
         }
         let key = own.unwrap_or_else(|| value.clone());
+        let holds = built_in && HOLD_STACKS.contains(&id);
+        let hashed = match any_hashed_apart() {
+            true if holds => holder_key(stack, id, Reads::HashCode),
+            true => hash_key(stack, id, value),
+            false => None,
+        };
         let mut hasher = DefaultHasher::new();
-        (id, &key).hash(&mut hasher);
+        (id, hashed.as_ref().unwrap_or(&key)).hash(&mut hasher);
         let hash = hasher.finish();
         let known = self.entries().get(hash, id, &key);
         if let Some(encoded) = known {
@@ -262,7 +317,11 @@ impl EncoderCache {
             *value = encoded;
         }
         let shared = stack.data().and_then(|data| data.shared.get(id));
-        let cached = shared.map_or(Cached::Key(key), |shared| Cached::Shared(shared.clone()));
+        let cached = match shared {
+            Some(shared) => Cached::Shared(shared.clone()),
+            None if holds => Cached::Holder(Box::new(stack.clone())),
+            None => Cached::Key(key),
+        };
         self.entries().insert(hash, id, cached, value.clone());
     }
 
@@ -272,7 +331,7 @@ impl EncoderCache {
             return None;
         }
         let nested = |nested: &ItemStack| {
-            let mut patch = keyed_patch(nested);
+            let mut patch = keyed_patch(nested, Reads::Equals);
             if let Some(patch) = &mut patch {
                 self.encode_patch(nested, patch);
             }
@@ -284,14 +343,24 @@ impl EncoderCache {
     }
 }
 
-/// The persistent patch of `stack` with its own values as they are, and only the keys of those
-/// that the stacks inside it opted in: what Java's key of a component that holds stacks compares.
-pub(super) fn keyed_patch(stack: &ItemStack) -> Option<Tag> {
+/// What `reads` takes of the component `id` of `stack`, which holds other stacks.
+fn holder_key(stack: &ItemStack, id: &str, reads: Reads) -> Option<Tag> {
+    keyed_patch(stack, reads)?.get(id).cloned()
+}
+
+/// The persistent patch of `stack` with its own values as they are, and only what `reads` takes of
+/// those that the stacks inside it opted in: Java's key of a component that holds stacks.
+pub(super) fn keyed_patch(stack: &ItemStack, reads: Reads) -> Option<Tag> {
     encode_persistent_components(stack, true, &|_| true, &|nested| {
-        let mut patch = keyed_patch(nested);
+        let mut patch = keyed_patch(nested, reads);
         if let Some(Tag::Compound(entries)) = &mut patch {
             entries.for_each_mut(|id, value| {
-                if let Some(key) = key_for(&id.to_string_lossy(), value) {
+                let id = id.to_string_lossy();
+                let key = match reads {
+                    Reads::Equals => key_for(&id, value, reads),
+                    Reads::HashCode => hash_key(nested, &id, value),
+                };
+                if let Some(key) = key {
                     *value = key;
                 }
             });

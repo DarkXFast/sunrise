@@ -40,6 +40,26 @@ fn set_in_place(stack: &ItemStack, value: i32) {
 }
 
 #[test]
+fn a_value_keeps_what_it_was_made_with() {
+    with_shared_components(&["test:charge"], || {
+        let stack = charged(1);
+        let first = |stack: &ItemStack| first_shared_value(&stack.shared(&CHARGE).unwrap());
+        assert_eq!(first(&stack), Tag::Int(1));
+        for value in [2, 3] {
+            set_in_place(&stack, value);
+            assert_eq!(first(&stack.clone()), Tag::Int(1));
+        }
+        let mut anew = stack.clone();
+        anew.set(&CHARGE, 3).unwrap();
+        assert_eq!(first(&anew), Tag::Int(3), "set anew");
+        let mut detached = crate::__private::shared_components(&stack).clone();
+        detached.detach();
+        let detached = detached.get("test:charge").unwrap();
+        assert_eq!(first_shared_value(detached), Tag::Int(3), "a new identity");
+    });
+}
+
+#[test]
 fn copies_share_a_value_changed_in_place() {
     with_shared_components(&["test:charge"], || {
         let stack = charged(1);

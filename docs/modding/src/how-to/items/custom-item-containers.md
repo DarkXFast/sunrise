@@ -108,7 +108,7 @@ ComponentType::new("mymod:engine")
     .cached_encoding(EncodingKey::Fields(vec!["serial".into()]))
 ```
 
-`EncodingKey::Value` compares the whole value, so every change is saved.
+`EncodingKey::Value` compares the whole value, so every change is saved. If `hashCode` reads fewer fields than `equals`, name them with `hashed_by`: `EncodingKey::Value.hashed_by(["id", "components"])` is a value that holds a stack and hashes it without its count. The cache finds an entry by the hash the value had when it was saved, then compares the value as it is now, so a count changed in place still saves as it was, and so does another value with the new count. If the class computes its hash once, in its constructor, add `.hashed_at_creation()`: a shared value then keeps its first hash, so once it was saved it finds that form whatever a mod changes in it.
 
 Define one shared `BundleConfig` for the container's component id, capacity multiplier (`1` =
 64 normal items, `4` = 256, `8` = 512, etc.), and optional item tag filter:

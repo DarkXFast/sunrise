@@ -181,6 +181,222 @@ fn a_stack_inside_another_writes_its_cached_form() {
     });
 }
 
+const STEW: &str = "test:stew";
+
+/// A held stack, whose Java `equals` compares it all and whose `hashCode` leaves the count out. One of 0 is empty and saves as `{}`.
+struct Stew;
+impl Component for Stew {
+    type Value = i32;
+    fn id(&self) -> &str {
+        STEW
+    }
+    fn decode(&self, value: &Tag) -> Option<i32> {
+        match (value, value.get("count")) {
+            (Tag::Compound(_), None) => Some(0),
+            (_, Some(Tag::Int(count))) => Some(*count),
+            _ => None,
+        }
+    }
+    fn encode(&self, count: i32) -> Tag {
+        if count == 0 {
+            return Tag::Compound(Default::default());
+        }
+        Tag::compound([
+            ("id", Tag::String("test:mushrooms".into())),
+            ("components", Tag::compound([("hot", Tag::Int(1))])),
+            ("count", Tag::Int(count)),
+        ])
+    }
+}
+
+fn stew(count: i32) -> ItemStack {
+    let mut stack = ItemStack::new("minecraft:stone", 1);
+    let value = Stew.encode(count);
+    stack.data_mut().set_other(STEW, Some(value));
+    stack
+}
+
+fn set_count(stack: &ItemStack, count: i32) {
+    let shared = stack.data().unwrap().shared().get(STEW).unwrap();
+    shared
+        .mutate(&mut FakeHost::new(), &Stew, |value| *value = count)
+        .unwrap();
+}
+
+/// The count that a save of `stack` writes, as the stack loaded from it reads it.
+fn saved_count(stack: &ItemStack, items: &Items) -> i32 {
+    let loaded = item_from_nbt(&item_to_nbt(stack, items)).unwrap();
+    let value = loaded.data().unwrap().value(STEW).unwrap().into_owned();
+    Stew.decode(&value).unwrap()
+}
+
+fn with_stews(key: EncodingKey, test: impl FnOnce(&Items)) {
+    with_shared_components(&[STEW], || {
+        with_cached_encodings_for_tests(&[(STEW, key)], || test(&Items::default()));
+    });
+}
+
+fn hashed_without_count(equals: EncodingKey) -> EncodingKey {
+    equals.hashed_by(["id", "components"])
+}
+
+/// An entry is found by the hash it was made with and compared as its value is now.
+#[test]
+fn a_field_that_only_equals_reads_is_compared_as_it_is_now() {
+    let named = ["id", "components", "count"].map(String::from).to_vec();
+    for equals in [EncodingKey::Value, EncodingKey::Fields(named)] {
+        with_stews(hashed_without_count(equals), |items| {
+            let [first, three, two] = [4, 3, 2].map(stew);
+            assert_eq!(saved_count(&first, items), 4);
+            set_count(&first, 3);
+            assert_eq!(saved_count(&first, items), 4, "saved before the change");
+            assert_eq!(saved_count(&three, items), 4, "equals the changed value");
+            assert_eq!(saved_count(&two, items), 2, "equals no entry");
+            assert_eq!(items.encoder_cache().len(), 2);
+            assert_eq!([3, 2].map(|count| saved_count(&stew(count), items)), [4, 2]);
+            assert_eq!(saved_count(&stew(4), items), 4);
+            assert_eq!(items.encoder_cache().len(), 3, "no entry equals 4 any more");
+        });
+    }
+}
+
+#[test]
+fn the_newest_of_two_entries_that_came_to_be_equal_answers() {
+    for (changed_first, expected) in [(true, 3), (false, 4)] {
+        with_stews(hashed_without_count(EncodingKey::Value), |items| {
+            let [changed, three, two] = [4, 3, 2].map(stew);
+            let [first, second] = if changed_first {
+                [&changed, &three]
+            } else {
+                [&three, &changed]
+            };
+            for stack in [first, second, &two] {
+                saved_count(stack, items);
+            }
+            set_count(&changed, 3);
+            assert_eq!(saved_count(&changed, items), expected);
+            assert_eq!(saved_count(&three, items), expected);
+            assert_eq!(saved_count(&two, items), 2);
+        });
+    }
+}
+
+#[test]
+fn a_changed_field_that_the_hash_reads_too_is_saved() {
+    with_stews(EncodingKey::Value, |items| {
+        let first = stew(4);
+        assert_eq!(saved_count(&first, items), 4);
+        set_count(&first, 3);
+        assert_eq!(saved_count(&first, items), 3);
+        assert_eq!(saved_count(&stew(3), items), 3);
+        assert_eq!(saved_count(&stew(2), items), 2);
+    });
+}
+
+/// A hash computed in the constructor finds the entry of a stew that was emptied after its save, and none for one emptied before it.
+#[test]
+fn a_hash_made_at_creation_outlasts_a_change_of_what_it_reads() {
+    let key = || hashed_without_count(EncodingKey::Value).hashed_at_creation();
+    with_stews(key(), |items| {
+        let saved = stew(1);
+        assert_eq!(saved_count(&saved, items), 1);
+        set_count(&saved, 0);
+        assert_eq!(saved_count(&saved, items), 1, "saved before it was emptied");
+        assert_eq!(saved_count(&saved.clone(), items), 1);
+        assert_eq!(items.encoder_cache().len(), 1);
+        assert_eq!(saved_count(&stew(0), items), 0, "made empty: another hash");
+        let same_hash = stew(1);
+        set_count(&same_hash, 0);
+        assert_eq!(saved_count(&same_hash, items), 1, "equals the emptied one");
+    });
+    with_stews(key(), |items| {
+        let unsaved = stew(1);
+        set_count(&unsaved, 0);
+        assert_eq!(item_to_nbt(&unsaved, items), item_to_nbt(&stew(0), items));
+        assert_eq!(saved_count(&unsaved, items), 0, "never saved as 1");
+        set_count(&unsaved, 5);
+        assert_eq!(saved_count(&unsaved, items), 0, "its entry keeps the hash");
+    });
+}
+
+/// The hash fields default to those `equals` compares.
+#[test]
+fn a_whole_value_can_keep_the_hash_of_its_creation() {
+    with_stews(EncodingKey::Value.hashed_at_creation(), |items| {
+        let first = stew(4);
+        assert_eq!(saved_count(&first, items), 4);
+        set_count(&first, 3);
+        assert_eq!(saved_count(&first, items), 4);
+        assert_eq!(saved_count(&stew(3), items), 3, "made with another hash");
+    });
+}
+
+/// Without the option, a change of what the hash reads leaves the old entry behind.
+#[test]
+fn a_live_hash_misses_the_entry_after_a_change_of_what_it_reads() {
+    with_stews(hashed_without_count(EncodingKey::Value), |items| {
+        let first = stew(1);
+        assert_eq!(saved_count(&first, items), 1);
+        set_count(&first, 0);
+        assert_eq!(saved_count(&first, items), 0);
+        assert_eq!(items.encoder_cache().len(), 2);
+    });
+}
+
+/// A chest saved with a stew that is emptied in place finds its own entry by the stew's first hash.
+#[test]
+fn a_held_value_keeps_the_hash_of_its_creation() {
+    let chest_counts = |key: EncodingKey| {
+        let mut out = [0; 2];
+        with_stews(key, |items| {
+            let stew = stew(1);
+            let mut chest = ItemStack::new("minecraft:chest", 1);
+            chest.data_mut().container.push((0, stew.clone()));
+            for (count, out) in [1, 0].into_iter().zip(&mut out) {
+                set_count(&stew, count);
+                let loaded = item_from_nbt(&item_to_nbt(&chest, items)).unwrap();
+                let nested = &loaded.data().unwrap().container[0].1;
+                let value = nested.data().unwrap().value(STEW).unwrap().into_owned();
+                *out = Stew.decode(&value).unwrap();
+            }
+        });
+        out
+    };
+    let live = hashed_without_count(EncodingKey::Value);
+    assert_eq!(chest_counts(live.clone().hashed_at_creation()), [1, 1]);
+    assert_eq!(chest_counts(live), [1, 0]);
+}
+
+/// A chest's own entry hashes and compares the values inside it as their Java methods do.
+#[test]
+fn a_value_inside_a_held_stack_is_compared_as_it_is_now() {
+    with_stews(hashed_without_count(EncodingKey::Value), |items| {
+        let chest = |stack: &ItemStack| {
+            let mut chest = ItemStack::new("minecraft:chest", 1);
+            chest.data_mut().container.push((0, stack.clone()));
+            chest
+        };
+        let count = |chest: &ItemStack| {
+            let loaded = item_from_nbt(&item_to_nbt(chest, items)).unwrap();
+            let nested = &loaded.data().unwrap().container[0].1;
+            let value = nested.data().unwrap().value(STEW).unwrap().into_owned();
+            Stew.decode(&value).unwrap()
+        };
+        let first = stew(4);
+        assert_eq!(count(&chest(&first)), 4);
+        set_count(&first, 3);
+        let entries = items.encoder_cache().len();
+        assert_eq!(count(&chest(&first)), 4);
+        assert_eq!(count(&chest(&stew(3))), 4);
+        assert_eq!(
+            items.encoder_cache().len(),
+            entries,
+            "the chest's own entry"
+        );
+        assert_eq!(count(&chest(&stew(2))), 2);
+    });
+}
+
 #[test]
 fn a_value_that_is_not_shared_is_cached_by_its_key_too() {
     with_cached_encodings_for_tests(&[(ENGINE, by_serial())], || {
