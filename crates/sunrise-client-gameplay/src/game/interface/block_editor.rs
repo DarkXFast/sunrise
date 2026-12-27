@@ -973,6 +973,69 @@ pub(in crate::game) fn on_off(on: bool) -> Text {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "daily"]
+    fn missing_block_editor_entity_keeps_editor_when_close_is_vetoed() {
+        const TEST: &str = "game::client_side::block_editor::tests::missing_block_editor_entity_keeps_editor_when_close_is_vetoed";
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            TEST,
+            "SUNRISE_BLOCK_EDITOR_CLOSE_VETO_CHILD",
+            &["missing_entity"],
+        ) {
+            return;
+        }
+
+        struct VetoClose;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for VetoClose {
+            fn screen_opening(
+                &self,
+                _host: &dyn mod_api::ClientHost,
+                event: &mut mod_api::ScreenOpeningEvent<'_>,
+            ) -> Option<mod_api::ScreenOpening> {
+                (event.current.id == "block_editor" && event.new.id == "playing")
+                    .then_some(mod_api::ScreenOpening::Cancel)
+            }
+        }
+
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new("veto_close", Box::new(VetoClose))].into(),
+            || {
+                crate::game::native_entity_refs::tests::with_client_game(|game| {
+                    game.with_here(|game, lp| {
+                        let pos = (0, 64, 0);
+                        let _log = game.open_test_coincident_block_editor(lp, pos);
+                        assert_eq!(game.client.screen, Screen::BlockEditor);
+                        assert!(game.client.block_editor.0.is_some());
+
+                        assert!(lp.common.lv.world.block_entities.remove(&pos).is_some());
+                        assert!(game.with_block_editor(lp, |_, _| ()).is_none());
+
+                        assert_eq!(
+                            game.client.screen,
+                            Screen::BlockEditor,
+                            "the hook veto keeps the editor screen open"
+                        );
+                        assert!(
+                            game.client.block_editor.0.is_some(),
+                            "the editor state survives the veto"
+                        );
+
+                        use sunrise_level::structure_block::{StructureBlock, StructureMode};
+                        lp.common.lv.world.block_entities.insert(
+                            pos,
+                            BlockEntity::StructureBlock(Box::new(StructureBlock::new(
+                                StructureMode::Load,
+                            ))),
+                        );
+                        assert!(game.with_block_editor(lp, |screen, _| screen.pos).is_some());
+                        assert!(game.client.block_editor.0.is_some());
+                    });
+                });
+            },
+        );
+    }
+
     struct TooltipEditor;
 
     impl Editor for TooltipEditor {
