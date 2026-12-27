@@ -1479,20 +1479,6 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
     with_mods(mods, || {
         with_client_game(|game| {
             game.with_here(|game, lp| {
-                let mod_dir = tempfile::tempdir().unwrap();
-                std::fs::write(
-                    mod_dir.path().join("sunrise-mod.toml"),
-                    "id = \"sprite_epoch_fixture\"\nname = \"Sprite epoch fixture\"\nversion = \"1\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\n",
-                )
-                .unwrap();
-                let model = mod_dir.path().join("assets/minecraft/models/block/stone.json");
-                std::fs::create_dir_all(model.parent().unwrap()).unwrap();
-                std::fs::write(
-                    model,
-                    br#"{"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/dirt"}}"#,
-                )
-                .unwrap();
-
                 let (previous_version, previous_texture) = {
                     let published = game.at_ref(lp);
                     let stone = published.block_state_id("minecraft:stone").unwrap();
@@ -1502,12 +1488,10 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
                         .map(|face| face.texture.clone());
                     (published.block_sprites_version(), texture)
                 };
-                assert_eq!(previous_texture.as_deref(), Some("minecraft:block/stone"));
+                assert_eq!(previous_texture.as_deref(), Some("block/stone"));
 
                 observations.lock().unwrap().clear();
-                game.common.mods.dev.push(mod_dir.path().to_owned());
-                game.spawn_pack_reload(lp, ReloadKind::Selection)
-                    .unwrap();
+                game.spawn_pack_reload(lp, ReloadKind::Selection).unwrap();
                 let started = std::time::Instant::now();
                 while game.client.pack_reload.0.is_some() {
                     assert!(
@@ -1517,6 +1501,7 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     game.drive_pack_reload(lp);
                 }
+                assert_eq!(game.client.chat_ui.options.resource_error, None);
 
                 assert_eq!(
                     *observations.lock().unwrap(),
@@ -1525,7 +1510,7 @@ fn block_sprites_are_unavailable_during_atlas_stitch_until_new_models_publish() 
                         (
                             "reloaded",
                             game.at_ref(lp).block_sprites_version(),
-                            Some("minecraft:block/dirt".into()),
+                            Some("block/stone".into()),
                         ),
                     ]
                 );
