@@ -208,9 +208,9 @@ impl ClientGame<'_> {
     }
 
     /// For a client mod: changes each time the resources load (a resource pack turned on or off can move every
-    /// sprite): ask `block_sprites` again after `client_resources_reloaded`. During `texture_atlas_stitched`, this
-    /// stays at the published model generation; block sprite answers are unavailable until the new model store is
-    /// published. API 380.
+    /// sprite): ask `block_sprites` again after `client_resources_reloaded`. During a client resource load or reload,
+    /// the version stays at the published model generation while `texture_atlas_stitched` runs with the new blocks
+    /// atlas staged, and block sprite answers are unavailable until the new model store is published. API 380.
     pub(in crate::game) fn block_sprites_version(&self) -> u64 {
         self.client.client_pack.render.generation
     }
