@@ -466,6 +466,7 @@ fn enchantments_equal(first: &[(Arc<str>, u32)], second: &[(Arc<str>, u32)]) -> 
 }
 
 use sunrise_world::component_value::{consume_effects::Admitted, source::normalized_identifier};
+use sunrise_world::item_defaults::{VANILLA_STACK_CEILING, stack_count_in_range};
 
 /// A saved consumable decoded once for use animation, countdown and completion.
 #[derive(Clone, Debug, PartialEq)]
@@ -1330,6 +1331,15 @@ impl ItemStack {
             None => Some(1),
         }
     }
+    /// `ItemInstance.getMaxStackSize` as a slot applies it: the effective size, kept to
+    /// `1..=`[`ItemInfo::stack_ceiling`]. A malformed legacy patch leaves the item's own size.
+    pub fn max_stack_size(&self, info: Option<&ItemInfo>) -> u32 {
+        let ceiling = info.map_or(VANILLA_STACK_CEILING as u32, ItemInfo::stack_ceiling);
+        match self.effective_max_stack_size(info) {
+            Some(size) => size.clamp(1, i64::from(ceiling)) as u32,
+            None => info.map_or(64, |i| i.max_stack).max(1),
+        }
+    }
     /// Effective villager food nutrition, including a stack's override or removal.
     pub fn villager_food(&self, info: Option<&ItemInfo>) -> Option<i32> {
         if let Some(data) = self.data() {
@@ -2190,10 +2200,9 @@ fn template_from_with(tag: &Tag, effects: Option<&Arc<[Admitted]>>) -> Option<It
     if id == "minecraft:air" {
         return None;
     }
-    // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
-    // template outside it does not decode.
+    // `ItemStackTemplate.CODEC`: a template whose `count` is out of range does not decode.
     let count = tag.get("count").and_then(int).unwrap_or(1);
-    if !(1..=99).contains(&count) {
+    if !stack_count_in_range(&id, count) {
         return None;
     }
     let (damage, extra) = decode_components_inner(tag.get("components"), true, effects);

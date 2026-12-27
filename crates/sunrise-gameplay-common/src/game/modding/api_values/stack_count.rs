@@ -74,9 +74,10 @@ pub(in crate::game) fn admit_stack_limits(
     definition: &ItemInfo,
     damage: Option<u32>,
 ) -> Result<(), StackWriteError> {
-    let Some(maximum @ 1..=99) = stack.effective_max_stack_size(Some(definition)) else {
-        return Err(StackWriteError::InvalidMaximum);
-    };
+    let maximum = stack
+        .effective_max_stack_size(Some(definition))
+        .filter(|size| (1..=i64::from(definition.stack_ceiling())).contains(size))
+        .ok_or(StackWriteError::InvalidMaximum)?;
     let max_damage = "minecraft:max_damage";
     let carries_max_damage = stack.carries_component(Some(definition), max_damage);
     if !sunrise_world::item_template::durability_allows_stack_size(carries_max_damage, maximum) {

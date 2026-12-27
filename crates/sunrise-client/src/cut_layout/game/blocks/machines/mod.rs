@@ -17,6 +17,8 @@ pub(crate) mod contents_changed_tests;
 #[cfg(test)]
 pub(crate) mod contents_watch_tests;
 #[cfg(test)]
+pub(crate) mod raised_stack_size_tests;
+#[cfg(test)]
 pub(crate) mod tank_reopen_tests;
 
 #[cfg(test)]

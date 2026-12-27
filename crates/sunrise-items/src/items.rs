@@ -20,6 +20,7 @@ use sunrise_core::{
     nbt::Tag,
     random::RandomSource,
 };
+use sunrise_world::item_defaults::VANILLA_STACK_CEILING;
 use sunrise_world::registry::{BlockRegistry, BlockStateId};
 use sunrise_world::{
     item_defaults::ItemDefaults,
@@ -456,6 +457,12 @@ pub const VANILLA_BUNDLE_ITEMS: [&str; 17] = [
 ];
 
 impl ItemInfo {
+    /// The highest count and `max_stack_size` a stack of this item takes: vanilla's 99, or this
+    /// item's default size a native mod raised past it.
+    pub fn stack_ceiling(&self) -> u32 {
+        self.max_stack.max(VANILLA_STACK_CEILING as u32)
+    }
+
     /// Whether this item is the vanilla item `vanilla`, or a content mod's item
     /// copied from it: what vanilla's `instanceof` on the item's class asks
     /// (a content item copies its template's class, as a NeoForge mod's
@@ -4386,16 +4393,20 @@ fn prototype_int(
 /// when the data carries one (`!minecraft:max_stack_size` pinning it to 1),
 /// else the item's own maximum and 64 for an item the registry does not know.
 pub fn item_max_stack(items: &Items, stack: &ItemStack) -> u32 {
+    let info = items.get(&stack.item);
+    let ceiling = info.map_or(VANILLA_STACK_CEILING as u32, ItemInfo::stack_ceiling);
     let patched = stack.data().and_then(|d| {
         if d.other("!minecraft:max_stack_size").is_some() {
             return Some(1);
         }
         match d.other("minecraft:max_stack_size") {
-            Some(sunrise_core::nbt::Tag::Int(n)) if (1..=99).contains(n) => Some(*n as u32),
+            Some(sunrise_core::nbt::Tag::Int(n)) => {
+                u32::try_from(*n).ok().filter(|n| (1..=ceiling).contains(n))
+            }
             _ => None,
         }
     });
-    patched.unwrap_or_else(|| items.get(&stack.item).map_or(64, |i| i.max_stack))
+    patched.unwrap_or_else(|| info.map_or(64, |i| i.max_stack))
 }
 
 #[cfg(test)]

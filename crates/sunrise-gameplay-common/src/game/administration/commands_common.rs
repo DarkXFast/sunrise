@@ -520,10 +520,11 @@ pub trait CommandsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
 
     /// `ItemStack.getMaxStackSize`: the `max_stack_size` component, else the item's.
     fn stack_max_size(&self, s: &ItemStack) -> u32 {
-        if let Some(Tag::Int(n)) = s.data().and_then(|d| d.other("minecraft:max_stack_size")) {
-            return (*n).clamp(1, 99) as u32;
+        let info = self.items().get(&s.item);
+        match s.data().and_then(|d| d.other("minecraft:max_stack_size")) {
+            Some(Tag::Int(_)) => s.max_stack_size(info),
+            _ => info.map_or(64, |i| i.max_stack),
         }
-        self.items().get(&s.item).map_or(64, |i| i.max_stack)
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> CommandsCommonGameExt1<'__sg> for G {}
