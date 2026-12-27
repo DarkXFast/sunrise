@@ -933,7 +933,7 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// default does nothing.
     #[allow(clippy::too_many_arguments)]
     fn before_update_shape(
-        &self,
+        &mut self,
         _ticks: &mut Ticks,
         _pos: BlockPos,
         _state: BlockStateId,
