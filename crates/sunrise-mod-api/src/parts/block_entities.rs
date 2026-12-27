@@ -1428,10 +1428,10 @@ impl BlockEntitiesRegistrar for PartRegistrar {
         };
         self.block_entity_menu_titles.insert(
             id,
-            mod_vocab::__private::RegisteredBlockEntityMenuTitle {
-                owner: mod_vocab::__private::game::CallbackOwner::for_mod(self.mod_id),
+            mod_vocab::__private::RegisteredBlockEntityMenuTitle::new(
+                mod_vocab::__private::game::CallbackOwner::for_mod(self.mod_id),
                 title,
-            },
+            ),
         );
     }
 

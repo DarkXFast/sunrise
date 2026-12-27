@@ -55,12 +55,25 @@ pub struct RegisteredBlockEntityTransform {
 
 /// One retained menu title callback, with its owner and session-wide panic state.
 // no wire: native callback and process-local enablement.
-// exhaustive: internal engine registration record in parts::block_entities.
+// hidden: the engine reads the installed callback, while mods declare it on the type builder.
+#[doc(hidden)]
+#[non_exhaustive]
 pub struct RegisteredBlockEntityMenuTitle {
     /// The mod that registered this callback and its quarantine state.
     pub owner: crate::callback_owner::CallbackOwner,
     /// The callback that names the menu.
     pub title: Arc<dyn crate::BlockEntityMenuTitle>,
+}
+
+impl RegisteredBlockEntityMenuTitle {
+    // hidden: constructed by sunrise-mod-api during mod registration.
+    #[doc(hidden)]
+    pub fn new(
+        owner: crate::callback_owner::CallbackOwner,
+        title: Arc<dyn crate::BlockEntityMenuTitle>,
+    ) -> Self {
+        Self { owner, title }
+    }
 }
 
 // hidden: the engine reads the installed callback, while mods declare it on the type builder.
