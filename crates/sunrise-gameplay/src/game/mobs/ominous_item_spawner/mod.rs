@@ -108,7 +108,7 @@ impl ServerGame<'_> {
         let saved = sunrise_sim::entity_nbt::uuid(&tag);
         let uuid = saved.unwrap_or_else(sunrise_sim::save::random_uuid);
         // Its saved UUID and the attachments saved under it (#7398).
-        self.remember_uuid(lp, id, Some(uuid), &tag);
+        self.remember_sidecars(lp, id, Some(uuid), &tag);
         // Entity.load's `setYRot`, `setXRot`, and `setRot`; the save writes the rotation back from this tag.
         let rotation = sunrise_sim::entity_nbt::loaded_rotation(&tag);
         if let sunrise_core::nbt::Tag::Compound(map) = &mut tag {
