@@ -1,8 +1,11 @@
 //! Common passenger attachment and seating helpers shared by server and client.
 use crate::game::tnt_common::tnt_seat;
 use mod_api::{__private::entity_types as vt, EntityTypeKey};
-use sunrise_core::geometry::Vec3;
-use sunrise_sim::{mobs::riders, store::riding_authority::is_boat_kind};
+use sunrise_core::{geometry::Vec3, mth::wrap_degrees_f32};
+use sunrise_sim::{
+    mobs::{Mob, riders},
+    store::riding_authority::is_boat_kind,
+};
 
 /// Primed TNT's box is 0.98 wide.
 const TNT_BOX_WIDTH: f32 = 0.98;
@@ -109,6 +112,15 @@ pub fn boat_seat_facing(
         (true, false) => 270.0,
     };
     (boat_yaw + turn, boat_previous_yaw + turn)
+}
+
+/// `AbstractBoat.positionRider`'s turn of the mob `m`: its head turns `delta` with the boat, its body faces `body` and `Mob.clampHeadRotationToBody` keeps the head near it.
+pub fn turn_mob_in_boat(m: &mut Mob, delta: f32, body: f32) {
+    m.head_yaw += delta;
+    m.body_yaw = body;
+    let limit = m.kind.max_head_y_rot;
+    let off = wrap_degrees_f32(body - m.head_yaw);
+    m.head_yaw += off - off.clamp(-limit, limit);
 }
 
 /// `Player`'s passenger attachment for synced pose `pose` (the `Pose` id): the top of its box in `Player.POSES`, at the player's scale.
