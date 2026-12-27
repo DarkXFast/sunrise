@@ -1139,6 +1139,36 @@ mod tests {
             .expect("close the settings TOML block")
             .0;
 
+        let guide_value: toml::Value = toml.parse().expect("parse the settings TOML block");
+        let template_value: toml::Value = TEMPLATE.parse().expect("parse the config template");
+        for section in [
+            "server",
+            "world",
+            "properties",
+            "engine",
+            "backups",
+            "updates",
+            "panel",
+            "api",
+        ] {
+            let expected = template_value
+                .get(section)
+                .unwrap_or_else(|| panic!("config template is missing [{section}]"))
+                .as_table()
+                .expect("config template section is a table");
+            let actual = guide_value
+                .get(section)
+                .unwrap_or_else(|| panic!("hosting guide is missing [{section}]"))
+                .as_table()
+                .expect("hosting guide section is a table");
+            for key in expected.keys() {
+                assert!(
+                    actual.contains_key(key),
+                    "hosting guide is missing [{section}].{key}"
+                );
+            }
+        }
+
         assert_eq!(Config::parse(toml).unwrap(), Config::default());
     }
 
