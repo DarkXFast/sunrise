@@ -284,6 +284,7 @@ impl HudAtlas {
                             | "gui/title/background/panorama_2"
                             | "gui/title/background/panorama_3"
                             | "gui/presets/isles"
+                            | crate::creative_page_sprites::FABRIC_SHEET
                     )
                     || name.starts_with("font/")))
             .then_some(((name, w, h, pixels), flags, gui_size, animated, maps))
@@ -459,6 +460,9 @@ impl HudAtlas {
             placed_sprites,
             translucent,
         } = stitch_pixels(base_images, placements, size, &gui_sizes, &sprite_borders)?;
+        if let Some(&sheet) = sprites.get(crate::creative_page_sprites::FABRIC_SHEET) {
+            sprites.extend(crate::creative_page_sprites::sheet_cells(sheet));
+        }
         let mut loaded = crate::sprites::Sprites::new(root.clone());
         animated.sort();
         let (sprite_animations, sprite_animation_placements) = initialize_animations(

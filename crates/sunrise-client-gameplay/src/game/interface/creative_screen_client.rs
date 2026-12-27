@@ -681,7 +681,7 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 mod page_arrow_tests {
     use super::*;
     use sunrise_client::{
-        hud::{GuiSprite, HudAtlas},
+        hud::{GuiSprite, HudAtlas, Rect},
         widgets::{self, Cursor, ScreenInfo},
     };
     use sunrise_game_data::lang::{Language, scoped};
@@ -725,19 +725,108 @@ mod page_arrow_tests {
         }
     }
 
+    /// The arrow named `name` of `atlas`.
+    fn arrow_rect(atlas: &HudAtlas, name: &str) -> Rect {
+        let id = format!("sunrise:gui/creative_page_{name}");
+        let Some(GuiSprite::Present { rect, .. }) = atlas.gui_lookup(&id) else {
+            panic!("no {id}")
+        };
+        assert_eq!((rect.w, rect.h), (10, 12), "{id}");
+        rect
+    }
+
+    /// The `w x h` texels of `atlas` that `rect` covers.
+    fn texels(atlas: &HudAtlas, rect: Rect, (w, h): (u32, u32)) -> Vec<[u8; 4]> {
+        let texel = |u: f32, v: f32| {
+            let (x, y) = (u * atlas.width as f32, v * atlas.height as f32);
+            (x.round() as u32, y.round() as u32)
+        };
+        let (x0, y0) = texel(rect.u0, rect.v0);
+        assert_eq!(texel(rect.u1, rect.v1), (x0 + w, y0 + h));
+        (0..w * h)
+            .map(|i| {
+                let at = ((y0 + i / w) * atlas.width + x0 + i % w) as usize * 4;
+                atlas.pixels[at..at + 4].try_into().unwrap()
+            })
+            .collect()
+    }
+
+    /// The texel at `x, y` of the test sheet: its own coordinates.
+    fn sheet_texel(x: u32, y: u32) -> [u8; 4] {
+        [x as u8, y as u8, ((x >> 8) | (y >> 8) << 4) as u8, 255]
+    }
+
+    const FABRIC_SHEET: &str = "assets/fabric/textures/gui/creative_buttons.png";
+
+    /// An atlas of resources whose only texture is `path`, `side` texels square.
+    fn atlas_with(path: &str, side: u32) -> HudAtlas {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut encoder = png::Encoder::new(std::fs::File::create(file).unwrap(), side, side);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels: Vec<u8> = (0..side * side)
+            .flat_map(|i| sheet_texel(i % side, i / side))
+            .collect();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+        let source =
+            sunrise_assets::resource_source::ResourceSource::directory(dir.path().to_path_buf());
+        HudAtlas::build(&source).unwrap()
+    }
+
+    #[test]
+    fn page_arrows_are_fabrics_sheet_cells_when_the_resources_have_it() {
+        let cells = [
+            ("previous", (0, 0)),
+            ("next", (10, 0)),
+            ("previous_highlighted", (20, 0)),
+            ("next_highlighted", (30, 0)),
+            ("previous_disabled", (0, 12)),
+            ("next_disabled", (10, 12)),
+        ];
+        // A higher-resolution pack's sheet is cut at the same places.
+        for scale in [1, 2, 4] {
+            let atlas = atlas_with(FABRIC_SHEET, 256 * scale);
+            for (name, (u, v)) in cells {
+                let (w, h) = (10 * scale, 12 * scale);
+                let cell: Vec<_> = (0..w * h)
+                    .map(|i| sheet_texel(u * scale + i % w, v * scale + i / w))
+                    .collect();
+                let drawn = texels(&atlas, arrow_rect(&atlas, name), (w, h));
+                assert!(drawn == cell, "{name} at {scale}x");
+            }
+        }
+        // Another texture of the namespace is not the sheet: Sunrise's own arrows.
+        let own = atlas_with("assets/fabric/textures/gui/other_buttons.png", 256);
+        for (name, _) in cells {
+            let (.., art) = sunrise_client_render::creative_page_sprites::images()
+                .find(|(id, ..)| *id == format!("sunrise:gui/creative_page_{name}"))
+                .unwrap();
+            let drawn = texels(&own, arrow_rect(&own, name), (10, 12));
+            assert_eq!(drawn.as_flattened(), art, "{name}");
+        }
+    }
+
     #[test]
     fn page_arrows_draw_their_state_and_narrate() {
-        let atlas = HudAtlas::build(&sunrise_assets::resource_source::ResourceSource::directory(
+        let own = HudAtlas::build(&sunrise_assets::resource_source::ResourceSource::directory(
             "/nonexistent/sunrise-test-assets".into(),
         ))
         .unwrap();
+        for atlas in [own, atlas_with(FABRIC_SHEET, 256)] {
+            page_arrows_draw_from(&atlas);
+        }
+    }
+
+    fn page_arrows_draw_from(atlas: &HudAtlas) {
         let sprite = |name: &str| {
-            let id = format!("sunrise:gui/creative_page_{name}");
-            let Some(GuiSprite::Present { rect, .. }) = atlas.gui_lookup(&id) else {
-                panic!("no {id}")
-            };
-            assert_eq!((rect.w, rect.h), (10, 12), "{id}");
-            [rect.u0, rect.v0]
+            let rect = arrow_rect(atlas, name);
+            [[rect.u0, rect.v0], [rect.u1, rect.v1]]
         };
         let origin = (100.0, 100.0);
         let (previous, next, outside) = ((275.0, 110.0), (285.0, 110.0), (0.0, 0.0));
@@ -773,7 +862,7 @@ mod page_arrow_tests {
             widgets::begin_screen(|| ScreenInfo::new("creative", ""));
             let _ = widgets::take_cursor();
             let mut batch = HudBatch::scratch([400, 300]);
-            draw_creative_page_arrows(&mut batch, &atlas, origin, at, &creative(page));
+            draw_creative_page_arrows(&mut batch, atlas, origin, at, &creative(page));
             assert_eq!(widgets::take_cursor(), cursor, "case {frame}");
             // One quad each: the art is the arrow, with no label over it.
             let drawn: Vec<_> = batch
@@ -781,7 +870,7 @@ mod page_arrow_tests {
                 .as_chunks::<6>()
                 .0
                 .iter()
-                .map(|q| q[0].uv)
+                .map(|q| [q[0].uv, q[2].uv])
                 .collect();
             assert_eq!(drawn, sprites.map(sprite), "case {frame}");
             widgets::end_frame(721 + frame as u64);
