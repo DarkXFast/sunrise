@@ -35,7 +35,7 @@ def program():
     for a in 'xyz':
         for n, off in SIDES:
             spots.append((f'{a} {n}', {**base, a: lo[a] + off}))
-    for kind, own in KINDS.items():
+    for kind, own in [*KINDS.items(), ('interaction', '')]:
         for name, p in spots:
             nbt = ','.join(x for x in ('NoGravity:1b', own) if x)
             cmd(f'summon {kind} {p["x"]} {p["y"]} {p["z"]} {{{nbt}}}', f'{kind}, {name}: summon')

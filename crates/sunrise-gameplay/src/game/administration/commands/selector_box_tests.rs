@@ -21,6 +21,9 @@ fn a_box_selector_meets_the_box_of_every_kind() {
                 ("interaction", "width:2f,height:3f", 3.0, 0),
                 ("interaction", "width:2f,height:3f", 7.9, 1),
                 ("interaction", "width:2f,height:3f", 8.0, 0),
+                // The size it is made with, one by one.
+                ("interaction", "", 3.6, 1),
+                ("interaction", "", 3.5, 0),
                 // No size: only strictly inside.
                 ("marker", "", 5.5, 1),
                 ("marker", "", 4.0, 0),
