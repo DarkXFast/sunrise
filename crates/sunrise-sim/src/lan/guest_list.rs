@@ -218,6 +218,7 @@ impl GuestList {
     /// `ServerLevel.removePlayerImmediately` for a respawn: the listener keeps the old body and the row starts a fresh one.
     pub fn retain_body(&mut self, index: usize, pose: BodyPose) -> PlayerBodyId {
         let id = self.bodies.retain(&mut self.rows[index], pose);
+        self.rows[index].component_hashes = Default::default();
         self.reindex();
         id
     }

@@ -6,6 +6,7 @@ use sunrise_core::fast_hash::FxHashMap;
 use sunrise_core::position::BlockPos;
 use sunrise_core::random::RandomSource;
 use sunrise_game_data::block_entity_nbt;
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_items::items::{ItemStack, Items};
 use sunrise_level::containers::BlockEntity;
 use sunrise_sim::{block_entity_item, furnace::FurnaceCooking};
@@ -59,7 +60,8 @@ pub fn source_snapshot(
     }
 }
 
-/// Captures the live, saved or empty block entity for a loot roll.
+/// Captures the live, saved or empty block entity for a loot roll, which Java hands over without
+/// saving it.
 pub fn world_source(
     world: &sunrise_level::world::World,
     pos: [i32; 3],
@@ -71,9 +73,9 @@ pub fn world_source(
 ) -> Option<std::sync::Arc<sunrise_world::loot::copy::BlockSource>> {
     let key = (pos[0], pos[1], pos[2]);
     let saved = match world.block_entities.get(&key) {
-        Some(entity) => {
+        Some(entity) => encoding_live(|| {
             live_full_metadata(world, key, entity, block, items, encode(key, entity, block))
-        }
+        }),
         None => saved_entity(world, pos).or_else(|| {
             // Sparse storage can omit an empty block entity, but its type's
             // implicit components still belong to the loot source. Use the
@@ -1048,8 +1050,10 @@ impl GameLevel<'_> {
         let dimension = mod_api::LevelHost::dimension(self);
         let packed_data = if let Some(entity) = self.world.block_entities.get(&key) {
             let name = &self.facts.get(state).name;
-            let current = self.encode_live_block_entity(key, entity, name);
-            let saved = live_full_metadata(self.world, key, entity, name, self.items, current);
+            let saved = encoding_live(|| {
+                let current = self.encode_live_block_entity(key, entity, name);
+                live_full_metadata(self.world, key, entity, name, self.items, current)
+            });
             self.pending
                 .record_from(self.world, at, saved, state, dimension);
             None

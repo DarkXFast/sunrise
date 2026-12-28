@@ -25,7 +25,7 @@ impl Component for Engine {
 }
 
 fn by_serial() -> EncodingKey {
-    EncodingKey::Fields(vec!["serial".into()])
+    EncodingKey::fields(["serial"])
 }
 
 fn with_engines(key: EncodingKey, test: impl FnOnce(&Items)) {
@@ -85,7 +85,7 @@ fn another_stack_with_the_same_key_writes_the_cached_form() {
 
 #[test]
 fn a_changed_key_misses_and_the_old_key_hits_again() {
-    with_engines(EncodingKey::Value, |items| {
+    with_engines(EncodingKey::whole_value(), |items| {
         let stack = engine(1, 10);
         assert_eq!(saved(&stack, items), 10);
         set_energy(&stack, 20);
@@ -243,8 +243,8 @@ fn hashed_without_count(equals: EncodingKey) -> EncodingKey {
 /// An entry is found by the hash it was made with and compared as its value is now.
 #[test]
 fn a_field_that_only_equals_reads_is_compared_as_it_is_now() {
-    let named = ["id", "components", "count"].map(String::from).to_vec();
-    for equals in [EncodingKey::Value, EncodingKey::Fields(named)] {
+    let named = ["id", "components", "count"];
+    for equals in [EncodingKey::whole_value(), EncodingKey::fields(named)] {
         with_stews(hashed_without_count(equals), |items| {
             let [first, three, two] = [4, 3, 2].map(stew);
             assert_eq!(saved_count(&first, items), 4);
@@ -263,7 +263,7 @@ fn a_field_that_only_equals_reads_is_compared_as_it_is_now() {
 #[test]
 fn the_newest_of_two_entries_that_came_to_be_equal_answers() {
     for (changed_first, expected) in [(true, 3), (false, 4)] {
-        with_stews(hashed_without_count(EncodingKey::Value), |items| {
+        with_stews(hashed_without_count(EncodingKey::whole_value()), |items| {
             let [changed, three, two] = [4, 3, 2].map(stew);
             let [first, second] = if changed_first {
                 [&changed, &three]
@@ -283,7 +283,7 @@ fn the_newest_of_two_entries_that_came_to_be_equal_answers() {
 
 #[test]
 fn a_changed_field_that_the_hash_reads_too_is_saved() {
-    with_stews(EncodingKey::Value, |items| {
+    with_stews(EncodingKey::whole_value(), |items| {
         let first = stew(4);
         assert_eq!(saved_count(&first, items), 4);
         set_count(&first, 3);
@@ -296,7 +296,7 @@ fn a_changed_field_that_the_hash_reads_too_is_saved() {
 /// A hash computed in the constructor finds the entry of a stew that was emptied after its save, and none for one emptied before it.
 #[test]
 fn a_hash_made_at_creation_outlasts_a_change_of_what_it_reads() {
-    let key = || hashed_without_count(EncodingKey::Value).hashed_at_creation();
+    let key = || hashed_without_count(EncodingKey::whole_value()).hashed_at_creation();
     with_stews(key(), |items| {
         let saved = stew(1);
         assert_eq!(saved_count(&saved, items), 1);
@@ -322,7 +322,7 @@ fn a_hash_made_at_creation_outlasts_a_change_of_what_it_reads() {
 /// The hash fields default to those `equals` compares.
 #[test]
 fn a_whole_value_can_keep_the_hash_of_its_creation() {
-    with_stews(EncodingKey::Value.hashed_at_creation(), |items| {
+    with_stews(EncodingKey::whole_value().hashed_at_creation(), |items| {
         let first = stew(4);
         assert_eq!(saved_count(&first, items), 4);
         set_count(&first, 3);
@@ -334,7 +334,7 @@ fn a_whole_value_can_keep_the_hash_of_its_creation() {
 /// Without the option, a change of what the hash reads leaves the old entry behind.
 #[test]
 fn a_live_hash_misses_the_entry_after_a_change_of_what_it_reads() {
-    with_stews(hashed_without_count(EncodingKey::Value), |items| {
+    with_stews(hashed_without_count(EncodingKey::whole_value()), |items| {
         let first = stew(1);
         assert_eq!(saved_count(&first, items), 1);
         set_count(&first, 0);
@@ -343,34 +343,226 @@ fn a_live_hash_misses_the_entry_after_a_change_of_what_it_reads() {
     });
 }
 
-/// A chest saved with a stew that is emptied in place finds its own entry by the stew's first hash.
+fn chest_of(stack: &ItemStack) -> ItemStack {
+    let mut chest = ItemStack::new("minecraft:chest", 1);
+    chest.data_mut().container = vec![(0, stack.clone())].into();
+    chest
+}
+
+fn bundle_of(stack: &ItemStack) -> ItemStack {
+    let mut bundle = ItemStack::new("minecraft:bundle", 1);
+    bundle.data_mut().bundle_contents.push(stack.clone());
+    bundle
+}
+
+/// The stack inside `holder`, a chest or a bundle, as the holder loaded from its save has it.
+fn saved_inside(holder: &ItemStack, items: &Items) -> ItemStack {
+    let loaded = item_from_nbt(&item_to_nbt(holder, items)).unwrap();
+    let data = loaded.data().unwrap();
+    let inside = data.container.first().map(|(_, stack)| stack);
+    inside.or(data.bundle_contents.first()).unwrap().clone()
+}
+
+fn count_of(stack: &ItemStack) -> i32 {
+    let value = stack.data().unwrap().value(STEW).unwrap();
+    Stew.decode(&value).unwrap()
+}
+
+fn energy_of(stack: &ItemStack) -> i32 {
+    let value = stack.data().unwrap().value(ENGINE).unwrap();
+    Engine.decode(&value).unwrap().1
+}
+
+/// `ItemContainerContents` hashes its stacks in its constructor, `BundleContents` whenever asked.
 #[test]
-fn a_held_value_keeps_the_hash_of_its_creation() {
-    let chest_counts = |key: EncodingKey| {
+fn a_chest_keeps_the_hash_of_its_creation_and_a_bundle_hashes_live() {
+    let live = || hashed_without_count(EncodingKey::whole_value());
+    let counts = |key: EncodingKey, holder: fn(&ItemStack) -> ItemStack| {
         let mut out = [0; 2];
         with_stews(key, |items| {
             let stew = stew(1);
-            let mut chest = ItemStack::new("minecraft:chest", 1);
-            chest.data_mut().container.push((0, stew.clone()));
+            let holder = holder(&stew);
             for (count, out) in [1, 0].into_iter().zip(&mut out) {
                 set_count(&stew, count);
-                let loaded = item_from_nbt(&item_to_nbt(&chest, items)).unwrap();
-                let nested = &loaded.data().unwrap().container[0].1;
-                let value = nested.data().unwrap().value(STEW).unwrap().into_owned();
-                *out = Stew.decode(&value).unwrap();
+                *out = count_of(&saved_inside(&holder, items));
             }
         });
         out
     };
-    let live = hashed_without_count(EncodingKey::Value);
-    assert_eq!(chest_counts(live.clone().hashed_at_creation()), [1, 1]);
-    assert_eq!(chest_counts(live), [1, 0]);
+    assert_eq!(counts(live().hashed_at_creation(), chest_of), [1, 1]);
+    assert_eq!(counts(live(), chest_of), [1, 1]);
+    assert_eq!(counts(live().hashed_at_creation(), bundle_of), [1, 1]);
+    assert_eq!(counts(live(), bundle_of), [1, 0]);
+    let boxed = |stew: &ItemStack| bundle_of(&chest_of(stew));
+    with_stews(live(), |items| {
+        let stew = stew(1);
+        let bundle = boxed(&stew);
+        saved_inside(&bundle, items);
+        set_count(&stew, 0);
+        let chest = saved_inside(&bundle, items);
+        assert_eq!(count_of(&chest.container()[0].1), 1, "the chest's own hash");
+    });
+}
+
+/// A chest set anew, or loaded, is another object: it hashes its stacks as they are then.
+#[test]
+fn a_chest_filled_after_the_change_has_another_hash() {
+    let live = hashed_without_count(EncodingKey::whole_value());
+    with_stews(live, |items| {
+        let stew = stew(1);
+        let first = chest_of(&stew);
+        assert_eq!(count_of(&saved_inside(&first, items)), 1);
+        set_count(&stew, 0);
+        assert_eq!(count_of(&saved_inside(&chest_of(&stew), items)), 0);
+        assert_eq!(count_of(&saved_inside(&first.clone(), items)), 1, "a copy");
+        assert_eq!(first, chest_of(&stew), "the hash is no part of equality");
+    });
+}
+
+/// Java caches `container` and `bundle_contents` whatever they hold, so a value that is only
+/// shared is saved there in its first form, and outside them as it is.
+#[test]
+fn a_shared_value_inside_a_chest_is_cached_without_an_opt_in() {
+    with_shared_components(&[ENGINE], || {
+        let items = Items::default();
+        let stack = engine(1, 10);
+        let (chest, bundle) = (chest_of(&stack), bundle_of(&stack));
+        for holder in [&chest, &bundle] {
+            assert_eq!(energy_of(&saved_inside(holder, &items)), 10);
+        }
+        set_energy(&stack, 20);
+        assert_eq!(energy_of(&saved_inside(&chest, &items)), 10);
+        assert_eq!(energy_of(&saved_inside(&bundle, &items)), 20, "hashed live");
+        assert_eq!(saved(&stack, &items), 20);
+        items.encoder_cache().clear();
+        assert_eq!(energy_of(&saved_inside(&chest, &items)), 20);
+    });
+}
+
+/// `encoding_key` alone: chests compare by it what they hold, and the component itself is not
+/// cached.
+#[test]
+fn an_encoding_key_without_the_cache_decides_what_equal_chests_save() {
+    let named = ComponentType::new(ENGINE).encoding_key(by_serial());
+    with_component_types_for_tests(vec![named], || {
+        let items = Items::default();
+        for (stack, inside, alone) in [
+            (engine(1, 10), 10, 10),
+            (engine(1, 99), 10, 99),
+            (engine(2, 99), 99, 99),
+        ] {
+            assert_eq!(energy_of(&saved_inside(&chest_of(&stack), &items)), inside);
+            assert_eq!(saved(&stack, &items), alone);
+        }
+    });
+}
+
+#[test]
+fn a_live_encode_neither_reads_nor_fills_the_cache() {
+    with_engines(by_serial(), |items| {
+        let stack = engine(1, 10);
+        assert_eq!(encoding_live(|| saved(&stack, items)), 10);
+        assert_eq!(items.encoder_cache().len(), 0);
+        saved(&stack, items);
+        set_energy(&stack, 20);
+        assert_eq!(encoding_live(|| saved(&stack, items)), 20);
+        assert_eq!(items.encoder_cache().len(), 1);
+        assert_eq!(saved(&stack, items), 10);
+    });
+}
+
+/// The hash a player's slot check compares for `stack`, where a value's hash is its energy.
+fn click_hash(player: &mut ComponentHashes, stack: &ItemStack, items: &Items) -> i32 {
+    let mut hash = energy_of(stack);
+    let known = player.kept(stack, items, [(ENGINE, &mut hash)], |form, id| {
+        assert_eq!(id, ENGINE);
+        Some(energy_of(form))
+    });
+    assert!(known);
+    hash
+}
+
+#[test]
+fn a_player_keeps_the_hash_of_a_value_changed_in_place() {
+    with_engines(by_serial(), |items| {
+        let [mut first, mut second] = <[ComponentHashes; 2]>::default();
+        let stack = engine(1, 10);
+        assert_eq!(click_hash(&mut first, &stack, items), 10);
+        set_energy(&stack, 20);
+        assert_eq!(click_hash(&mut first, &stack, items), 10);
+        assert_eq!(
+            click_hash(&mut second, &stack, items),
+            10,
+            "the cached codec"
+        );
+        items.encoder_cache().clear();
+        assert_eq!(
+            click_hash(&mut first, &stack, items),
+            10,
+            "the player's own"
+        );
+        let mut third = ComponentHashes::default();
+        assert_eq!(click_hash(&mut third, &stack, items), 20);
+    });
+    with_engines(EncodingKey::whole_value(), |items| {
+        let mut player = ComponentHashes::default();
+        let stack = engine(1, 10);
+        assert_eq!(click_hash(&mut player, &stack, items), 10);
+        set_energy(&stack, 20);
+        assert_eq!(click_hash(&mut player, &stack, items), 20, "another key");
+    });
+}
+
+/// `EncoderCache.Key` holds the `DynamicOps`, so the form a save found first is not hashed.
+#[test]
+fn a_hash_and_a_save_are_two_entries() {
+    with_engines(by_serial(), |items| {
+        let stack = engine(1, 10);
+        assert_eq!(saved(&stack, items), 10);
+        set_energy(&stack, 20);
+        assert_eq!(
+            click_hash(&mut ComponentHashes::default(), &stack, items),
+            20
+        );
+        assert_eq!(saved(&stack, items), 10);
+        assert_eq!(items.encoder_cache().len(), 2);
+    });
+}
+
+/// A codec that is not cached is hashed as it is, and the player's own cache still keeps it.
+#[test]
+fn a_player_keeps_256_hashes_of_components_that_did_not_opt_in_too() {
+    let named = ComponentType::new(ENGINE).encoding_key(by_serial());
+    with_shared_components(&[ENGINE], || {
+        with_component_types_for_tests(vec![named], || {
+            let items = Items::default();
+            let mut player = ComponentHashes::default();
+            let stack = engine(1, 10);
+            assert_eq!(click_hash(&mut player, &stack, &items), 10);
+            set_energy(&stack, 20);
+            let mut other = ComponentHashes::default();
+            assert_eq!(click_hash(&mut other, &stack, &items), 20);
+            for serial in 2..=256 {
+                click_hash(&mut player, &engine(serial, 0), &items);
+            }
+            assert_eq!(
+                click_hash(&mut player, &stack, &items),
+                10,
+                "the last of 256"
+            );
+            for serial in 257..=512 {
+                click_hash(&mut player, &engine(serial, 0), &items);
+            }
+            assert_eq!(click_hash(&mut player, &stack, &items), 20);
+            assert_eq!(items.encoder_cache().len(), 0);
+        });
+    });
 }
 
 /// A chest's own entry hashes and compares the values inside it as their Java methods do.
 #[test]
 fn a_value_inside_a_held_stack_is_compared_as_it_is_now() {
-    with_stews(hashed_without_count(EncodingKey::Value), |items| {
+    with_stews(hashed_without_count(EncodingKey::whole_value()), |items| {
         let chest = |stack: &ItemStack| {
             let mut chest = ItemStack::new("minecraft:chest", 1);
             chest.data_mut().container.push((0, stack.clone()));
@@ -407,14 +599,20 @@ fn a_value_that_is_not_shared_is_cached_by_its_key_too() {
 }
 
 #[test]
-fn without_an_opt_in_every_save_writes_the_value_and_nothing_is_kept() {
+fn without_an_opt_in_every_save_writes_the_value() {
+    let items = Items::default();
+    item_to_nbt(&named(1), &items);
+    assert_eq!(
+        items.encoder_cache().len(),
+        0,
+        "nothing can change in place"
+    );
     with_shared_components(&[ENGINE], || {
         let items = Items::default();
         let stack = engine(1, 10);
         assert_eq!(saved(&stack, &items), 10);
         set_energy(&stack, 20);
         assert_eq!(saved(&stack, &items), 20);
-        item_to_nbt(&named(1), &items);
         assert_eq!(items.encoder_cache().len(), 0);
     });
 }
@@ -429,7 +627,7 @@ fn other_components_save_as_they_do_without_the_cache() {
     data.set_other("test:plain", Some(Tag::Int(4)));
     let mut inner = named(2);
     inner.data_mut().set_other("test:plain", Some(Tag::Int(5)));
-    data.container = vec![(0, inner.clone()), (7, named(3))];
+    data.container = vec![(0, inner.clone()), (7, named(3))].into();
     data.charged.push(inner.clone());
     data.bundle_contents.push(inner);
     let plain = item_to_nbt(&stack, &Items::default());

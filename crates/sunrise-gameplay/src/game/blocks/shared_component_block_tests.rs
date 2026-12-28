@@ -96,8 +96,10 @@ impl mod_api::Hooks for Engines {
         for id in COMPONENTS {
             let mut component = mod_api::ComponentType::new(id).shared_value();
             if id == STEW {
-                let key = mod_api::EncodingKey::Value.hashed_by(["id", "components"]);
-                component = component.cached_encoding(key.hashed_at_creation());
+                let key = mod_api::EncodingKey::whole_value().hashed_by(["id", "components"]);
+                component = component
+                    .encoding_key(key.hashed_at_creation())
+                    .cached_encoding();
             }
             event.register(component);
         }
@@ -137,6 +139,10 @@ const TABLE: &str = r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[
     {"type":"minecraft:item","name":"minecraft:barrel","modifier":[
         {"type":"minecraft:copy_components","source":"block_entity",
          "include":["example:charge","example:gauge","example:stew"]}]}]}]}"#;
+const BOX_TABLE: &str = r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[
+    {"type":"minecraft:item","name":"minecraft:shulker_box","modifier":[
+        {"type":"minecraft:copy_components","source":"block_entity",
+         "include":["minecraft:container"]}]}]}]}"#;
 
 fn with_engines(test: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn, &Held)) {
     let held = Held::default();
@@ -150,7 +156,10 @@ fn with_engines(test: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn, &Held)) 
         mod_platform::__private::part_tests::install_parts_fixture(mod_api::__private::mods())
             .unwrap();
         mod_api::__private::resolve_block_entity_types(["example:engine"], |_| Some(())).unwrap();
-        let tables = [("minecraft/blocks/barrel", TABLE)];
+        let tables = [
+            ("minecraft/blocks/barrel", TABLE),
+            ("minecraft/blocks/shulker_box", BOX_TABLE),
+        ];
         with_tables_at(prepared, "shared-component", &tables, |game, lp| {
             test(game, lp, &held);
         });
@@ -504,5 +513,143 @@ fn a_creative_picks_copy_saves_in_the_form_it_was_first_saved_in() {
         assert_eq!(read(&copy, STEW), read(&stew(3), STEW));
         let form = if first == "saved" { 4 } else { 3 };
         assert_eq!(saved_hotbar(game, lp), [Some(form)]);
+    });
+}
+
+fn set_stew(game: &mut ServerGame<'_>, lp: &mut ServerTurn, stack: &ItemStack, count: i32) {
+    let host = &mut ServerAt { g: game, lp };
+    let value = handle(stack, STEW);
+    value.mutate(host, &Stew, |now| *now = count).unwrap();
+}
+
+fn by_blast(game: &mut ServerGame<'_>, lp: &mut ServerTurn) -> ItemStack {
+    let before = lp.common.lv.bodies.items.iter().len();
+    let center = AT.map(|v| f64::from(v) + 0.5);
+    let interaction = crate::game::explosion::BlockInteraction::Destroy;
+    game.server_explode(lp, center, 2.0, interaction, false)
+        .unwrap();
+    game.flush_spill(lp);
+    let mut drops = lp.common.lv.bodies.items.iter().skip(before);
+    let dropped = drops.find(|(_, item)| &*item.stack.item == "minecraft:shulker_box");
+    dropped.expect("the box drops").1.stack.clone()
+}
+
+/// `Block.playerDestroy`, `dropResources` and `onExplosionHit` hand the block entity to the loot
+/// without saving it, so the drop holds a stew of 3 that was saved as 4, and no entry is made.
+#[test]
+#[ignore = "daily"]
+fn a_broken_box_drops_its_stacks_as_they_are_and_fills_no_cache() {
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::a_broken_box_drops_its_stacks_as_they_are_and_fills_no_cache",
+        "SUNRISE_SHARED_COMPONENT_BOX_CHILD",
+        &["break"],
+    ) {
+        return;
+    }
+    with_engines(|game, lp, _| {
+        for (way, destroy) in [
+            ("command", by_command as fn(&mut _, &mut _) -> _),
+            ("player", by_player),
+            ("blast", by_blast),
+        ] {
+            let inside = stew(4);
+            let items = game.common.res.items().clone();
+            let saved = sunrise_items::item_nbt::item_to_nbt(&inside, &items);
+            assert_eq!(saved_count(&saved), Some(4));
+            set_stew(game, lp, &inside, 3);
+            let shulker = (game.pack.assets.registry).default_state("minecraft:shulker_box");
+            let world = &mut lp.common.lv.world;
+            world.set(AT[0], AT[1], AT[2], shulker.unwrap()).unwrap();
+            let mut slots = vec![None; 27];
+            slots[5] = Some(inside.clone());
+            let key = (AT[0], AT[1], AT[2]);
+            world.block_entities.insert(key, BlockEntity::Chest(slots));
+
+            let entries = items.encoder_cache().len();
+            let dropped = destroy(game, lp);
+            assert_eq!(items.encoder_cache().len(), entries, "{way}");
+            let [(5, held)] = dropped.container() else {
+                panic!("{way}: not one stack: {dropped:?}");
+            };
+            assert_eq!(read(held, STEW), read(&inside, STEW), "{way}");
+        }
+    });
+}
+
+/// The slots, and -1 for the cursor, that the guest was sent since the last call.
+fn corrected(rx: &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>) -> Vec<i16> {
+    use sunrise_protocol::packets::play::Clientbound;
+    rx.try_iter()
+        .flat_map(|out| match out {
+            sunrise_sim::lan::Out::Packet(body) => vec![body],
+            sunrise_sim::lan::Out::Packets(bodies) => bodies,
+            _ => Vec::new(),
+        })
+        .flat_map(|body| {
+            let mut reader = sunrise_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            match Clientbound::decode(id, reader.rest()) {
+                Ok(Clientbound::ContainerSetSlot(set)) => vec![set.slot],
+                Ok(Clientbound::SetCursorItem(_)) => vec![-1],
+                Ok(Clientbound::ContainerSetContent(_)) => panic!("the whole menu"),
+                _ => Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// A guest takes a stew of 4 from its slot and puts it back, each time claiming to see a 4. The
+/// value falls to 3 in place before both clicks or between them.
+#[test]
+#[ignore = "daily"]
+fn a_click_is_compared_with_the_hash_kept_of_a_value_changed_in_place() {
+    use sunrise_protocol::{item::Hashed, packets::play::ContainerClick, registry::SyncedNames};
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::a_click_is_compared_with_the_hash_kept_of_a_value_changed_in_place",
+        "SUNRISE_SHARED_COMPONENT_CLICK_CHILD",
+        &["click"],
+    ) {
+        return;
+    }
+    with_engines(|game, lp, _| {
+        open_fixture_hub(game, lp);
+        let packets = add_fixture_guest_listening(game, GUEST);
+        for (changed_first, expected) in [(true, [vec![-1], vec![36]]), (false, [vec![], vec![]])] {
+            let stack = stew(4);
+            set_hotbar(game, lp, 0, stack.clone());
+            let hub = &mut game.server.lan.as_mut().unwrap().hub;
+            let net = hub.stack(&Some(stack.clone())).unwrap();
+            let sync = hub.sync_data();
+            let names = SyncedNames {
+                builtin: &sync.builtin,
+                dynamic: &sync.dynamic,
+            };
+            let four = Hashed::create(&net, &names).unwrap();
+            assert_eq!(four.added.len(), 1, "the stew reaches the client");
+            if changed_first {
+                set_stew(game, lp, &stack, 3);
+            }
+            let clicks = [(None, Some(four.clone())), (Some(four), None)];
+            let answers = clicks.map(|(slot, carried)| {
+                if slot.is_some() && !changed_first {
+                    set_stew(game, lp, &stack, 3);
+                }
+                corrected(&packets);
+                let hub = &game.server.lan.as_ref().unwrap().hub;
+                let state = hub.guests[0].menu_state;
+                let click = ContainerClick {
+                    container: 0,
+                    state,
+                    slot: 36,
+                    button: 0,
+                    input: sunrise_sim::lan::menu::input::PICKUP,
+                    changed: vec![(36, slot)],
+                    carried,
+                };
+                game.lan_guest_packet(lp, GUEST, Serverbound::ContainerClick(click));
+                corrected(&packets)
+            });
+            assert_eq!(answers, expected, "changed first: {changed_first}");
+        }
     });
 }

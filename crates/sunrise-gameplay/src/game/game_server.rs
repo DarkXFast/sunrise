@@ -2,6 +2,7 @@ use std::sync::Arc;
 use sunrise_core::{geometry::Aabb, position::BlockPos};
 use sunrise_core::{geometry::Vec3, random::RandomSource};
 use sunrise_gameplay_common::game_master_blocks::is_game_master_block;
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_world::level::{
     Behaviours, BucketContent, LevelAccess as _, LevelEvent, PlayerEffect, Ticks,
 };
@@ -258,12 +259,10 @@ impl crate::game::ServerGame<'_> {
                 lp.common.lv.world.block_lock(key).cloned(),
             )),
             Some((entity, _)) => {
-                let saved = sunrise_sim::save::block_entity_encode::encode(
-                    key,
-                    entity,
-                    &facts.name,
-                    self.common.res.items(),
-                );
+                let items = self.common.res.items();
+                let saved = encoding_live(|| {
+                    sunrise_sim::save::block_entity_encode::encode(key, entity, &facts.name, items)
+                });
                 self.common
                     .pending
                     .record_from(&lp.common.lv.world, pos, saved, state, dimension);
@@ -329,14 +328,11 @@ impl crate::game::ServerGame<'_> {
                     p.cause_food_exhaustion(0.005);
                 }
                 if let (Some((entity, _)), Some((generation, name, lock))) = (&live, mod_source) {
-                    let saved = self.encode_removed_block_entity(
-                        lp,
-                        key,
-                        entity,
-                        generation,
-                        &facts.name,
-                        self.common.res.items(),
-                    );
+                    let items = self.common.res.items();
+                    let block = &facts.name;
+                    let saved = encoding_live(|| {
+                        self.encode_removed_block_entity(lp, key, entity, generation, block, items)
+                    });
                     self.common.pending.record_source(
                         pos,
                         spill_common::source_snapshot(

@@ -521,10 +521,10 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
     let mut names = Vec::with_capacity(entries.len());
     let mut instance_identity = Vec::new();
     let mut shared = Vec::new();
-    let mut cached = Vec::new();
+    let mut registered = Vec::with_capacity(entries.len());
     for entry in entries {
         let reg = entry.answer;
-        let id = reg.id;
+        let id = reg.id.clone();
         let mod_id = entry.mod_id;
         let Some(component) = mod_api::ComponentId::new(&id) else {
             return Err(format!("mod {mod_id}: invalid native component name {id:?}").into());
@@ -544,12 +544,10 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
         if reg.per_stack_instance_identity {
             instance_identity.push(id.clone());
         }
-        if let Some(key) = reg.cached_encoding {
-            cached.push((component.clone(), key));
-        }
         if reg.shared_value {
             shared.push(component);
         }
+        registered.push(reg);
         names.push(id);
     }
     let first = i32::try_from(types.names.len())?;
@@ -557,7 +555,7 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
         .map_err(|error| format!("invalid native component registration: {error}"))?;
     sunrise_items::item_data::install_instance_identity_components(instance_identity);
     mod_api::__private::install_shared_components(shared);
-    sunrise_items::item_data::encoder_cache::install_cached_encodings(cached);
+    sunrise_items::item_data::encoder_cache::install_component_types(registered);
     Ok(())
 }
 

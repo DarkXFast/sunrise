@@ -21,6 +21,7 @@ use sunrise_gameplay_common::game::spill_common::{
     saved_entity, world_source,
 };
 use sunrise_gameplay_common::game::transactions::{After, TransactionsGameExt as _};
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_items::items::{BlockLootRoll, ItemStack};
 use sunrise_level::containers::BlockEntity;
 use sunrise_level::world::loan::RandomLoan;
@@ -99,8 +100,10 @@ pub(in crate::game::server_side) fn block_drops_of(
     let dimension = mod_api::LevelHost::dimension(level);
     if let Some(block_entity) = level.world.block_entities.get(&key) {
         let name = &level.facts.get(state).name;
-        let current = level.encode_live_block_entity(key, block_entity, name);
-        let saved = live_full_metadata(level.world, key, block_entity, name, level.items, current);
+        let saved = encoding_live(|| {
+            let current = level.encode_live_block_entity(key, block_entity, name);
+            live_full_metadata(level.world, key, block_entity, name, level.items, current)
+        });
         copied.record_from(level.world, at, saved, state, dimension);
     } else if let Some(tag) = saved_entity(level.world, at) {
         copied.record_saved(at, &tag, state, dimension, level.items);

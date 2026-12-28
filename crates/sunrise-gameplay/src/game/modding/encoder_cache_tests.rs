@@ -138,7 +138,7 @@ fn stage(
 #[test]
 #[ignore = "daily"]
 fn saves_and_data_reads_reuse_the_first_encoding_until_another_world_opens() {
-    let by_serial = EncodingKey::Fields(vec!["serial".into()]);
+    let by_serial = EncodingKey::fields(["serial"]);
     with_an_engine(&[(ENGINE, by_serial)], |game, lp, item, set_energy| {
         set_energy(&mut ServerAt { g: game, lp }, 20);
         assert_eq!(read(game, lp, item), (20, 20, 20));
@@ -274,9 +274,9 @@ fn a_save_finds_an_entry_by_its_first_hash_and_compares_the_value_as_it_is_now()
         });
         out
     };
-    let without_count = EncodingKey::Value.hashed_by(["id", "components"]);
+    let without_count = EncodingKey::whole_value().hashed_by(["id", "components"]);
     assert_eq!(counts_after(without_count), [4, 2, 4, 2]);
-    assert_eq!(counts_after(EncodingKey::Value), [3, 2, 3, 2]);
+    assert_eq!(counts_after(EncodingKey::whole_value()), [3, 2, 3, 2]);
 }
 
 /// A stew saved with 1 and then emptied in place still saves as 1 where its hash was made at its creation; one emptied before any save, or with a live hash, saves empty.
@@ -295,7 +295,7 @@ fn a_save_finds_an_emptied_value_by_the_hash_of_its_creation() {
         });
         out
     };
-    let live = || EncodingKey::Value.hashed_by(["id", "components"]);
+    let live = || EncodingKey::whole_value().hashed_by(["id", "components"]);
     assert_eq!(emptied(live().hashed_at_creation(), true), [1]);
     assert_eq!(emptied(live().hashed_at_creation(), false), [0]);
     assert_eq!(emptied(live(), true), [0]);

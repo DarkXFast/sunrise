@@ -93,6 +93,7 @@ fn a_save_writes_the_value_as_it_is_and_a_load_starts_a_new_one() {
         chest.data_mut().container.push((0, stack.clone()));
         set_in_place(&stack, 2);
         let saved = item_to_nbt(&chest, &items);
+        let alone = item_to_nbt(&stack, &items);
         let loaded = item_from_nbt(&saved).unwrap();
         assert_eq!(loaded, chest);
         set_in_place(&stack, 3);
@@ -101,7 +102,9 @@ fn a_save_writes_the_value_as_it_is_and_a_load_starts_a_new_one() {
             Some(Tag::Int(2))
         );
         assert_eq!(item_to_nbt(&loaded, &items), saved);
-        assert_ne!(item_to_nbt(&chest, &items), saved);
+        assert_ne!(item_to_nbt(&stack, &items), alone);
+        // Java caches `minecraft:container`, so the chest keeps its first form.
+        assert_eq!(item_to_nbt(&chest, &items), saved);
     });
 }
 

@@ -8,10 +8,10 @@ pub trait Hooks {
     /// a per-stack instance identifier (ignored for stack merging, stripped from the new stack on
     /// partial split and slot clone, still synced to clients),
     /// [`crate::ComponentType::shared_value`] on one whose value copies of a stack share and a mod
-    /// changes in place, and [`crate::ComponentType::cached_encoding`] on one that Java saves
-    /// through its encoder cache. Invalid and duplicate IDs,
-    /// including IDs already used by built-in components, are refused before the component
-    /// registry freezes.
+    /// changes in place, [`crate::ComponentType::encoding_key`] on one whose Java value does not
+    /// compare all of itself, and [`crate::ComponentType::cached_encoding`] on one that Java saves
+    /// through its encoder cache. Invalid and duplicate IDs, including IDs already used by
+    /// built-in components, are refused before the component registry freezes.
     #[hook(
         target = "sunrise_gameplay_common::game::native_hooks::base::native_component_types",
         receiver = "associated",

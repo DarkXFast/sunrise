@@ -100,15 +100,18 @@ if let Some(charge) = stack.shared(&CHARGE) {
 
 A crafting recipe has no `ServerHost`; in `CraftingRecipeKind::remaining_items` use `charge.mutate_in_craft(context, &CHARGE, ..)`. A block entity type keeps the value through placing and breaking with [`ImplicitComponentInput::shared` and `ImplicitComponentOutput::set_shared`](../../concepts/parts/block-entity-types.md#implicit-component-callbacks).
 
-If the Java component type also calls `cacheEncoding()`, add `.cached_encoding(key)`, where `key` names what the Java value's `equals` and `hashCode` compare. A save then writes the form first saved for that key, so a change in place that leaves the key alone is not saved until the entry leaves the cache, as in Java:
+If the Java value's `equals` and `hashCode` do not compare the whole value, name what they read with `.encoding_key(key)`. If the component type also calls `cacheEncoding()`, add `.cached_encoding()`. A save then writes the form first saved for that key, so a change in place that leaves the key alone is not saved until the entry leaves the cache, as in Java:
 
 ```rust,ignore
 ComponentType::new("mymod:engine")
     .shared_value()
-    .cached_encoding(EncodingKey::Fields(vec!["serial".into()]))
+    .encoding_key(EncodingKey::fields(["serial"]))
+    .cached_encoding()
 ```
 
-`EncodingKey::Value` compares the whole value, so every change is saved. If `hashCode` reads fewer fields than `equals`, name them with `hashed_by`: `EncodingKey::Value.hashed_by(["id", "components"])` is a value that holds a stack and hashes it without its count. The cache finds an entry by the hash the value had when it was saved, then compares the value as it is now, so a count changed in place still saves as it was, and so does another value with the new count. If the class computes its hash once, in its constructor, add `.hashed_at_creation()`: a shared value then keeps its first hash, so once it was saved it finds that form whatever a mod changes in it.
+Without `encoding_key` the key is the whole value, so every change is saved. If `hashCode` reads fewer fields than `equals`, name them with `hashed_by`: `EncodingKey::whole_value().hashed_by(["id", "components"])` is a value that holds a stack and hashes it without its count. The cache finds an entry by the hash the value had when it was saved, then compares the value as it is now, so a count changed in place still saves as it was, and so does another value with the new count. If the class computes its hash once, in its constructor, add `.hashed_at_creation()`: a shared value then keeps its first hash, so once it was saved it finds that form whatever a mod changes in it.
+
+Java caches its own components that hold stacks too, such as `minecraft:container` and `minecraft:bundle_contents`, and compares the values inside them by the same key. A shared value inside a shulker box is therefore saved in its first form even without `cached_encoding`: the box keeps the hash it was filled with. A bundle hashes its stacks anew each time, so there a change of what the hash reads is saved.
 
 Define one shared `BundleConfig` for the container's component id, capacity multiplier (`1` =
 64 normal items, `4` = 256, `8` = 512, etc.), and optional item tag filter:

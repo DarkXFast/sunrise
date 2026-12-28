@@ -17,7 +17,9 @@ mod wire_patch;
 use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
 use persistence::encode_persistent_components;
+mod container_contents;
 pub mod encoder_cache;
+pub use container_contents::ContainerContents;
 use encoder_cache::{EncoderCache, Reads, keyed_patch};
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 
@@ -124,7 +126,7 @@ pub struct StackData {
     /// `minecraft:trim`: (material, pattern).
     pub trim: Option<Trim>,
     /// `minecraft:container` (shulker boxes): the non-empty slots.
-    pub container: Vec<(u8, ItemStack)>,
+    pub container: ContainerContents,
     /// `minecraft:charged_projectiles` (a loaded crossbow).
     pub charged: Vec<ItemStack>,
     /// `minecraft:fireworks`: flight duration and explosions (None: the
@@ -1292,7 +1294,7 @@ pub fn destroyed_container(items: &crate::items::Items, stack: &mut ItemStack) -
         return Vec::new();
     }
     // `set(CONTAINER, ItemContainerContents.EMPTY)`: no slot left filled.
-    let mut held = std::mem::take(&mut data.container);
+    let mut held = std::mem::take(&mut data.container).into_slots();
     stack.tidy();
     // `nonEmptyItemCopyStream` walks the 256 slots in order.
     held.sort_by_key(|(slot, _)| *slot);
@@ -1958,12 +1960,16 @@ impl ItemStack {
         };
         data.shared.detach();
         let decorations = data.pot_decorations.iter_mut();
-        let nested = data.container.iter_mut().map(|(_, stack)| stack);
-        nested
-            .chain(&mut data.charged)
+        data.charged
+            .iter_mut()
             .chain(&mut data.bundle_contents)
             .chain(decorations.flat_map(|sides| sides.iter_mut().flatten()))
             .for_each(Self::detach_shared);
+        data.container.edit(|slots| {
+            slots
+                .iter_mut()
+                .for_each(|(_, stack)| stack.detach_shared())
+        });
     }
     /// Compare live component identity as `PatchedDataComponentMap.fromPatch` does:
     /// ignore sets equal to the prototype and removals of absent defaults. This
@@ -2798,6 +2804,17 @@ pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
     components_tag_inner(damage, data, true, false, &|_| true, &raw_template_tag)
 }
 
+/// `ItemContainerContents.CODEC`.
+fn container_tag(slots: &[(u8, ItemStack)], template_tag: &impl Fn(&ItemStack) -> Tag) -> Tag {
+    let slot = |(slot, stack): &(u8, ItemStack)| {
+        Tag::compound([
+            ("slot", Tag::Int(i32::from(*slot))),
+            ("item", template_tag(stack)),
+        ])
+    };
+    Tag::List(slots.iter().map(slot).collect())
+}
+
 fn components_tag_inner(
     damage: u32,
     data: Option<&StackData>,
@@ -2995,17 +3012,10 @@ fn components_tag_inner(
             entries.push(("minecraft:ominous_bottle_amplifier", Tag::Int(i32::from(a))));
         }
         if !d.container.is_empty() && selector("minecraft:container") {
-            let slots = d
-                .container
-                .iter()
-                .map(|(slot, stack)| {
-                    Tag::compound([
-                        ("slot", Tag::Int(i32::from(*slot))),
-                        ("item", template_tag(stack)),
-                    ])
-                })
-                .collect();
-            entries.push(("minecraft:container", Tag::List(slots)));
+            entries.push((
+                "minecraft:container",
+                container_tag(&d.container, template_tag),
+            ));
         }
     }
     let mut out: sunrise_core::nbt::Compound = entries
@@ -3327,7 +3337,7 @@ fn decode_components_map(
                     ))
                 })
                 .collect(),
-            _ => Vec::new(),
+            _ => Default::default(),
         },
         ominous_banner: false,
         ominous_amplifier: seen
@@ -3715,7 +3725,7 @@ mod tests {
             let mut stack = ItemStack::new("minecraft:firework_rocket", count);
             let data = stack.data_mut();
             data.fireworks = Some((2, Vec::new()));
-            data.container = vec![(0, sword)];
+            data.container = vec![(0, sword)].into();
             data.bundle_selected = BundleSelected(selected);
             let decoded = stack.clone();
             stack.data_mut().wire = Wire::new(decoded, patch.into());
@@ -5228,7 +5238,7 @@ mod tests {
                         ))
                     })
                     .collect(),
-                _ => Vec::new(),
+                _ => Default::default(),
             },
             ominous_banner: c
                 .get("minecraft:item_name")
