@@ -467,3 +467,42 @@ fn a_value_emptied_in_a_block_drops_and_saves_in_the_form_its_item_was_first_sav
         assert_eq!(entries(game), 3, "the first entry's value is empty now");
     });
 }
+
+/// A copy picked from a placed stew of 4, before one is taken from the block. Saved before that,
+/// it still saves as 4 while it holds 3; not saved, its first saved form is 3.
+#[test]
+#[ignore = "daily"]
+fn a_creative_picks_copy_saves_in_the_form_it_was_first_saved_in() {
+    let flag = "SUNRISE_SHARED_COMPONENT_PICK_SAVE_CHILD";
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::a_creative_picks_copy_saves_in_the_form_it_was_first_saved_in",
+        flag,
+        &["plain_saved", "plain_unsaved", "ctrl_saved", "ctrl_unsaved"],
+    ) {
+        return;
+    }
+    let case = std::env::var(flag).unwrap();
+    let (click, first) = case.split_once('_').unwrap();
+    with_engines(|game, lp, held| {
+        place(game, lp, &stew(4));
+        add_creative_guest(game, lp);
+        middle_click(game, lp, click == "ctrl");
+        assert_eq!(read(&selected_item(game, lp), STEW), read(&stew(4), STEW));
+        if first == "saved" {
+            assert_eq!(saved_hotbar(game, lp), [Some(4)]);
+        }
+
+        let handles = held.lock().unwrap()[&(lp.common.lv.dim().key(), AT)].clone();
+        let [value] = &handles[..] else {
+            panic!("not the stew alone: {handles:?}");
+        };
+        let host = &mut ServerAt { g: game, lp };
+        value.mutate(host, &Stew, |count| *count -= 1).unwrap();
+
+        let copy = selected_item(game, lp);
+        assert!(handle(&copy, STEW).is_same(value));
+        assert_eq!(read(&copy, STEW), read(&stew(3), STEW));
+        let form = if first == "saved" { 4 } else { 3 };
+        assert_eq!(saved_hotbar(game, lp), [Some(form)]);
+    });
+}
