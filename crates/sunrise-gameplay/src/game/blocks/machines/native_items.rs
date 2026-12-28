@@ -400,7 +400,7 @@ impl crate::game::ServerGame<'_> {
             &view,
             stack,
             slot,
-            &mut PlacementAttempt::default(),
+            &mut PlacementAttempt::new(at.side),
         );
         // A jukebox's disc starts at the root commit (`JukeboxBlockEntity.setTheItem`).
         if result == MoveIn::Moved {
@@ -515,7 +515,7 @@ impl crate::game::ServerGame<'_> {
             );
         }
         let (mut left, mut told) = (amount, false);
-        let mut attempt = PlacementAttempt::default();
+        let mut attempt = PlacementAttempt::new(at.side);
         for holding in [true, false] {
             for slot in view.capability_slots(at.side) {
                 if left == 0 {

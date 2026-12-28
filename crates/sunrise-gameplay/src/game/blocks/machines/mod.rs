@@ -264,7 +264,7 @@ impl ServerGame<'_> {
                 &view,
                 slot,
                 stack,
-                PlacementQuery::Offer(&mut PlacementAttempt::default()),
+                PlacementQuery::Offer(&mut PlacementAttempt::new(None)),
             )
     }
     pub fn slot_mut_at<'a>(
@@ -569,7 +569,7 @@ impl ServerGame<'_> {
                 face == Some(Direction::Up),
             );
         }
-        let mut attempt = PlacementAttempt::default();
+        let mut attempt = PlacementAttempt::new(face);
         let mut rest = Some(stack);
         for slot in view.slots_to_add_iter(face) {
             let Some(stack) = rest.take() else { break };
@@ -1283,7 +1283,7 @@ impl ServerGame<'_> {
                 if came != 1 {
                     return Err(());
                 }
-                let mut attempt = PlacementAttempt::default();
+                let mut attempt = PlacementAttempt::new(None);
                 let mut rest = one;
                 for target in 0..hopper.len() {
                     match game.try_move_in_item(
