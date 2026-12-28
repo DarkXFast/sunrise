@@ -1418,6 +1418,9 @@ impl crate::game::ServerGame<'_> {
                     PlayerEffect::RespawnAnchor => {
                         self.respawn_anchor_used(lp, [pos.x, pos.y, pos.z])?
                     }
+                    PlayerEffect::BuildLimitTooHigh(max_y) => {
+                        self.server_send_build_limit_message(lp, true, max_y);
+                    }
                     PlayerEffect::InteractLoot(_) => {}
                 },
                 LevelEvent::PrimeTnt { pos, rot } => self.prime_tnt_event(lp, pos, rot),
