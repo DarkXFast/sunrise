@@ -363,6 +363,17 @@ pub struct StructureRegistry {
     /// its structure state the origin it has.
     origin: ChunkPos,
 }
+/// `ResourceManagerRegistryLoadTask`'s order: by file, path (with `.json`) before namespace.
+// LOOKUP
+fn registry_order(entries: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
+    // ORDER-FREE: sorted next.
+    let mut out: Vec<_> = entries.iter().collect();
+    out.sort_by_cached_key(|(name, _)| {
+        let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
+        (format!("{path}.json"), namespace.to_owned())
+    });
+    out
+}
 impl StructureRegistry {
     pub fn new(
         structures: &BTreeMap<String, String>, // LOOKUP
@@ -374,7 +385,7 @@ impl StructureRegistry {
         mod_types: &ModStructureTypes,
     ) -> Result<Self, DecodeError> {
         let mut defs = Vec::new();
-        for (name, json) in structures {
+        for (name, json) in registry_order(structures) {
             let v: Value = serde_json::from_str(json)?;
             let terrain = terrain(v["terrain_adaptation"].as_str());
             let kind = match v["type"].as_str().unwrap_or_default() {
@@ -473,7 +484,7 @@ impl StructureRegistry {
         }
         let index = |name: &str| defs.iter().position(|d| d.name == name);
         let mut out = Vec::new();
-        for (name, json) in sets {
+        for (name, json) in registry_order(sets) {
             let v: Value = serde_json::from_str(json)?;
             let p = &v["placement"];
             // AbstractSpreadingStructurePlacement's codec: `frequency` is a
@@ -1889,6 +1900,36 @@ mod tests {
             &|_| Ok(BTreeSet::new()),
             &ModStructureTypes::new(),
         )
+    }
+
+    #[test]
+    fn a_packs_structures_are_ordered_among_vanillas_by_path() {
+        let s = json!({"type": "minecraft:igloo", "biomes": [], "step": "surface_structures"});
+        let ids = [
+            "a:hut",
+            "minecraft:fortress",
+            "minecraft:igloo",
+            "z:igloo",
+            "z:b/tent",
+            "b:b",
+        ];
+        let registry = registry(&ids.map(|id| (id, s.clone())), &[]);
+        let names: Vec<_> = registry
+            .structures
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "b:b",
+                "z:b/tent",
+                "minecraft:fortress",
+                "a:hut",
+                "minecraft:igloo",
+                "z:igloo"
+            ]
+        );
     }
 
     #[test]
