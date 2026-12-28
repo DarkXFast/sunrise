@@ -148,7 +148,7 @@ fn a_raised_stack_survives_containers_and_a_world_reopen() {
     install_default_component_loads();
     let mods: Mods = vec![ModEntry::new("raised_stack", Box::new(Raise))].into();
     mod_platform::__private::install(mods);
-    let root = std::path::PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
+    let root = crate::prepared_test_root::prepared_root(&[]);
     let saves = tempfile::tempdir().unwrap();
 
     with_game_at(root.clone(), |game| {
