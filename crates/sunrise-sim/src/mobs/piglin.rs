@@ -157,6 +157,20 @@ pub fn is_idle(m: &Mob) -> bool {
     activity(m) == Activity::Idle
 }
 
+/// Whether `PiglinAi.angerNearbyPiglins` picks this piglin for the selected player: an idle
+/// adult whose box reaches the player's grown by 16 blocks and, with `only_if_seen`, that sees
+/// them (`BehaviorUtils.canSee`). Sight is asked now, not at the sensor's last scan.
+pub fn is_nearby_idle(m: &Mob, base: &EntityBase, w: &MobWorld, only_if_seen: bool) -> bool {
+    let Some(p) = w.selected_player() else {
+        return false;
+    };
+    !m.is_baby()
+        && is_idle(m)
+        && m.bounds(base)
+            .intersects(p.bounds.inflate(Vec3::new(16.0, 16.0, 16.0)))
+        && (!only_if_seen || m.sight_line(base, w, Who::Player) == Some(true))
+}
+
 /// `PiglinAi.eat`: sets `ATE_RECENTLY` memory for 200 ticks.
 pub fn eat(m: &mut Mob) {
     m.extra.piglin.ate_recently.set(ATE_RECENTLY);

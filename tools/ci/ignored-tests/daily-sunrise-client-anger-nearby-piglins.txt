@@ -1,0 +1,3 @@
+sunrise-client cut_layout::game::native_anger_piglins_tests::a_creative_or_spectator_player_angers_no_piglin lib daily resources
+sunrise-client cut_layout::game::native_anger_piglins_tests::a_wall_calms_a_piglin_only_when_sight_is_asked lib daily resources
+sunrise-client cut_layout::game::native_anger_piglins_tests::only_an_adult_piglin_that_could_attack_is_angered lib daily resources

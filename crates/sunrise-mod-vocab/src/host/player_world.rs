@@ -144,6 +144,20 @@ pub trait PlayerWorldBackendMut {
         &mut self,
         player: PlayerRef,
     ) -> Result<RespawnTarget, RespawnTargetUnavailable>;
+    /// Side: server.
+    /// `PiglinAi.angerNearbyPiglins(level, player, onlyIfTheySeeThePlayer)`, as opening or
+    /// breaking a guarded container or mining a `#minecraft:guarded_by_piglins` block does:
+    /// each idle adult piglin whose box is within 16 blocks of the player's box, and that can
+    /// attack the player from where it stands, turns on them for 600 ticks. With `only_if_seen`
+    /// a piglin with a block in its line of sight stays calm; without it walls do not matter.
+    /// Gold armor does not protect the player. Piglin brutes and piglins busy admiring, fighting
+    /// or retreating are left alone. A creative, spectator or fake player and one in Peaceful
+    /// anger none. With the `universal_anger` game rule each piglin turns on the nearest player
+    /// it can attack instead. `living_change_target` is asked for each piglin.
+    ///
+    /// True when the player was reached, whether or not a piglin was angered. False for a stale,
+    /// dead or unavailable player and on a client.
+    fn player_anger_nearby_piglins(&mut self, player: PlayerRef, only_if_seen: bool) -> bool;
 }
 
 /// The handles' client writes of the `player_world` area, reached through [`ClientBackendMut`].
