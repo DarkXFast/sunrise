@@ -5,7 +5,7 @@ use super::loot_context_tests::with_tables_at;
 use crate::game::ServerGame;
 use crate::game::native_entity_refs::tests::run_fresh_cases;
 use crate::game::native_guest_turn_tests::{
-    add_fixture_guest, give_admitted_guest_body, open_fixture_hub,
+    add_fixture_guest, add_fixture_guest_listening, give_admitted_guest_body, open_fixture_hub,
 };
 use crate::game::server_side::{ServerAt, ServerTurn};
 use mod_api::{DimensionKey, LevelHost, SharedComponent, Tag};
@@ -17,7 +17,7 @@ use std::{
 use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 use sunrise_core::{game_mode::GameMode, geometry::Vec3, position::ChunkPos};
 use sunrise_gameplay_common::game::{
-    Dim, block_items::BlockItemsGameExt1 as _, mods::register_components,
+    Dim, block_items::BlockItemsGameExt1 as _, commands_common::Target, mods::register_components,
 };
 use sunrise_items::items::ItemStack;
 use sunrise_level::{
@@ -33,7 +33,9 @@ const GUEST: u32 = 14;
 const CHARGE: &str = "example:charge";
 /// Given back with `set`, so the item gets a value of its own.
 const GAUGE: &str = "example:gauge";
-const COMPONENTS: [&str; 2] = [CHARGE, GAUGE];
+/// Given back with `set_shared`, and saved through the encoder cache.
+const STEW: &str = "example:stew";
+const COMPONENTS: [&str; 3] = [CHARGE, GAUGE, STEW];
 
 struct Int(&'static str);
 impl mod_api::Component for Int {
@@ -92,7 +94,12 @@ impl mod_api::Hooks for Engines {
         event: &mut mod_api::ComponentTypesEvent<'_>,
     ) {
         for id in COMPONENTS {
-            event.register(mod_api::ComponentType::new(id).shared_value());
+            let mut component = mod_api::ComponentType::new(id).shared_value();
+            if id == STEW {
+                let key = mod_api::EncodingKey::Value.hashed_by(["id", "components"]);
+                component = component.cached_encoding(key.hashed_at_creation());
+            }
+            event.register(component);
         }
     }
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
@@ -129,7 +136,7 @@ impl mod_api::Hooks for Engines {
 const TABLE: &str = r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[
     {"type":"minecraft:item","name":"minecraft:barrel","modifier":[
         {"type":"minecraft:copy_components","source":"block_entity",
-         "include":["example:charge","example:gauge"]}]}]}]}"#;
+         "include":["example:charge","example:gauge","example:stew"]}]}]}]}"#;
 
 fn with_engines(test: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn, &Held)) {
     let held = Held::default();
@@ -345,5 +352,118 @@ fn a_creative_picks_copy_follows_the_value_the_block_shares() {
         assert!(handle(&copy, CHARGE).is_same(charge));
         assert_eq!(read(&copy, CHARGE), Some(Tag::Int(3)));
         assert_eq!(read(&copy, GAUGE), Some(Tag::Int(4)), "its own value");
+    });
+}
+
+/// A held stack, empty where its count is 0.
+struct Stew;
+impl mod_api::Component for Stew {
+    type Value = i32;
+    fn id(&self) -> &str {
+        STEW
+    }
+    fn decode(&self, value: &Tag) -> Option<i32> {
+        match (value, value.get("count")) {
+            (Tag::Compound(_), None) => Some(0),
+            (_, Some(Tag::Int(count))) => Some(*count),
+            _ => None,
+        }
+    }
+    fn encode(&self, count: i32) -> Tag {
+        if count == 0 {
+            return Tag::Compound(Default::default());
+        }
+        Tag::compound([
+            ("id", Tag::String("example:mushrooms".into())),
+            ("components", Tag::compound([("hot", Tag::Int(1))])),
+            ("count", Tag::Int(count)),
+        ])
+    }
+}
+
+fn stew(count: i32) -> ItemStack {
+    let mut stack = ItemStack::new("minecraft:barrel", 1);
+    let value = mod_api::Component::encode(&Stew, count);
+    stack.data_mut().set_other(STEW, Some(value));
+    stack
+}
+
+/// The stew's count in the saved form of `item`.
+fn saved_count(item: &Tag) -> Option<i32> {
+    mod_api::Component::decode(&Stew, item.get("components")?.get(STEW)?)
+}
+
+fn set_hotbar(game: &mut ServerGame<'_>, lp: &mut ServerTurn, slot: usize, stack: ItemStack) {
+    game.as_player(lp, GUEST, |_, lp| {
+        lp.common.pl.inventory[slot] = Some(stack)
+    })
+    .unwrap();
+}
+
+/// The saved stew counts of the guest's hotbar.
+fn saved_hotbar(game: &mut ServerGame<'_>, lp: &mut ServerTurn) -> Vec<Option<i32>> {
+    let player = game.command_target_nbt(lp, Target::Guest(GUEST)).unwrap();
+    let Some(Tag::List(items)) = player.get("Inventory") else {
+        panic!("no inventory: {player:?}");
+    };
+    items.iter().map(saved_count).collect()
+}
+
+/// A stew saved with 4 and emptied while its item stands as a block: the item the creative player
+/// kept, the drop and the cache's entry hold one value, so both items still save as 4. An equal
+/// value of its own saves empty, and a new stew of 4 finds no entry left for a 4.
+#[test]
+#[ignore = "daily"]
+fn a_value_emptied_in_a_block_drops_and_saves_in_the_form_its_item_was_first_saved_in() {
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::a_value_emptied_in_a_block_drops_and_saves_in_the_form_its_item_was_first_saved_in",
+        "SUNRISE_SHARED_COMPONENT_CACHED_CHILD",
+        &["save_place_empty_break"],
+    ) {
+        return;
+    }
+    with_engines(|game, lp, held| {
+        open_fixture_hub(game, lp);
+        let _packets = add_fixture_guest_listening(game, GUEST);
+        let lan = game.server.lan.as_ref().unwrap();
+        let guest = game.server.players.by_conn_mut(lan, GUEST).unwrap();
+        guest.mode_parts().set_mode(GameMode::Creative);
+        set_hotbar(game, lp, 0, stew(4));
+        let entries = |game: &ServerGame<'_>| game.common.res.items().encoder_cache().len();
+        assert_eq!(saved_hotbar(game, lp), [Some(4)]);
+        assert_eq!(entries(game), 1);
+
+        let in_hand = |game: &mut ServerGame<'_>, lp: &mut ServerTurn| {
+            let held = game.as_player(lp, GUEST, |_, lp| lp.common.pl.inventory[0].clone());
+            held.flatten().unwrap()
+        };
+        let hand = in_hand(game, lp);
+        place(game, lp, &hand);
+        let handles = held.lock().unwrap()[&(lp.common.lv.dim().key(), AT)].clone();
+        let [value] = &handles[..] else {
+            panic!("not the stew alone: {handles:?}");
+        };
+        let host = &mut ServerAt { g: game, lp };
+        value.mutate(host, &Stew, |count| *count = 0).unwrap();
+
+        let dropped = by_command(game, lp);
+        let empty = Some(Tag::Compound(Default::default()));
+        for stack in [&in_hand(game, lp), &dropped] {
+            assert_eq!(read(stack, STEW), empty);
+            assert!(handle(stack, STEW).is_same(value));
+        }
+        let (key, _) = lp.common.lv.bodies.items.iter().last().unwrap();
+        let id = lp.common.lv.store.base(key).unwrap().id.get();
+        let entity = game.command_target_nbt(lp, Target::Item(id)).unwrap();
+        assert_eq!(entity.get("Item").and_then(saved_count), Some(4));
+        assert_eq!(saved_hotbar(game, lp), [Some(4)]);
+        assert_eq!(entries(game), 1, "both found the first entry");
+
+        set_hotbar(game, lp, 1, stew(0));
+        assert_eq!(saved_hotbar(game, lp), [Some(4), Some(0)]);
+        assert_eq!(entries(game), 2);
+        set_hotbar(game, lp, 2, stew(4));
+        assert_eq!(saved_hotbar(game, lp), [Some(4), Some(0), Some(4)]);
+        assert_eq!(entries(game), 3, "the first entry's value is empty now");
     });
 }
