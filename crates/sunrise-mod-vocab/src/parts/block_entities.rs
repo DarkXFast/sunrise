@@ -342,6 +342,7 @@ impl dyn Registrar + '_ {
             blocks: Vec::new(),
             implicit_components: Vec::new(),
             implicit_hooks: Default::default(),
+            lockable: true,
         }
     }
     /// Attach a Part to a registered native type, including one another mod declares later.
@@ -472,6 +473,9 @@ pub trait BlockEntitiesRegistrar {
         kind: crate::BlockEntityTypeKey,
         select: Arc<BlockEntityTickerSelector>,
     );
+    // hidden: the type builder calls it; mods choose this on the builder.
+    #[doc(hidden)]
+    fn set_block_entity_lockable(&mut self, key: crate::BlockEntityTypeKey, lockable: bool);
 
     /// Request a type by registry ID. A missing type in the complete registry refuses load.
     fn block_entity_type_key(&mut self, id: &str) -> crate::BlockEntityTypeKey;

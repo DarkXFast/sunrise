@@ -1534,11 +1534,16 @@ impl World {
     }
     /// `LockCode.addToTag` for a tag a command gives a container (`setblock`,
     /// `data merge`): the tag it was set with keeps the lock, so `data get`
-    /// shows it, a player's open checks it and the save writes it.
+    /// shows it, a player's open checks it and the save writes it. A mod type that is not
+    /// lockable keeps none.
     pub fn set_block_lock(&mut self, key: (i32, i32, i32), tag: &sunrise_core::nbt::Tag) {
         use sunrise_core::nbt::Tag;
+        let lockable = !matches!(
+            self.block_entities.get(&key),
+            Some(crate::containers::BlockEntity::Mod(entity)) if !entity.lockable()
+        );
         let lock = tag.get("lock").and_then(|lock| match lock {
-            Tag::Compound(_) => Some(lock.clone()),
+            Tag::Compound(_) if lockable => Some(lock.clone()),
             _ => None,
         });
         let mut tag = tag.clone();
