@@ -377,11 +377,11 @@ impl StructureRegistry {
         for (name, json) in structures {
             let v: Value = serde_json::from_str(json)?;
             let terrain = terrain(v["terrain_adaptation"].as_str());
-            let kind = match v["type"].as_str().unwrap_or_default() {
+            let kind = match super::qualified(v["type"].as_str().unwrap_or_default()).as_str() {
                 "minecraft:jigsaw" => {
                     let (depth, max_distance) = jigsaw_depth_and_reach(&v);
                     let def = JigsawDef {
-                        start_pool: v["start_pool"].as_str().unwrap_or_default().to_owned(),
+                        start_pool: super::qualified(v["start_pool"].as_str().unwrap_or_default()),
                         start_jigsaw: v["start_jigsaw_name"].as_str().map(str::to_owned),
                         max_depth: depth.unwrap_or(0) as i32,
                         start_height: HeightProvider::from_json(&v["start_height"].to_string())?,
@@ -471,7 +471,10 @@ impl StructureRegistry {
                     .transpose()?,
             });
         }
-        let index = |name: &str| defs.iter().position(|d| d.name == name);
+        let index = |name: &str| {
+            let name = super::qualified(name);
+            defs.iter().position(|d| d.name == name)
+        };
         let mut out = Vec::new();
         for (name, json) in sets {
             let v: Value = serde_json::from_str(json)?;
@@ -542,7 +545,7 @@ impl StructureRegistry {
                 },
                 exclusion: p.get("exclusion_zone").map(|z| {
                     (
-                        z["other_set"].as_str().unwrap_or_default().to_owned(),
+                        super::qualified(z["other_set"].as_str().unwrap_or_default()),
                         z["chunk_count"].as_i64().unwrap_or(0) as i32,
                     )
                 }),
@@ -2027,6 +2030,28 @@ mod tests {
         assert!(r.is_structure_chunk(&r.sets[set(&r, "t:other")], 0, 2, 2, &Rings::new()));
         assert!(r.is_structure_chunk(&r.sets[set(&r, "t:origin")], 0, 2, 2, &Rings::new()));
         assert!(!r.is_structure_chunk(&r.sets[set(&r, "t:origin")], 0, 3, 2, &Rings::new()));
+    }
+
+    #[test]
+    fn a_name_without_a_namespace_is_minecrafts() {
+        let registry = registry(
+            &[(
+                "minecraft:hut",
+                json!({"type": "jigsaw", "size": 1, "max_distance_from_center": 80,
+                    "start_pool": "huts", "start_height": {"absolute": 0}, "biomes": [],
+                    "step": "surface_structures"}),
+            )],
+            &[(
+                "t:set",
+                json!({"structures": [{"structure": "hut", "weight": 1}],
+                    "placement": {"type": "minecraft:dimension_origin"}}),
+            )],
+        );
+        let StructureKind::Jigsaw(def) = &registry.structures[0].kind else {
+            panic!()
+        };
+        assert_eq!(def.start_pool, "minecraft:huts");
+        assert_eq!(registry.sets[0].structures, [(0, 1)]);
     }
 
     #[test]
