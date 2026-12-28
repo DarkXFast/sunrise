@@ -3,7 +3,8 @@
 
 `AbstractChestedHorse.addAdditionalSaveData` opens the list whenever `hasChest()`, then adds the filled slots. Each
 animal is summoned in vanilla and in Sunrise with an empty chest, with an item and without a chest, or gets a chest from
-a dispenser, and `/data get entity` reads `Items` and `ChestedHorse` back.
+a dispenser, and `/data get entity` reads `Items` and `ChestedHorse` back. Horses and camels, which take no chest, save
+neither.
 """
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from tools import test_command_exec_parity as driver
 
 ANIMALS = ['donkey', 'mule', 'llama', 'trader_llama']
+WITHOUT = ['horse', 'zombie_horse', 'skeleton_horse', 'camel', 'camel_husk']
 ITEM = '{Slot:0b,id:"minecraft:stone",count:3}'
 CASES = [
     ('empty', 'ChestedHorse:1b'),
@@ -36,7 +38,7 @@ def program():
     cmd('/gamerule spawn_mobs false', 'no spawns')
     cmd('/forceload add 0 0', 'force', 1)
     ops.append({'op': 'settle', 'required_chunks': [[0, 0]]})
-    for animal in ANIMALS:
+    for animal in ANIMALS + WITHOUT:
         for name, fields in CASES:
             label = f'{animal} {name}'
             nbt = ','.join(filter(None, ['NoAI:1b', 'NoGravity:1b', 'Tame:1b', 'Strength:3', 'Tags:["c"]', fields]))
