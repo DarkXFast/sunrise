@@ -619,50 +619,170 @@ fn save_and_reload(game: &mut Game<'_>, lp: &mut ServerTurn) {
     world.chunks.insert((0, 0), Arc::new(chunk));
 }
 
-/// `/save-all flush`, `/item replace block`, reload: a hopper is as it was saved, a chest keeps the item.
+/// What the block at `pos` holds: `slot item count` for each stack, or the table it still waits for.
+fn held(game: &Game<'_>, lp: &ServerTurn, pos: (i32, i32, i32)) -> String {
+    if game.block_loot_pending(lp, pos) {
+        return TABLE_WAITS.into();
+    }
+    let slots = lp.common.lv.world.block_entities.get(&pos).unwrap().slots();
+    let stacks = slots.iter().enumerate().filter_map(|(slot, stack)| {
+        let stack = stack.as_ref()?;
+        let item = stack.item.trim_start_matches("minecraft:");
+        Some(format!("{slot} {item} {}", stack.count))
+    });
+    stacks.collect::<Vec<_>>().join(", ")
+}
+const TABLE_WAITS: &str = "LootTable";
+
+/// The vanilla rows are what a Java 26.3 server answered, held, and held again after `save-all`,
+/// `stop` and a restart; a mod's container is the vanilla one whose `setItem` it shares.
 #[test]
 #[ignore = "daily"]
 fn a_silent_set_item_is_lost_with_an_unchanged_chunk() {
     with_machines(
         "a_silent_set_item_is_lost_with_an_unchanged_chunk",
         |game, lp| {
+            const DIRT: &str = "minecraft:blocks/dirt";
+            const REPLACED: &str = "Replaced 1 slot(s) at 2, 64, 4 with [Diamond]";
+            const DROPPED: &str = "Dropped 1 [Cobblestone]";
+            let item = "item replace block 2 64 4 container.0 with minecraft:diamond 3";
+            let loot = format!("loot replace block 2 64 4 container.0 {COBBLESTONE}");
+            let insert = format!("loot insert 2 64 4 {COBBLESTONE}");
+            let (item, loot, insert) = (
+                (item, REPLACED),
+                (loot.as_str(), DROPPED),
+                (insert.as_str(), DROPPED),
+            );
+            let full = (insert.0, "Dropped 0 items");
             let key = (2, 64, 4);
-            for (block, announces) in [
-                ("minecraft:hopper", false),
-                ("minecraft:chest", true),
-                (SILENT, false),
-                (PLAIN, true),
+            // Block, table, command and answer, what it then holds, and whether a restart keeps that.
+            for (block, table, (command, answer), holds, kept) in [
+                ("minecraft:hopper", None, item, "0 diamond 3", false),
+                ("minecraft:hopper", None, loot, "0 cobblestone 1", false),
+                ("minecraft:hopper", None, insert, "0 cobblestone 1", true),
+                ("minecraft:chest", None, item, "0 diamond 3", true),
+                ("minecraft:chest", None, loot, "0 cobblestone 1", true),
+                ("minecraft:chest", None, insert, "0 cobblestone 1", true),
+                ("minecraft:dispenser", None, item, "0 diamond 3", true),
+                ("minecraft:dispenser", None, loot, "0 cobblestone 1", true),
+                ("minecraft:dispenser", None, insert, "0 cobblestone 1", true),
+                (SILENT, None, item, "0 diamond 3", false),
+                (SILENT, None, loot, "0 cobblestone 1", false),
+                (SILENT, None, insert, "0 cobblestone 1", true),
+                (PLAIN, None, item, "0 diamond 3", true),
+                (PLAIN, None, loot, "0 cobblestone 1", true),
+                (PLAIN, None, insert, "0 cobblestone 1", true),
+                // The write rolls the table first; a hopper's roll is lost along with the write.
+                ("minecraft:hopper", Some(DIRT), item, "0 diamond 3", false),
+                (
+                    "minecraft:hopper",
+                    Some(DIRT),
+                    loot,
+                    "0 cobblestone 1",
+                    false,
+                ),
+                (
+                    "minecraft:hopper",
+                    Some(DIRT),
+                    insert,
+                    "0 dirt 1, 1 cobblestone 1",
+                    true,
+                ),
+                (
+                    "minecraft:chest",
+                    Some(DIRT),
+                    item,
+                    "0 diamond 3, 17 dirt 1",
+                    true,
+                ),
+                (
+                    "minecraft:chest",
+                    Some(DIRT),
+                    loot,
+                    "0 cobblestone 1, 17 dirt 1",
+                    true,
+                ),
+                (
+                    "minecraft:chest",
+                    Some(DIRT),
+                    insert,
+                    "0 cobblestone 1, 17 dirt 1",
+                    true,
+                ),
+                (
+                    "minecraft:dispenser",
+                    Some(DIRT),
+                    item,
+                    "0 diamond 3, 8 dirt 1",
+                    true,
+                ),
+                (
+                    "minecraft:dispenser",
+                    Some(DIRT),
+                    loot,
+                    "0 cobblestone 1, 8 dirt 1",
+                    true,
+                ),
+                (
+                    "minecraft:dispenser",
+                    Some(DIRT),
+                    insert,
+                    "0 cobblestone 1, 8 dirt 1",
+                    true,
+                ),
+                (SILENT, Some(DIRT), item, "0 diamond 3", false),
+                (SILENT, Some(DIRT), loot, "0 cobblestone 1", false),
+                (
+                    SILENT,
+                    Some(DIRT),
+                    insert,
+                    "0 dirt 1, 1 cobblestone 1",
+                    true,
+                ),
+                (PLAIN, Some(DIRT), item, "0 diamond 3", true),
+                (PLAIN, Some(DIRT), loot, "0 cobblestone 1", true),
+                (PLAIN, Some(DIRT), insert, "0 dirt 1, 1 cobblestone 1", true),
+                // The roll leaves no room, so `/loot insert` places nothing and calls no `setChanged()`.
+                (
+                    "minecraft:hopper",
+                    Some(TABLE),
+                    full,
+                    "0 name_tag 1, 1 coal 4, 2 gunpowder 3, 3 leather 5, 4 rotten_flesh 3",
+                    false,
+                ),
+                (
+                    "minecraft:dispenser",
+                    Some(TABLE),
+                    full,
+                    "0 wheat 3, 1 string 4, 2 rotten_flesh 2, 3 gunpowder 3, 4 leather 1, 5 leather 5, 6 rotten_flesh 1, 7 name_tag 1, 8 coal 4",
+                    true,
+                ),
             ] {
-                let item = "item replace block 2 64 4 container.0 with minecraft:diamond 3";
-                let written = stack("minecraft:diamond", 3);
-
+                let case = format!("{block} {table:?}: {command}");
                 run(game, lp, "setblock 2 64 4 minecraft:air");
-                ok(game, lp, &format!("setblock 2 64 4 {block}"));
+                let data = table.map_or(String::new(), |table| {
+                    format!("{{LootTable:\"{table}\",LootTableSeed:42L}}")
+                });
+                ok(game, lp, &format!("setblock 2 64 4 {block}{data}"));
                 save_and_reload(game, lp);
-                assert!(!unsaved(lp), "{block}: saved");
-                ok(game, lp, item);
-                assert_eq!(first(lp, [2, 64, 4]), written, "{block}");
-                save_and_reload(game, lp);
-                let kept = if announces { written.clone() } else { None };
-                assert_eq!(first(lp, [2, 64, 4]), kept, "{block}: after the reload");
+                assert!(!unsaved(lp), "{case}: saved");
+                let before = held(game, lp, key);
+                assert_eq!(before, table.map_or("", |_| TABLE_WAITS), "{case}: placed");
 
-                // The table the write rolled waits again.
-                run(game, lp, "setblock 2 64 4 minecraft:air");
-                let table = format!("{{LootTable:\"{TABLE}\",LootTableSeed:42L}}");
-                ok(game, lp, &format!("setblock 2 64 4 {block}{table}"));
+                let (_, said) = run(game, lp, command);
+                assert_eq!(said.as_deref(), Some(answer), "{case}");
+                assert_eq!(held(game, lp, key), holds, "{case}");
                 save_and_reload(game, lp);
-                assert!(game.block_loot_pending(lp, key), "{block}: a table waits");
-                ok(game, lp, item);
-                assert!(!game.block_loot_pending(lp, key), "{block}: rolled");
-                save_and_reload(game, lp);
+                let after = if kept { holds } else { &before };
+                assert_eq!(held(game, lp, key), after, "{case}: after the reload");
+                let entity = lp.common.lv.world.block_entities.get(&key);
+                let modded = !block.starts_with("minecraft:");
                 assert_eq!(
-                    game.block_loot_pending(lp, key),
-                    !announces,
-                    "{block}: the table after the reload"
+                    matches!(entity, Some(BlockEntity::Mod(_))),
+                    modded,
+                    "{case}"
                 );
             }
-            let entity = lp.common.lv.world.block_entities.get(&key);
-            assert!(matches!(entity, Some(BlockEntity::Mod(_))));
         },
     );
 }
