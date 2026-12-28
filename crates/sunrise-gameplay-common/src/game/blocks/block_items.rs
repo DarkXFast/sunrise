@@ -15,7 +15,13 @@ use sunrise_world::{
     registry::{BlockRegistry, BlockStateId},
 };
 
-pub fn mod_collected(saved: &Tag, state: BlockStateId) -> Option<mod_api::ImplicitComponentOutput> {
+/// `BlockEntity.collectComponents`'s callback of a mod type, for a block in `dimension`: None
+/// where no level collects.
+pub fn mod_collected(
+    saved: &Tag,
+    state: BlockStateId,
+    dimension: Option<mod_api::DimensionKey>,
+) -> Option<mod_api::ImplicitComponentOutput> {
     let Tag::Compound(data) = saved else {
         return None;
     };
@@ -23,7 +29,7 @@ pub fn mod_collected(saved: &Tag, state: BlockStateId) -> Option<mod_api::Implic
         return None;
     };
     let id = id.to_string_lossy();
-    match try_mod_collected(&id, data, state) {
+    match try_mod_collected(&id, data, state, dimension) {
         Ok(output) => output,
         Err(error) => {
             log::warn!("block entity {id}: collecting implicit components failed: {error}");
@@ -36,6 +42,7 @@ fn try_mod_collected(
     id: &str,
     data: &Compound,
     state: BlockStateId,
+    dimension: Option<mod_api::DimensionKey>,
 ) -> Result<Option<mod_api::ImplicitComponentOutput>, String> {
     let Some(registration) = mod_api::__private::block_entity_implicit_hooks(id) else {
         return Ok(None);
@@ -57,7 +64,8 @@ fn try_mod_collected(
         state,
         kind,
         data,
-    );
+    )
+    .in_dimension(dimension);
     let mut output = mod_api::ImplicitComponentOutput::default();
     registration
         .collect_owner
@@ -118,10 +126,12 @@ pub fn components(stack: &ItemStack) -> Compound {
     }
 }
 
-/// `patch`'s components onto `stack`, over its own.
+/// `patch`'s components onto `stack`, over its own. The stack holds the shared values that
+/// `collected` set, not copies of them.
 pub(in crate::game) fn apply_patch(
     stack: &mut ItemStack,
     patch: Compound,
+    collected: Option<&mod_api::ImplicitComponentOutput>,
     items: &sunrise_items::items::Items,
 ) {
     if patch.is_empty() {
@@ -130,6 +140,9 @@ pub(in crate::game) fn apply_patch(
     let mut all = components(stack);
     all.extend(patch);
     (stack.damage, stack.extra) = item_data::decode_components(Some(&Tag::Compound(all)));
+    if let (Some(data), Some(collected)) = (&mut stack.extra, collected) {
+        data.adopt_shared(mod_api::__private::output_shared_components(collected));
+    }
     stack.settle(items);
 }
 
@@ -295,7 +308,7 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
             let block = &self.res.facts().get(state).name;
             let defaults = self.res.items().component_defaults.get(stack.item.as_ref());
-            let collected = mod_collected(&saved, state);
+            let collected = mod_collected(&saved, state, Some(lp.common.lv.dim().key()));
             apply_patch(
                 stack,
                 block_entity_item::pick_block_with_hooks(
@@ -304,6 +317,7 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                     defaults,
                     collected.as_ref(),
                 ),
+                collected.as_ref(),
                 self.res.items(),
             );
         }
@@ -337,6 +351,7 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let item = picked_item(self.res.behaviours(), state, item)?;
         let mut stack = ItemStack::new(item, 1);
         let mut patch = Compound::new();
+        let mut collected = None;
         // BeehiveBlock.getCloneItemStack: the honey level as the item's block state.
         if include_data
             && let Some(level) = self
@@ -407,7 +422,7 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             && let Some(saved) = self.saved_block_entity(lp, key, false)
         {
             let defaults = self.res.items().component_defaults.get(stack.item.as_ref());
-            let collected = mod_collected(&saved, state);
+            collected = mod_collected(&saved, state, Some(lp.common.lv.dim().key()));
             let mut picked =
                 block_entity_item::pick_with_hooks(&saved, defaults, collected.as_ref());
             if pot {
@@ -415,7 +430,7 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             }
             patch.extend(picked);
         }
-        apply_patch(&mut stack, patch, self.res.items());
+        apply_patch(&mut stack, patch, collected.as_ref(), self.res.items());
         Some(stack)
     }
 
@@ -465,6 +480,9 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             let Some((registration, callback, kind, level, state)) = &hook else {
                 return;
             };
+            if let Some(item) = stack.data() {
+                mod_api::__private::set_input_shared_components(input, item.shared());
+            }
             let before_data = data.clone();
             let before_input = input.clone();
             let host = crate::game::native_level_signals::ReadLevel::new(
