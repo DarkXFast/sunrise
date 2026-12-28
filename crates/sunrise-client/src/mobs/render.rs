@@ -24,10 +24,10 @@ pub use frame_model::{
 mod equipment;
 pub use equipment::{ArmorSlot, EquipmentModel, WornLayer, WornModel};
 
-// The invisible body a viewer still sees (`Entity.isInvisibleTo`), beside this file.
+// The invisible body paths (`LivingEntityRenderer.getRenderType`), beside this file.
 #[path = "invisible_body.rs"]
 mod invisible_body;
-pub use invisible_body::render_seen_invisible;
+pub use invisible_body::{render_invisible_outline, render_seen_invisible};
 
 /// Whether a mixin build installed a patched copy of the free function `$function` of this
 /// module. The prebuilt game's staging pass answers it from the function's replacement slot; a
