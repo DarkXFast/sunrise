@@ -831,11 +831,15 @@ impl BlockBindings {
     }
 }
 
+/// Every item by its id.
+pub type ItemInfos = HashMap<Arc<str>, ItemInfo>;
+/// Each item's own components by its id.
+pub type ComponentDefaults = HashMap<String, sunrise_core::nbt::Compound>;
 /// An empty catalog is useful for synthetic worlds without registered items;
 /// normal worlds load their catalog from the resource snapshot.
 #[derive(Clone)]
 pub struct Items {
-    pub items: Arc<HashMap<Arc<str>, ItemInfo>>,
+    pub items: Arc<ItemInfos>,
     /// Shared Block.getItem snapshot, including blocks sharing another block's item.
     pub block_items: Arc<HashMap<String, String>>,
     // The item -> its BlockItem block -> effect holder lookup, resolved once at load.
@@ -844,7 +848,7 @@ pub struct Items {
     /// Registry snapshot used to validate ingredient component payloads.
     pub component_registry: Arc<sunrise_game_data::registries::Registries>,
     /// Loaded component prototypes for concrete ingredient predicates.
-    pub component_defaults: Arc<HashMap<String, sunrise_core::nbt::Compound>>,
+    pub component_defaults: Arc<ComponentDefaults>,
     /// Default `minecraft:mob_visibility` by item id, with the `equippable`
     /// slot it applies in (`LivingEntity.getVisibilityPercent`).
     mob_visibility: Arc<FxHashMap<Arc<str>, (String, MobVisibility)>>, // LOOKUP
@@ -1035,7 +1039,25 @@ impl Default for Items {
         }
     }
 }
+/// What [`ItemStack::settle`] reads of a catalog, for a table that makes stacks and outlives its load.
+#[derive(Clone, Default)]
+pub struct StackDefaults {
+    items: Arc<ItemInfos>,
+    components: Arc<ComponentDefaults>,
+}
+impl StackDefaults {
+    pub fn settle(&self, stack: &mut ItemStack) {
+        stack.settle_with(&self.items, &self.components);
+    }
+}
+
 impl Items {
+    pub fn stack_defaults(&self) -> StackDefaults {
+        StackDefaults {
+            items: Arc::clone(&self.items),
+            components: Arc::clone(&self.component_defaults),
+        }
+    }
     /// This table with a server's block and item tags in place of its own
     /// (`ClientboundUpdateTagsPacket`): each tag's members in the order sent,
     /// which is `TagLoader`'s. `None` keeps this table's tags of that kind.
@@ -3135,7 +3157,7 @@ mod tests {
         assert_eq!(items.weapon_disable_blocking(&axe), 0.0);
         let removal = crate::item_data::command_components("[!weapon]").unwrap();
         (axe.damage, axe.extra) = crate::item_data::decode_components(Some(&removal));
-        let restored = crate::item_nbt::item_from_nbt(&crate::item_nbt::item_to_nbt(
+        let restored = crate::item_nbt::item_from_nbt_as_written(&crate::item_nbt::item_to_nbt(
             &axe,
             &Default::default(),
         ))
@@ -3718,7 +3740,7 @@ mod tests {
         assert!(items.correct_for_drops(Some(&pick), "minecraft:stone"));
         let removal = crate::item_data::command_components("[!tool]").unwrap();
         (pick.damage, pick.extra) = crate::item_data::decode_components(Some(&removal));
-        let restored = crate::item_nbt::item_from_nbt(&crate::item_nbt::item_to_nbt(
+        let restored = crate::item_nbt::item_from_nbt_as_written(&crate::item_nbt::item_to_nbt(
             &pick,
             &Default::default(),
         ))
