@@ -813,7 +813,13 @@ impl Mob {
             && (!check_sight || self.sees(base, w, Who::Player))
     }
     /// `player_in_range` without the line of sight.
-    fn player_in_reach(&self, base: &EntityBase, w: &MobWorld, range: f64, scale: bool) -> bool {
+    pub(super) fn player_in_reach(
+        &self,
+        base: &EntityBase,
+        w: &MobWorld,
+        range: f64,
+        scale: bool,
+    ) -> bool {
         let Some(p) = w.selected_player() else {
             return false;
         };

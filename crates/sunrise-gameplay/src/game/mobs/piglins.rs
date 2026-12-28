@@ -698,117 +698,115 @@ impl ServerGame<'_> {
             self.piglin_throw(lp, key, to, stack);
         }
     }
-    /// `PiglinAi.setAngerTargetToNearestTargetablePlayerIfFound`: the nearest
-    /// visible targetable player when UNIVERSAL_ANGER is on.
-    fn nearest_targetable_player_for_piglin(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        w: &sunrise_sim::mobs::MobWorld,
-        m: &Mob,
-        base: &EntityBase,
-    ) -> Option<Option<[i32; 4]>> {
-        let range = m.attrs.follow_range;
-        let feet = Some(base.position().y);
-        let mut best: Option<(Option<[i32; 4]>, f64)> = None;
-        if let Some(p) = lp.common.pl.player.as_ref()
-            && !lp.common.pl.creative
-            && !self.common.spectator(&lp.common)
-            && !p.health.dead_or_dying()
-        {
-            let eye_y = p.position.y + f64::from(p.dimensions.eye_height);
-            let eye = Vec3::new(p.position.x, eye_y, p.position.z);
-            let d2 = m.distance_sqr(base, p.position);
-            if d2 <= range * range && w.line_of_sight_for(feet, m.eye_pos(base), eye) {
-                let uuid = self
-                    .server
-                    .players
-                    .actor_uuid()
-                    .map(sunrise_sim::lan::playerdata::uuid_ints)
-                    .or(self.common.level.player_uuid);
-                best = Some((uuid, d2));
-            }
-        }
-        if let Some(h) = self.server.lan.as_ref() {
-            let players = crate::game::server_side::players::ServerPlayersRef::new(
-                &self.server.players,
-                &lp.common.pl,
-                &lp.pl,
-            );
-            let level = lp.lv.hub_level();
-            for g in &h.hub.guests {
-                let Some(g) = sunrise_sim::lan::GuestRead::of(g, &players) else {
-                    continue;
-                };
-                if h.hub.here(level, &g)
-                    && g.loaded
-                    && !g.body.death.dead
-                    && !g.spectator()
-                    && g.game_mode() != 1
-                {
-                    let at = g.position();
-                    let eye = Vec3::new(at[0], at[1] + 1.62, at[2]);
-                    let pos = Vec3::new(at[0], at[1], at[2]);
-                    let d2 = m.distance_sqr(base, pos);
-                    if d2 <= range * range
-                        && w.line_of_sight_for(feet, m.eye_pos(base), eye)
-                        && best.as_ref().is_none_or(|(_, bd)| d2 < *bd)
-                    {
-                        let uuid = sunrise_sim::lan::playerdata::uuid_ints(g.uuid);
-                        best = Some((Some(uuid), d2));
-                    }
-                }
-            }
-        }
-        best.map(|(uuid, _)| uuid)
-    }
-    /// `player_anger_nearby_piglins`: `angerNearbyPiglins` run as `player`'s own action.
+    /// `player_anger_nearby_piglins`: `angerNearbyPiglins` run as `player`'s own action, in
+    /// their level (`Player.level`) whichever one is in place.
     pub(in crate::game) fn player_anger_nearby_piglins(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         player: mod_api::PlayerRef,
         only_if_seen: bool,
     ) -> bool {
-        self.native_as_player_handle(lp, player, |game, lp| game.anger_piglins(lp, only_if_seen))
+        let Some(level) = self.player_level(lp, player) else {
+            return false;
+        };
+        self.in_handle_level(lp, level, (), (), |game, lp| {
+            Ok(game.native_as_player_handle(lp, player, |game, lp| {
+                game.anger_piglins(lp, only_if_seen);
+            }))
+        })
+        .unwrap_or(false)
     }
-    /// The piglins `angerNearbyPiglins` angers at the acting player, each with the UUID its
-    /// `ANGRY_AT` takes.
+    /// The players `angerNearbyPiglins` may name, the acting one first; the level's others only
+    /// under `universal_anger`. Empty for a fake player, who never becomes a mob's target.
+    fn piglin_anger_players(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        universal: bool,
+    ) -> Vec<AngerPlayer> {
+        let players = &self.server.players;
+        let conn = players.actor_conn();
+        let entity = players
+            .actor_entity()
+            .or_else(|| u32::try_from(lp.common.pl.player.as_ref()?.entity_id).ok());
+        let (Some(entity), Some(view)) = (entity, self.player_view(lp)) else {
+            return Vec::new();
+        };
+        let mut found = vec![AngerPlayer { conn, entity, view }];
+        if universal {
+            for (other, view) in self.lan_guest_views(lp) {
+                let guest = self
+                    .server
+                    .lan
+                    .as_ref()
+                    .and_then(|host| host.hub.guest(other));
+                if let Some(guest) = guest
+                    && conn != Some(other)
+                    && let Ok(entity) = u32::try_from(guest.entity_id)
+                {
+                    found.push(AngerPlayer {
+                        conn: Some(other),
+                        entity,
+                        view,
+                    });
+                }
+            }
+        }
+        found
+    }
+    /// The piglins `angerNearbyPiglins` angers, each with the index in `players` of its target.
     fn piglins_to_anger(
         &self,
         lp: &crate::game::server_side::ServerTurn,
-        keys: &[EntityKey],
+        players: &[AngerPlayer],
+        universal: bool,
         only_if_seen: bool,
-    ) -> Vec<(EntityKey, Option<[i32; 4]>)> {
-        let player_uuid = self
-            .server
-            .players
-            .actor_uuid()
-            .map(sunrise_sim::lan::playerdata::uuid_ints)
-            .or(self.common.level.player_uuid);
-        let universal = self
-            .common
-            .ui
-            .rules
-            .bool_at(sunrise_game_data::gamerules::vanilla::UNIVERSAL_ANGER);
+    ) -> Vec<(EntityKey, usize)> {
         let mob_at = crate::game::server_side::ServerAtRef { g: self, lp };
-        let w = mob_at.mob_world_base(&[]);
-        keys.iter()
-            .filter_map(|&key| {
+        let mut w = mob_at.mob_world_base(&[]);
+        let mut found: Vec<(EntityKey, Option<usize>)> = Vec::new();
+        let mut nearest: Vec<f64> = Vec::new();
+        let Some(actor) = players.first() else {
+            return Vec::new();
+        };
+        actor.stand_in(&mut w);
+        for key in lp.common.lv.bodies.mobs.species_keys(Species::Piglin) {
+            let picked = piglin_row(lp, key).is_some_and(|(m, base)| {
+                sunrise_sim::mobs::piglin::is_nearby_idle(m, base, &w, only_if_seen)
+            });
+            if picked {
+                found.push((key, None));
+                nearest.push(f64::INFINITY);
+            }
+        }
+        // `setAngerTargetToNearestTargetablePlayerIfFound`.
+        if universal {
+            for (index, player) in players.iter().enumerate() {
+                player.stand_in(&mut w);
+                for ((key, target), nearest) in found.iter_mut().zip(&mut nearest) {
+                    let distance = piglin_row(lp, *key)
+                        .zip(sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, *key))
+                        .and_then(|((m, base), synced)| {
+                            sunrise_sim::mobs::piglin::sees_attackable_player(m, base, synced, &w)
+                        });
+                    if let Some(distance) = distance.filter(|d| *d < *nearest) {
+                        *nearest = distance;
+                        *target = Some(index);
+                    }
+                }
+            }
+            actor.stand_in(&mut w);
+        }
+        found
+            .into_iter()
+            .filter_map(|(key, target)| {
                 let (m, base) = piglin_row(lp, key)?;
                 let synced = sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key)?;
-                if !synced.alive()
-                    || !sunrise_sim::mobs::piglin::is_nearby_idle(m, base, &w, only_if_seen)
-                {
-                    return None;
-                }
-                let nearest = universal
-                    .then(|| self.nearest_targetable_player_for_piglin(lp, &w, m, base))
-                    .flatten();
                 // `setAngerTarget` refuses a target the piglin cannot attack.
-                let target = nearest.or_else(|| {
+                let target = target.or_else(|| {
                     m.can_target_player_through_walls(base, synced, &w, m.attrs.follow_range)
-                        .then_some(player_uuid)
+                        .then_some(0)
                 })?;
-                Some((key, target))
+                synced.alive().then_some((key, target))
             })
             .collect()
     }
@@ -818,50 +816,35 @@ impl ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         only_if_seen: bool,
     ) {
-        // Fake players never become a mob's target.
-        if self.server.players.actor_fake() {
+        if lp
+            .common
+            .lv
+            .bodies
+            .mobs
+            .species_keys(Species::Piglin)
+            .is_empty()
+        {
             return;
         }
-        if lp.common.pl.creative || self.common.spectator(&lp.common) {
-            return;
-        }
-        let keys: Vec<EntityKey> = lp.common.lv.bodies.mobs.species_keys(Species::Piglin);
-        if keys.is_empty() {
-            return;
-        }
-        let angered = self.piglins_to_anger(lp, &keys, only_if_seen);
+        let universal = self
+            .common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::UNIVERSAL_ANGER);
+        let players = self.piglin_anger_players(lp, universal);
         // The target hook may remove or rouse mobs, so each key is looked up again.
-        for (key, target_uuid) in angered {
-            let Some((_, base)) = piglin_row(lp, key).filter(|(m, _)| is_idle(m)) else {
+        for (key, target) in self.piglins_to_anger(lp, &players, universal, only_if_seen) {
+            let Some((m, base)) = piglin_row(lp, key).filter(|(m, _)| is_idle(m)) else {
                 continue;
             };
-            let id = base.id.get();
+            let player = &players[target];
+            let baby = m.is_baby();
             let entity_id = base.id;
-            let change = if mod_api::__private::listened(mod_api::HookId::LivingChangeTarget) {
-                let original = self
-                    .server
-                    .players
-                    .actor_entity()
-                    .or_else(|| self.player_identity(lp).map(|(_, id)| id))
-                    .and_then(|id| self.entity(lp, id))
-                    .and_then(|entity| self.living(lp, entity));
-                let Some(original) = original else { continue };
-                let Some(epoch) = self.common.native_lifecycle.epoch() else {
-                    continue;
-                };
-                let mob = mod_api::MobRef::new(mod_api::EntityRef::new(
-                    epoch,
-                    entity_id,
-                    mod_api::Incarnation::ENTITY,
-                ));
-                self.native_mob_target_event(lp, mob, Some(original), true)
-                    .and_then(|target| self.native_mob_bind_target(lp, id, target))
-                    .map_or(
-                        sunrise_sim::mobs::TargetChange::Keep,
-                        sunrise_sim::mobs::TargetChange::Set,
-                    )
+            // The idle activity's `StartAttacking` is an adult's: a baby only remembers.
+            let change = if baby {
+                sunrise_sim::mobs::TargetChange::Keep
             } else {
-                sunrise_sim::mobs::TargetChange::Set(Some(sunrise_sim::mobs::Who::Player))
+                self.piglin_anger_change(lp, key, entity_id, player)
             };
             // The piglin again: one a listener removed is skipped.
             if lp.common.lv.store.base(key).is_none_or(|b| b.is_removed()) {
@@ -870,13 +853,51 @@ impl ServerGame<'_> {
             let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
                 continue;
             };
-            let previous = m.ai.target;
-            sunrise_sim::mobs::piglin::set_guarded_anger_target(m, target_uuid);
-            m.ai.target = match change {
-                sunrise_sim::mobs::TargetChange::Keep => previous,
-                sunrise_sim::mobs::TargetChange::Set(target) => target,
-            };
+            sunrise_sim::mobs::piglin::set_guarded_anger(m, Some(player.view.uuid));
+            if let sunrise_sim::mobs::TargetChange::Set(target) = change {
+                m.ai.target = target;
+            }
         }
+    }
+    /// The attack target `StartAttacking` gives an angered adult, after `living_change_target`.
+    fn piglin_anger_change(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        id: mod_api::EntityId,
+        player: &AngerPlayer,
+    ) -> sunrise_sim::mobs::TargetChange {
+        use sunrise_sim::mobs::{TargetChange, Who};
+        if mod_api::__private::listened(mod_api::HookId::LivingChangeTarget) {
+            let original = self
+                .entity(lp, player.entity)
+                .and_then(|entity| self.living(lp, entity));
+            let (Some(original), Some(epoch)) = (original, self.common.native_lifecycle.epoch())
+            else {
+                return TargetChange::Keep;
+            };
+            let mob = mod_api::MobRef::new(mod_api::EntityRef::new(
+                epoch,
+                id,
+                mod_api::Incarnation::ENTITY,
+            ));
+            match self.native_mob_target_event(lp, mob, Some(original), true) {
+                None => return TargetChange::Keep,
+                Some(target) if target != Some(original) => {
+                    return self
+                        .native_mob_bind_target(lp, id.get(), target)
+                        .map_or(TargetChange::Keep, TargetChange::Set);
+                }
+                Some(_) => {}
+            }
+        }
+        // `Who::Player` is the player the mob is bound to, not whoever is nearest.
+        if let Some(conn) = player.conn {
+            let host = self.server.lan.as_ref();
+            let selected = host.and_then(|host| host.hub.conn_incarnation(conn));
+            self.edit_living(lp, key, |c| c.selected = selected);
+        }
+        TargetChange::Set(Some(Who::Player))
     }
     /// Whether breaking or opening this block angers piglins.
     pub(in crate::game) fn guarded_by_piglins(&self, name: &str) -> bool {
@@ -886,6 +907,22 @@ impl ServerGame<'_> {
             .block_tags
             .get("minecraft:guarded_by_piglins")
             .is_some_and(|t| t.contains(name))
+    }
+}
+
+/// A player `PiglinAi.angerNearbyPiglins` may turn piglins on.
+struct AngerPlayer {
+    /// The guest's connection, or `None` for the game's own player.
+    conn: Option<u32>,
+    entity: u32,
+    view: sunrise_sim::mobs::PlayerView,
+}
+
+impl AngerPlayer {
+    /// Makes this the player `w` answers for, with the identity its team checks read.
+    fn stand_in(&self, w: &mut sunrise_sim::mobs::MobWorld) {
+        w.player_identity = Some((self.view.uuid, self.entity));
+        w.player = Some(self.view.clone());
     }
 }
 
@@ -923,6 +960,8 @@ use sunrise_gameplay_common::game::tables::WorldTablesExt as _;
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+
+use sunrise_gameplay_common::game::native_server::NativeServerGameExt1 as _;
 
 use sunrise_gameplay_common::game::piglins_common::PiglinsCommonGameExt1 as _;
 
