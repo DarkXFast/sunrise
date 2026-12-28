@@ -337,7 +337,7 @@ impl ServerGame<'_> {
     }
 
     /// `VehicleEntity.destroy(level, dropItem)`: the cart's item, carrying the
-    /// vehicle's `CustomName` as `DataComponents.CUSTOM_NAME`.
+    /// vehicle's `CustomName` as `DataComponents.CUSTOM_NAME`, a `§` in it still plain text.
     pub(in crate::game) fn cart_drop(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -345,15 +345,14 @@ impl ServerGame<'_> {
         id: u32,
     ) -> ItemStack {
         let mut stack = ItemStack::new(kind.item(), 1);
-        if let Some(name) = self
+        let name = self
             .common
             .persist_raw(&lp.common, id)
             .and_then(|raw| raw.get("CustomName"))
-        {
-            let text = sunrise_sim::entity_nbt::name_text(name);
-            stack.data_mut().custom_name = Some(sunrise_game_data::scoreboard::component_tag(
-                &text.component(),
-            ));
+            .and_then(|name| self.common.text_from_nbt(name).ok().flatten())
+            .and_then(|name| self.common.text_to_nbt(&name).ok());
+        if name.is_some() {
+            stack.data_mut().custom_name = name;
         }
         stack
     }
