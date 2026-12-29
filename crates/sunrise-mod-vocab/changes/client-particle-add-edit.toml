@@ -1,0 +1,3 @@
+ids = ["hook:client_particle_add", "hook:client_particle_add.edit", "type:ClientParticleAddEvent.edit", "type:ParticleOptionsEdit"]
+why = "client_particle_add version 2 gains a writable ParticleOptionsEdit beside the read-only options: a listener writes edit.color, edit.to_color and edit.scale where the particle's provider reads them, and edit.lifetime to replace the created particle's lifetime, instead of cancelling the particle and adding a replacement. Each field is validated independently, so an invalid colour keeps the game's colour without discarding a valid scale or lifetime write."
+migrate = "Nothing to migrate. Existing listeners compile unchanged and simply do not write the edit; write event.edit to recolour, resize or retime a particle."

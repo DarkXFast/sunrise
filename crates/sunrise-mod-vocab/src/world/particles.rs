@@ -17,6 +17,34 @@ pub enum PositionSource {
     },
 }
 
+/// The narrow edit a `client_particle_add` listener writes: only the fields a
+/// provider may read as colour or scale, plus the created particle's lifetime,
+/// each taken independently of the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ParticleOptionsEdit {
+    /// RGB(A) colour, as `ParticleOptions::color`.
+    pub color: [f32; 4],
+    /// Transition target colour, as `ParticleOptions::to_color`.
+    pub to_color: [f32; 3],
+    /// Scale, power, roll or delay, as `ParticleOptions::scale` for the particle's type.
+    pub scale: f32,
+    /// The created particle's lifetime in ticks, replacing the provider's when set
+    /// to at least one tick; empty keeps the provider's lifetime.
+    pub lifetime: Option<i32>,
+}
+impl ParticleOptionsEdit {
+    /// Build an edit from the options' colour, transition colour and scale.
+    pub fn new(color: [f32; 4], to_color: [f32; 3], scale: f32) -> Self {
+        Self {
+            color,
+            to_color,
+            scale,
+            lifetime: None,
+        }
+    }
+}
+
 /// An owned particle request: built-in options, an asset-only type, or the
 /// value paired with a registered [`crate::ParticleType`].
 // no wire: process-local type slots and erased native values; each type owns its stream codec.

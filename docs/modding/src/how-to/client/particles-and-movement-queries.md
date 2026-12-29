@@ -33,8 +33,9 @@ For an item-shedding effect that should be its own particle type, register a
 `client_particle_add` (vanilla's `ClientLevel.doAddParticle`) sees every particle the client is
 asked to add, whoever asked: the server, a block's or entity's ambient tick, an explosion or
 another mod's `add_particle`. The listener may move it (`event.pos`), change its velocity
-(`event.velocity`) or return `Flow::Cancel` to drop it; the options are read-only, so a mod that
-wants a different particle cancels this one and adds its own. The 32-block camera check and the
+(`event.velocity`), recolour, resize or retime it through the narrow edit (`event.edit`), or
+return `Flow::Cancel` to drop it; the options themselves are read-only, so a mod that wants a
+different particle cancels this one and adds its own. The 32-block camera check and the
 Particles setting then apply at the position the listener left, and a position or velocity left
 non-finite drops the particle. The listener gets no host: it runs inside the particle engine, so
 keep what it needs (a wind, a limit) in the mod's own state and update it from `client_tick`.
@@ -44,6 +45,27 @@ fn client_particle_add(&self, event: &mut ClientParticleAddEvent<'_>) -> Flow {
     let [wx, wz] = *self.wind.lock().unwrap();
     event.velocity[0] += wx;
     event.velocity[2] += wz;
+    Flow::Continue
+}
+```
+
+To recolour, resize or retime a particle instead of replacing it, write the narrow edit
+on the same hook: `event.edit.color`, `event.edit.to_color` and `event.edit.scale` start
+at the options' values and are taken where the particle's provider reads them, and
+`event.edit.lifetime` starts empty, keeping the provider's lifetime, until a listener
+sets a tick count to replace it. The kind and its other parameters stay the game's. Each
+field is taken independently when valid, so an invalid colour does not discard a scale or
+lifetime write. An item crumb's colour must stay in `0..=1`, scale is clamped to
+`0.01..=4` only for dust and dust colour transitions, and a lifetime below one tick keeps
+the provider's. Typed and mod providers do not read the colour or scale fields, so those
+edits do not reach them; a lifetime edit still replaces the created particle's lifetime.
+A cancelled particle's edits are discarded.
+
+```rust,ignore
+fn client_particle_add(&self, event: &mut ClientParticleAddEvent<'_>) -> Flow {
+    event.edit.color = [0.4, 0.7, 1.0, 1.0];
+    event.edit.scale *= 1.5;
+    event.edit.lifetime = Some(40);
     Flow::Continue
 }
 ```

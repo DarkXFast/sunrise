@@ -52,6 +52,9 @@ pub struct ParticleOptions {
     pub typed_particle: Option<mod_api::__private::TypedParticleOptions>,
     /// The requested type's admission flag, also when a different provider draws it.
     pub override_limiter: bool,
+    /// A `client_particle_add` listener's lifetime edit, in ticks: applied to the
+    /// created particle in place of the provider's lifetime. Empty everywhere else.
+    pub lifetime: Option<i32>,
     pub source: Option<Arc<str>>,
     pub polytone_seed: Option<Arc<Seed>>,
 }
@@ -107,6 +110,7 @@ impl ParticleOptions {
             mod_particle: None,
             typed_particle: None,
             override_limiter: ty.override_limiter(),
+            lifetime: None,
             polytone_seed: None,
             source: None,
         }
