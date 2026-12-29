@@ -132,9 +132,61 @@ impl FakeRegistries {
         self
     }
 
-    /// Bind block tag `tag` to these resolved fake block ids, in the given order.
-    /// Every member must already be present in this fake's completed block table.
+    /// Complete the current load's block table with `ids` and every block key the registered
+    /// parts requested, so `host.block_key` and block tags work. Each block has one state and no
+    /// properties. A completed table is frozen: calling again succeeds only for blocks it has.
+    pub fn resolve_blocks<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), Vec<String>> {
+        use crate::content::registry_keys;
+        use sunrise_mod_runtime::block_definitions::BlockDefinition;
+
+        if crate::parts::installed().is_none() {
+            crate::parts::install_input(
+                crate::__private::parts_installation::InstalledInput::default(),
+            );
+        }
+        let mut ids: Vec<_> = ids.into_iter().collect();
+        let frozen = registry_keys::block_definitions().is_some();
+        let errors: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                if let Err(error) = crate::Identifier::parse(id) {
+                    Some(format!("invalid fake block id {id:?}: {error}"))
+                } else if frozen && registry_keys::block_key(id).is_none() {
+                    Some(format!(
+                        "fake block {id:?} was not declared before the block table was completed; pass every block to one `resolve_blocks` call first"
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        if frozen {
+            return Ok(());
+        }
+        ids.extend(
+            crate::parts::requested_keys()
+                .blocks
+                .entries
+                .iter()
+                .map(|entry| entry.id.as_str()),
+        );
+        registry_keys::resolve_block_keys(ids, |_| {
+            BlockDefinition::new(&[&BTreeMap::new()], 0).map_err(|error| format!("{error:?}"))
+        })
+    }
+
+    /// Bind block tag `tag` to these fake block ids, in the given order. When no block table is
+    /// complete yet, this completes it with `members`; a test that tags or reads other blocks too
+    /// calls [`Self::resolve_blocks`] with all of them first.
     pub fn block_tag(&mut self, tag: &str, members: &[&str]) -> &mut Self {
+        self.resolve_blocks(members.iter().copied())
+            .unwrap_or_else(|errors| panic!("fake block tag {tag:?}: {}", errors.join("; ")));
         let key: crate::TagKey<crate::BlockKey> = Self::tag_key(tag).typed();
         let members = Self::tag_members(
             tag,
@@ -499,17 +551,9 @@ mod tests {
 
     #[test]
     fn fake_block_tags_preserve_order_and_report_membership() {
-        use std::collections::BTreeMap;
-        use sunrise_mod_runtime::block_definitions::BlockDefinition;
-
         let mut fake = FakeRegistries::default();
-        crate::parts::install_input(Default::default());
-        let state = BTreeMap::new();
-        crate::content::registry_keys::resolve_block_keys(
-            ["test:first", "test:second", "test:outside"],
-            |_| Ok(BlockDefinition::new(&[&state], 0).unwrap()),
-        )
-        .unwrap();
+        fake.resolve_blocks(["test:first", "test:second", "test:outside"])
+            .unwrap();
 
         let first = crate::content::registry_keys::block_key("test:first").unwrap();
         let second = crate::content::registry_keys::block_key("test:second").unwrap();
@@ -536,6 +580,32 @@ mod tests {
             Some(vec![identifier("test:ordered"), identifier("test:later")])
         );
         assert_eq!(fake.blocks(unbound), TagMembers::Missing);
+    }
+
+    #[test]
+    fn fake_block_tag_completes_an_unresolved_block_table() {
+        let mut fake = FakeRegistries::default();
+        fake.block_tag("test:auto", &["test:second", "test:first"]);
+
+        let key = |id| crate::content::registry_keys::block_key(id).unwrap();
+        let tag = fake
+            .key(&identifier("test:auto"))
+            .unwrap()
+            .typed::<crate::BlockKey>();
+        assert_eq!(
+            fake.blocks(tag),
+            TagMembers::Members(vec![key("test:second"), key("test:first")])
+        );
+        // The completed table serves later tags of its blocks and names a block it lacks.
+        fake.block_tag("test:later", &["test:first"]);
+        assert_eq!(
+            fake.block_tags(key("test:first")),
+            Some(vec![identifier("test:auto"), identifier("test:later")])
+        );
+        let errors = fake.resolve_blocks(["test:first", "test:late"]).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("test:late"), "{errors:?}");
+        assert!(fake.resolve_blocks(["not an id"]).is_err());
     }
 
     #[test]
