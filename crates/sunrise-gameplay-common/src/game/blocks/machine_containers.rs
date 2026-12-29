@@ -3,6 +3,7 @@ use crate::game::{
     api_values::{project_stack, stack_read_metadata},
     composter_data::is_composter,
     decorated_pot::DECORATED_POT,
+    jukebox_common::jukebox_playable,
     spill_common as spill,
 };
 use mod_api::{BlockCapabilitySite, BlockSide, ItemStackView, StorageSlot};
@@ -526,11 +527,8 @@ impl Containers<'_> {
                 Some(BlockEntity::Crafter(c)) => slot < 9 && !c.disabled[slot],
                 _ => false,
             },
-            // JukeboxBlockEntity.canPlaceItem: a playable disc.
-            Kind::Jukebox => self
-                .items
-                .get(&stack.item)
-                .is_some_and(|i| i.jukebox_song.is_some()),
+            // JukeboxBlockEntity.canPlaceItem: the stack's `jukebox_playable`, whatever its item.
+            Kind::Jukebox => jukebox_playable(stack, self.items).is_some(),
             // ListBackedContainer.canPlaceItem: `acceptsItemType` (the books).
             Kind::Bookshelf => self
                 .items

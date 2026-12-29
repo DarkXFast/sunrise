@@ -307,15 +307,22 @@ pub(super) fn loot_replace(
     target: &str,
     items: &[&str],
 ) -> (String, i32) {
+    loot_replace_from(game, lp, target, &drops(items))
+}
+
+/// `loot_replace` with the inline `table`.
+fn loot_replace_from(
+    game: &mut sunrise_gameplay::game::ServerGame<'_>,
+    lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+    target: &str,
+    table: &str,
+) -> (String, i32) {
     game.run_command(lp, "scoreboard objectives add lr dummy");
     assert!(game.run_command(lp, "scoreboard players set r lr -7"));
     game.server.chat_capture = Some(Vec::new());
     game.run_command(
         lp,
-        &format!(
-            "execute store result score r lr run loot replace {target} loot {}",
-            drops(items)
-        ),
+        &format!("execute store result score r lr run loot replace {target} loot {table}"),
     );
     let said = game.server.chat_capture.take().unwrap();
     assert_eq!(said.len(), 1, "{target}: {said:?}");
@@ -434,6 +441,11 @@ fn loot_replace_block_names_the_slot_the_container_does_not_have() {
                     "container.0 1",
                     "Target position 4, 200, 4 is not a container",
                 ),
+                (
+                    "ender_chest",
+                    "hotbar.0 1",
+                    "Target position 4, 200, 4 is not a container",
+                ),
             ] {
                 assert!(game.run_command(lp, &format!("setblock 4 200 4 {block} destroy")));
                 let said = loot_replace(game, lp, &format!("block 4 200 4 {range}"), &["stone"]);
@@ -492,6 +504,39 @@ fn loot_replace_block_past_the_last_slot_follows_each_container() {
                 );
             }
             assert_eq!(held(game, lp, 0..1), ["music_disc_cat"]);
+        });
+    });
+}
+
+/// `JukeboxBlockEntity.canPlaceItem` asks for the stack's `jukebox_playable`, in the jukebox's
+/// slot and past it: a disc without it is refused, and any item with it is taken.
+#[test]
+#[ignore = "daily"]
+fn loot_replace_block_offers_a_jukebox_the_stacks_own_song() {
+    with_loot_game(|game| {
+        game.with_turn(|game, lp| {
+            for (item, components, expected, holds) in [
+                (
+                    "stone",
+                    r#"{"minecraft:jukebox_playable":"minecraft:cat"}"#,
+                    ("Dropped 2 items", 2),
+                    "stone",
+                ),
+                (
+                    "music_disc_cat",
+                    r#"{"!minecraft:jukebox_playable":{}}"#,
+                    ("Dropped 0 items", 0),
+                    "",
+                ),
+            ] {
+                assert!(game.run_command(lp, "setblock 4 200 4 jukebox destroy"));
+                let table = format!(
+                    r#"{{"pools":[{{"rolls":2,"entries":[{{"type":"minecraft:item","name":"minecraft:{item}","modifier":{{"type":"minecraft:set_components","components":{components}}}}}]}}]}}"#
+                );
+                let said = loot_replace_from(game, lp, "block 4 200 4 container.0 2", &table);
+                assert_eq!(said, (expected.0.to_owned(), expected.1), "{item}");
+                assert_eq!(held(game, lp, 0..1), [holds], "{item}");
+            }
         });
     });
 }
