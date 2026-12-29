@@ -1,6 +1,8 @@
 //! Per-frame CPU geometry: breaking cracks, celestial bodies, first-person hand/arm, and weather.
 use super::{weather::precipitation_at, *};
 use crate::game::client_side::item_use_client::use_pose;
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 use sunrise_client::{gfx::CelestialBody, mobs::ModelNormals};
 use sunrise_gameplay_common::game::maps::map_id;
 use sunrise_gameplay_common::game::native_hooks::camera_math::hand_pose_matrix;
@@ -141,6 +143,11 @@ impl crate::game::ClientGame<'_> {
         ];
         let phase = phases[(self.common.day_time(&lp.common.lv) / 24000).rem_euclid(8) as usize];
         let moon = format!("environment/celestial/moon/{phase}");
+        warn_missing_celestial_sprites(
+            &self.client.gui.atlas.sprites,
+            &moon,
+            self.client.client_pack.render.generation,
+        );
         let (out, bodies) =
             celestial_bodies(&self.client.gui.atlas.sprites, sky, &moon, body_color);
         // SkyRenderer.renderStars: the static star buffer on the same frame.
@@ -665,6 +672,55 @@ const DESTROY_STAGES_OIT: [&str; 10] = [
 ];
 
 /// The sky's frame for a body at `angle`: rotated Y -90, then X by the angle.
+#[derive(Default)]
+struct MissingCelestialWarnings {
+    generation: Option<u64>,
+    reported: HashSet<String>,
+}
+
+fn missing_celestial_warning_messages(
+    sprites: &std::collections::HashMap<String, sunrise_client::hud::Rect>,
+    moon: &str,
+    generation: u64,
+    state: &mut MissingCelestialWarnings,
+) -> Vec<String> {
+    if state.generation != Some(generation) {
+        state.generation = Some(generation);
+        state.reported.clear();
+    }
+    ["environment/celestial/sun", moon]
+        .into_iter()
+        .filter_map(|name| {
+            if sprites.contains_key(name) || state.reported.contains(name) {
+                return None;
+            }
+            state.reported.insert(name.to_owned());
+            Some(format!(
+                "Sunrise: resource generation {generation} is missing sky sprite '{name}' from the GUI atlas"
+            ))
+        })
+        .collect()
+}
+
+fn warn_missing_celestial_sprites(
+    sprites: &std::collections::HashMap<String, sunrise_client::hud::Rect>,
+    moon: &str,
+    generation: u64,
+) {
+    if sprites.contains_key("environment/celestial/sun") && sprites.contains_key(moon) {
+        return;
+    }
+    static WARNED: LazyLock<Mutex<MissingCelestialWarnings>> =
+        LazyLock::new(|| Mutex::new(MissingCelestialWarnings::default()));
+    let warnings = {
+        let mut state = WARNED.lock().unwrap_or_else(|error| error.into_inner());
+        missing_celestial_warning_messages(sprites, moon, generation, &mut state)
+    };
+    for warning in warnings {
+        log::warn!("{warning}");
+    }
+}
+
 fn celestial_frame(angle: f32) -> glam::Mat4 {
     glam::Mat4::from_rotation_y(-90.0f32 * sunrise_core::geometry::trig::DEG_TO_RAD)
         * glam::Mat4::from_rotation_x(angle * sunrise_core::geometry::trig::DEG_TO_RAD)
@@ -834,6 +890,46 @@ mod celestial_body_tests {
     #[test]
     fn no_sprite_no_body() {
         assert_eq!(bodies(&[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_missing_sky_sprite_warns_once_per_resource_generation() {
+        let atlas = sunrise_client::hud::HudAtlas::build(
+            &sunrise_assets::resource_source::ResourceSource::directory(
+                std::path::Path::new("/nonexistent/sunrise-test-assets").to_owned(),
+            ),
+        )
+        .unwrap();
+        assert!(!atlas.sprites.contains_key(SUN));
+        assert!(!atlas.sprites.contains_key(MOON));
+
+        let mut state = MissingCelestialWarnings::default();
+        let first = missing_celestial_warning_messages(&atlas.sprites, MOON, 17, &mut state);
+        assert_eq!(
+            first,
+            vec![
+                format!(
+                    "Sunrise: resource generation 17 is missing sky sprite '{SUN}' from the GUI atlas"
+                ),
+                format!(
+                    "Sunrise: resource generation 17 is missing sky sprite '{MOON}' from the GUI atlas"
+                ),
+            ]
+        );
+        assert!(
+            missing_celestial_warning_messages(&atlas.sprites, MOON, 17, &mut state).is_empty()
+        );
+        assert_eq!(
+            missing_celestial_warning_messages(&atlas.sprites, MOON, 18, &mut state),
+            vec![
+                format!(
+                    "Sunrise: resource generation 18 is missing sky sprite '{SUN}' from the GUI atlas"
+                ),
+                format!(
+                    "Sunrise: resource generation 18 is missing sky sprite '{MOON}' from the GUI atlas"
+                ),
+            ]
+        );
     }
 }
 
