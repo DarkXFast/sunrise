@@ -33,9 +33,15 @@ impl crate::game::ServerGame<'_> {
             return declared;
         }
         let Some(entity_type) = mod_api::__private::resolved_entity_type_key(entity) else {
+            log::warn!(
+                "is_valid_spawn: unknown entity type {entity} for state {state:?} at {pos:?}; using the declared answer {declared}"
+            );
             return declared;
         };
         let Some(level) = level() else {
+            log::warn!(
+                "is_valid_spawn: no level for {entity} on state {state:?} at {pos:?}; using the declared answer {declared}"
+            );
             return declared;
         };
         let mut spawnable = declared;

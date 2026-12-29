@@ -1,4 +1,4 @@
-ids = ["hook:is_valid_spawn", "method:BlockPart::is_valid_spawn", "type:IsValidSpawnEvent", "type:HookId"]
+ids = ["hook:is_valid_spawn", "method:BlockPart::is_valid_spawn", "type:IsValidSpawnEvent"]
 why = """
 A block's answer to BlockState.isValidSpawn can now depend on where it stands and on the entity type, instead of \
 the fixed `spawn_rule` constants alone. The declared rule stays the fast path and is what the hook arrives with; \
