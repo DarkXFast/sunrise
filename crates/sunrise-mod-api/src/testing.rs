@@ -63,6 +63,128 @@ pub fn collect_registration(mods: &[crate::ModEntry]) -> RegistrationReport {
     }
 }
 
+/// Files staged by the native builder for one package. The builder has already checked the
+/// runtime hashes and the content paths and namespaces.
+#[doc(hidden)]
+pub struct RegistrationProbeFiles<'a> {
+    pub id: &'a str,
+    pub runtime: Option<&'a [&'a str]>,
+    pub content: &'a [&'a str],
+}
+
+/// Set up the build-time registration snapshot and return a reader of installation-specific
+/// getters that the probe could not answer.
+#[doc(hidden)]
+pub fn prepare_registration_probe(
+    package_root: &std::path::Path,
+    dist: crate::Dist,
+    game_version: &str,
+    packages: &[RegistrationProbeFiles<'_>],
+) -> Result<impl FnOnce() -> Vec<String> + use<>, String> {
+    use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+    struct RuntimeFiles {
+        names: Vec<String>,
+        files: BTreeMap<String, (Vec<u8>, PathBuf)>,
+    }
+
+    impl crate::RuntimeFileSource for RuntimeFiles {
+        fn names(&self) -> &[String] {
+            &self.names
+        }
+
+        fn file(&self, name: &str) -> Option<&[u8]> {
+            self.files.get(name).map(|(bytes, _)| bytes.as_slice())
+        }
+
+        fn path(&self, name: &str) -> Result<&std::path::Path, crate::RuntimePathError> {
+            self.files
+                .get(name)
+                .map(|(_, path)| path.as_path())
+                .ok_or(crate::RuntimePathError::NotListed)
+        }
+    }
+
+    struct ContentFiles {
+        root: PathBuf,
+        names: Arc<[String]>,
+    }
+
+    impl crate::PackageFileSource for ContentFiles {
+        fn names(&self) -> Result<Arc<[String]>, String> {
+            Ok(self.names.clone())
+        }
+
+        fn read(&self, name: &str) -> Result<Vec<u8>, crate::PackageReadError> {
+            std::fs::read(self.root.join(name)).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    crate::PackageReadError::NotFound
+                } else {
+                    crate::PackageReadError::Read(error.to_string())
+                }
+            })
+        }
+    }
+
+    let mut runtime = BTreeMap::<_, Arc<dyn crate::RuntimeFileSource>>::new();
+    let mut content = BTreeMap::<_, Arc<dyn crate::PackageFileSource>>::new();
+    for package in packages {
+        let root = package_root.join(package.id);
+        if let Some(names) = package.runtime {
+            let files = names
+                .iter()
+                .map(|name| {
+                    let path = root.join("runtime").join(name);
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    Ok(((*name).to_owned(), (bytes, path)))
+                })
+                .collect::<Result<_, String>>()?;
+            runtime.insert(
+                package.id.to_owned(),
+                Arc::new(RuntimeFiles {
+                    names: names.iter().map(|name| (*name).to_owned()).collect(),
+                    files,
+                }),
+            );
+        }
+        content.insert(
+            package.id.to_owned(),
+            Arc::new(ContentFiles {
+                root,
+                names: package
+                    .content
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            }),
+        );
+    }
+    let accesses = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+    let dir = crate::InstanceDirectory::from_path(package_root)
+        .ok_or("the build host has no supported path encoding")?;
+    crate::__private::install_registration_data(
+        crate::__private::RegistrationData::new(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            dir,
+            crate::RuntimeEnvironment::new(dist, game_version.to_owned(), String::new(), false),
+        )
+        .with_runtime_files(runtime)
+        .with_package_files(content)
+        .with_probe_accesses(accesses.clone()),
+    );
+    Ok(move || {
+        std::mem::take(
+            &mut *accesses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .into_iter()
+        .collect()
+    })
+}
+
 /// Install explicit raw serializer/type pairs for resource-loader fixtures.
 /// Each listed ID is declared in both independent registries by its namespace owner.
 pub fn with_recipe_types<R>(ids: &[&'static str], f: impl FnOnce() -> R) -> R {

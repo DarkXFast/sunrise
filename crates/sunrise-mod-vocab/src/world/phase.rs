@@ -399,6 +399,8 @@ pub struct RegistrationData {
     package_files: Arc<std::collections::BTreeMap<String, Arc<dyn crate::PackageFileSource>>>,
     /// Registration exposes only the enabled and admitted rows, not all installed code.
     visible_mods: Option<LoadedMods>,
+    #[cfg(feature = "testing")]
+    probe_accesses: Option<Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>>,
 }
 
 impl RegistrationData {
@@ -422,6 +424,8 @@ impl RegistrationData {
             runtime_files: Default::default(),
             package_files: Default::default(),
             visible_mods: None,
+            #[cfg(feature = "testing")]
+            probe_accesses: None,
             registries: registries
                 .into_iter()
                 .map(|(name, ids)| (name, ids.into()))
@@ -432,6 +436,16 @@ impl RegistrationData {
                 .collect(),
         }
     }
+    /// Records only reads of runtime state that a host registration probe cannot supply.
+    #[cfg(feature = "testing")]
+    pub fn with_probe_accesses(
+        mut self,
+        accesses: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.probe_accesses = Some(accesses);
+        self
+    }
+
     /// The engine's initial load shares the published registration settings
     /// rather than capturing the same startup files again on its workers.
     /// Without a registration publication, the load owns a fresh capture.
@@ -695,10 +709,14 @@ impl RegistrationContext {
     }
     /// Sunrise version, identical to the crash report's version.
     pub fn sunrise_version(&self) -> &str {
+        if self.probe_unavailable("sunrise_version (running game's release label)") {
+            return "";
+        }
         self.runtime().sunrise_version()
     }
     /// Startup opt-in for test-only content; does not gate test registration.
     pub fn game_tests_enabled(&self) -> bool {
+        self.probe_unavailable("game_tests_enabled (game launch options)");
         self.runtime().game_tests_enabled()
     }
     fn runtime(&self) -> &crate::RuntimeEnvironment {
@@ -711,6 +729,9 @@ impl RegistrationContext {
     /// snapshot is installed. This is data only, not permission to access a filesystem.
     /// The value preserves the host OS's raw path encoding, including non-UTF-8 names.
     pub fn instance_dir(&self) -> Option<&crate::InstanceDirectory> {
+        if self.probe_unavailable("instance_dir (game installation)") {
+            return None;
+        }
         Some(self.data.as_ref()?.instance_dir())
     }
 
@@ -726,13 +747,33 @@ impl RegistrationContext {
     /// Borrows a built-in registry's names in ID order, or returns `None` if the registry
     /// is unavailable or no registration snapshot is installed.
     pub fn registry(&self, name: &str) -> Option<&[String]> {
+        self.probe_unavailable("registry (starting game's registries)");
         self.data.as_ref()?.registry(name)
     }
 
     /// Borrows a mod's captured setting as it was when registration began, or returns `None`
     /// when it was not captured or no registration snapshot is installed.
     pub fn setting(&self, mod_id: &str, key: &str) -> Option<&str> {
+        self.probe_unavailable("setting (game installation settings)");
         self.data.as_ref()?.setting(mod_id, key)
+    }
+
+    pub(crate) fn probe_unavailable(&self, getter: &'static str) -> bool {
+        #[cfg(feature = "testing")]
+        if let Some(accesses) = self
+            .data
+            .as_ref()
+            .and_then(|data| data.probe_accesses.as_ref())
+        {
+            let caller = self.listener.unwrap_or("registration");
+            accesses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(format!("{caller}: {getter}"));
+            return true;
+        }
+        let _ = getter;
+        false
     }
 }
 

@@ -41,7 +41,8 @@ impl mod_api::BlockEntityPart for PressPart {}
 
 #[mod_api::sunrise_mod]
 impl mod_api::Hooks for ValidMod {
-    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+    fn register(&self, r: &mut dyn mod_api::Registrar, cx: &mod_api::RegistrationContext) {
+        assert_eq!(cx.dist(), mod_api::Dist::Client);
         let key = r.block_entity_type_key("reg_owner:press");
         r.block_entity_part(&key, PressPart).unwrap();
     }
@@ -57,6 +58,57 @@ impl mod_api::Hooks for ValidMod {
     .unwrap();
     let args = ["check", "--with", owner.to_str().unwrap()];
     passed(tool(&valid, &args));
+
+    let runtime = scratch.new_native_mod(
+        "reg_runtime",
+        r#"
+#[derive(Default)]
+struct Reader;
+
+#[mod_api::sunrise_mod]
+impl mod_api::Hooks for Reader {
+    fn register(&self, _: &mut dyn mod_api::Registrar, cx: &mod_api::RegistrationContext) {
+        let files = cx.runtime_files("reg_runtime").unwrap();
+        assert_eq!(files.file("fixture.bin"), Some(b"packaged fixture".as_slice()));
+        assert_eq!(std::fs::read(files.file_path("fixture.bin").unwrap()).unwrap(), b"packaged fixture");
+    }
+}
+"#,
+    );
+    let manifest = runtime.join("sunrise-mod.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let bytes = b"packaged fixture";
+    let hash = sunrise_mod_package::manifest::sha512_of(bytes);
+    fs::write(
+        &manifest,
+        format!("{text}\n[runtime]\n'fixture.bin' = '{hash}'\n"),
+    )
+    .unwrap();
+    fs::create_dir(runtime.join("runtime")).unwrap();
+    fs::write(runtime.join("runtime/fixture.bin"), bytes).unwrap();
+    passed(tool(&runtime, &["check"]));
+
+    let needs_game = scratch.new_native_mod(
+        "needs_game",
+        r#"
+#[derive(Default)]
+struct Reader;
+
+#[mod_api::sunrise_mod]
+impl mod_api::Hooks for Reader {
+    fn register(&self, _: &mut dyn mod_api::Registrar, cx: &mod_api::RegistrationContext) {
+        assert!(cx.instance_dir().is_some());
+    }
+}
+"#,
+    );
+    let skipped = tool(&needs_game, &["check"]);
+    let stderr = String::from_utf8_lossy(&skipped.stderr).into_owned();
+    passed(skipped);
+    assert!(
+        stderr.contains("registration probe skipped") && stderr.contains("instance_dir"),
+        "{stderr}"
+    );
 
     // 2. Named refusal fails `check` and names the mod and refusal.
     fs::write(

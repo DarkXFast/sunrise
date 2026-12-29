@@ -30,7 +30,7 @@ pub enum Outcome {
 }
 
 /// Why the host registration probe was skipped for a plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkipReason {
     /// The selected SDK's `sunrise-mod-api` source does not export `testing::collect_registration`.
     SdkLacksTestingExport,
@@ -40,6 +40,8 @@ pub enum SkipReason {
     /// At least one resolved mod uses crates.io dependencies or a build script, and registry
     /// execution was not consented (`plan.registry != Some(true)`).
     RegistryNotConsented,
+    /// Registration read installation-specific state that is unavailable during a build.
+    RegistrationContext(Vec<String>),
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +51,18 @@ struct ProbeReport {
     registrations: usize,
     refused: Vec<String>,
     failed_mods: Vec<String>,
+    unavailable: Vec<String>,
+}
+
+struct ProbePackageFiles {
+    id: String,
+    runtime: Option<Vec<String>>,
+    content: std::sync::Arc<[String]>,
+}
+
+struct ProbeContext<'a> {
+    target: contract::TargetName,
+    files: &'a [ProbePackageFiles],
 }
 
 /// Whether `api_source` exports `mod_api::testing::collect_registration` under its `testing` feature.
@@ -67,16 +81,24 @@ fn sdk_supports_probe(api_source: &Path) -> Result<bool, String> {
     let path = api_dir.join("src/testing.rs");
     let testing_src =
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(testing_src.contains("pub fn collect_registration("))
+    Ok(testing_src.contains("pub fn collect_registration(")
+        && testing_src.contains("pub fn prepare_registration_probe("))
 }
 
 impl std::fmt::Display for SkipReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::SdkLacksTestingExport => "the pinned SDK has no registration testing entry point",
+            Self::SdkLacksTestingExport => "the pinned SDK lacks the registration probe API",
             Self::RequiresEngine => "the staged mods need the game engine",
             Self::RegistryNotConsented => {
                 "compiling registry dependencies or build scripts was not approved"
+            }
+            Self::RegistrationContext(accesses) => {
+                return write!(
+                    f,
+                    "game installation data was requested ({})",
+                    accesses.join(", ")
+                );
             }
         })
     }
@@ -168,6 +190,7 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         .map(|&index| mods[index].manifest.id.clone())
         .collect();
     let mut wanted = Vec::new();
+    let mut files = Vec::new();
     let mut staged_to_origin: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(resolution.order.len());
 
     for (position, &index) in resolution.order.iter().enumerate() {
@@ -176,6 +199,17 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         let id = &bundle.manifest.id;
         let dest = mods_dir.join(id);
         crate::copy_bundle(bundle, &dest)?;
+        let source =
+            sunrise_mod_package::content::ContentSource::open(&dest)?.admit(&bundle.manifest)?;
+        files.push(ProbePackageFiles {
+            id: id.clone(),
+            runtime: bundle
+                .manifest
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.files().map(|(name, _)| name.to_owned()).collect()),
+            content: source.source().names(),
+        });
         staged_to_origin.push((dest.clone(), bundle.dir.clone()));
         let (_, requested) = crates::rewrite_closure(project, &dest, |_, _| Ok(()))?;
         wanted.extend(requested);
@@ -244,6 +278,10 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         &declared,
         &resolution,
         &registration,
+        ProbeContext {
+            target: plan.target,
+            files: &files,
+        },
     )?;
     let mut registry = registry_plan::Plan::read(&sdk_lock, &projects, &wanted)?;
     registry.authorize_game_patches(&patches);
@@ -273,6 +311,11 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
             "registration probe reported mods {:?}, expected {:?}",
             report.mods, expected_ids
         ));
+    }
+    if !report.unavailable.is_empty() {
+        return Ok(Outcome::Skipped(SkipReason::RegistrationContext(
+            report.unavailable,
+        )));
     }
     if !report.refused.is_empty() || !report.failed_mods.is_empty() {
         return Err(format_refusals(&report.refused, &report.failed_mods));
@@ -426,6 +469,7 @@ fn write_runner_crate(
     declared: &[Vec<dependencies::Dependency>],
     linked: &dependencies::Resolution,
     registration: &dependencies::Resolution,
+    context: ProbeContext<'_>,
 ) -> Result<(), String> {
     let runner_dir = probe_dir.join("runner");
     let src_dir = runner_dir.join("src");
@@ -492,6 +536,24 @@ fn write_runner_crate(
         }
     }
 
+    let mut file_rows = String::new();
+    for package in context.files {
+        let id = &package.id;
+        let content = &package.content;
+        let runtime = package
+            .runtime
+            .as_ref()
+            .map_or_else(|| "None".to_owned(), |names| format!("Some(&{names:?})"));
+        writeln!(file_rows,
+            "        mod_api::testing::RegistrationProbeFiles {{ id: {id:?}, runtime: {runtime}, content: &{content:?} }},"
+        ).unwrap();
+    }
+    let dist = match context.target {
+        contract::TargetName::Client => "Client",
+        contract::TargetName::Server => "DedicatedServer",
+    };
+    let game_version = &mods[0].native().game;
+    let mods_dir = crates::DIR;
     let source = format!(
         r#"use std::fmt::Write as _;
 
@@ -525,8 +587,8 @@ fn write_json_array(out: &mut String, items: &[String]) {{
 }}
 
 fn main() {{
-    let report_path = std::env::var_os({REPORT_ENV:?})
-        .expect("{REPORT_ENV} must be set");
+    let report_path = std::path::PathBuf::from(std::env::var_os({REPORT_ENV:?})
+        .expect("{REPORT_ENV} must be set"));
     let mod_ids: Vec<String> = vec![
 {ids_literal}    ];
     let packages = [
@@ -535,6 +597,13 @@ fn main() {{
     let mut effective = mod_api::__private::EffectiveDependencies::default();
 {effective_literal}    mod_api::__private::install_dependencies(effective);
     mod_api::__private::install_packages(&packages, &[]);
+    let registration_accesses = mod_api::testing::prepare_registration_probe(
+        &report_path.parent().expect("probe directory").join({mods_dir:?}),
+        mod_api::Dist::{dist},
+        {game_version:?},
+        &[
+{file_rows}        ],
+    ).expect("reading the staged registration snapshot");
     let mods = [
 {entries_literal}    ];
     let report = mod_api::testing::collect_registration(&mods);
@@ -545,8 +614,9 @@ fn main() {{
     write_json_array(&mut json, &report.refused);
     json.push_str(",\"failed_mods\":");
     write_json_array(&mut json, &report.failed_mods);
+    json.push_str(",\"unavailable\":");
+    write_json_array(&mut json, &registration_accesses());
     json.push('}}');
-    let report_path = std::path::PathBuf::from(report_path);
     let temp_path = report_path.with_extension("json.tmp");
     std::fs::write(&temp_path, json).expect("writing registration probe report");
     std::fs::rename(&temp_path, &report_path).expect("committing registration probe report");
@@ -829,6 +899,7 @@ static EFFECTIVE: std::sync::OnceLock<__private::EffectiveDependencies> = std::s
 pub struct PackageInfo(pub String);
 pub enum PackageKind { Code }
 pub enum Side { Both, Client, Server }
+pub enum Dist { Client, DedicatedServer }
 pub enum DependencyKind { Optional, Required }
 pub enum DependencyOrder { Before, After, None }
 pub struct PackageDependency;
@@ -878,6 +949,16 @@ pub mod testing;
     pub registrations: usize,
     pub refused: Vec<String>,
     pub failed_mods: Vec<String>,
+}
+
+pub struct RegistrationProbeFiles<'a> {
+    pub id: &'a str,
+    pub runtime: Option<&'a [&'a str]>,
+    pub content: &'a [&'a str],
+}
+
+pub fn prepare_registration_probe(_: &std::path::Path, _: crate::Dist, _: &str, _: &[RegistrationProbeFiles<'_>]) -> Result<impl FnOnce() -> Vec<String> + use<>, String> {
+    Ok(Vec::new)
 }
 
 pub fn collect_registration(mods: &[crate::ModEntry]) -> RegistrationReport {
