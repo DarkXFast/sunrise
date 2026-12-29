@@ -89,6 +89,7 @@ pub enum Retry {
 
 /// What a known disconnect reason says about connecting again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EndKind {
     /// A kick, a ban or another refusal: connecting again won't help.
     Refused,
@@ -96,9 +97,20 @@ pub enum EndKind {
     Unavailable,
 }
 
+impl EndKind {
+    /// Whether connecting again may work.
+    pub fn may_retry(self) -> bool {
+        match self {
+            Self::Refused => false,
+            Self::Unavailable => true,
+        }
+    }
+}
+
 /// One known disconnect reason: a translation key's prefix, a lowercase English phrase of a plain
 /// reason, or both.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct EndRule {
     pub key: Option<&'static str>,
     pub phrase: Option<&'static str>,

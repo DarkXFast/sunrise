@@ -9,9 +9,7 @@
 //! itself never opens one.
 use super::*;
 use sunrise_client_lib::{multiplayer, title::Mode};
-use sunrise_hooks::connection::{
-    By, EndKind, Ended, Left, Retry, Server, classify_key, classify_text,
-};
+use sunrise_hooks::connection::{By, Ended, Left, Retry, Server, classify_key, classify_text};
 
 /// Refusal returned when staging a configuration publication fails before commit.
 pub(in crate::game) enum ConfigurationRefusal {
@@ -684,14 +682,14 @@ impl crate::game::ClientGame<'_> {
 fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDisconnectKind {
     use mod_api::ClientDisconnectKind as Kind;
     match key.and_then(classify_key) {
-        Some(EndKind::Refused) => return Kind::Kicked,
-        Some(EndKind::Unavailable) => return Kind::ServerClosed,
+        Some(kind) if kind.may_retry() => return Kind::ServerClosed,
+        Some(_) => return Kind::Kicked,
         None => {}
     }
     match (by, classify_text(reason)) {
-        (By::Connection | By::Server, Some(EndKind::Refused)) => Kind::Kicked,
+        (By::Connection | By::Server, Some(kind)) if !kind.may_retry() => Kind::Kicked,
         (By::Connection, _) => Kind::NetworkError,
-        (By::Server, Some(EndKind::Unavailable)) => Kind::ServerClosed,
+        (By::Server, Some(_)) => Kind::ServerClosed,
         _ => Kind::Other,
     }
 }
@@ -720,11 +718,12 @@ mod disconnect_kind_tests {
 
     #[test]
     fn every_shared_rule_decides_the_kind() {
-        use sunrise_hooks::connection::{END_RULES, EndKind};
+        use sunrise_hooks::connection::END_RULES;
         for rule in END_RULES {
-            let (keyed, lost) = match rule.kind {
-                EndKind::Refused => (Kind::Kicked, Kind::Kicked),
-                EndKind::Unavailable => (Kind::ServerClosed, Kind::NetworkError),
+            let (keyed, lost) = if rule.kind.may_retry() {
+                (Kind::ServerClosed, Kind::NetworkError)
+            } else {
+                (Kind::Kicked, Kind::Kicked)
             };
             if let Some(key) = rule.key {
                 for by in [By::Connection, By::Server, By::Client] {

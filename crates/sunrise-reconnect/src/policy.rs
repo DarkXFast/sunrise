@@ -3,7 +3,7 @@
 //! kicks, bans or refusals; attempts back off and stop after a few.
 use std::time::{Duration, Instant};
 
-use sunrise_platform::hooks::connection::{EndKind, classify_key, classify_text};
+use sunrise_platform::hooks::connection::{classify_key, classify_text};
 
 /// Seconds before each attempt; there are no more after the last.
 pub(crate) const DELAYS: [u64; 5] = [5, 10, 20, 40, 60];
@@ -20,8 +20,7 @@ pub(crate) const STABLE: Duration = Duration::from_secs(60);
 /// the server's own.
 pub(crate) fn allowed(reason: &str, key: Option<&str>, from_server: bool) -> bool {
     match key.and_then(classify_key).or_else(|| classify_text(reason)) {
-        Some(EndKind::Refused) => false,
-        Some(EndKind::Unavailable) => true,
+        Some(kind) => kind.may_retry(),
         None => !from_server,
     }
 }
@@ -173,7 +172,7 @@ mod tests {
     #[test]
     fn every_shared_rule_decides_the_retry() {
         for rule in sunrise_platform::hooks::connection::END_RULES {
-            let retry = rule.kind == EndKind::Unavailable;
+            let retry = rule.kind.may_retry();
             for from_server in [false, true] {
                 if let Some(key) = rule.key {
                     assert_eq!(allowed("x", Some(key), from_server), retry, "{key}");
