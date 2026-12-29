@@ -163,10 +163,11 @@ pub struct Containers<'a> {
     /// The level's typed bodies, keyed like `store`.
     pub bodies: &'a crate::game::resident_state::LevelBodies,
 }
-/// The API snapshots for one offered stack. The offered count may shrink, and an
-/// accepted write (or its notification) may change what the next slot sees.
-#[derive(Default)]
+/// The API snapshots for one stack offered through one face. The offered count may shrink, and
+/// an accepted write (or its notification) may change what the next slot sees.
 pub struct PlacementAttempt {
+    /// The container's face the stack comes in through, None for an insert with no direction.
+    face: Option<Direction>,
     pub(in crate::game) stack: Option<Option<mod_api::ItemStack>>,
     pub(in crate::game) entity: Option<EntitySnapshot>,
 }
@@ -203,6 +204,14 @@ pub enum PartSnapshot {
 }
 
 impl PlacementAttempt {
+    pub fn new(face: Option<Direction>) -> Self {
+        Self {
+            face,
+            stack: None,
+            entity: None,
+        }
+    }
+
     pub fn ask(
         &mut self,
         world: &World,
@@ -260,6 +269,7 @@ impl PlacementAttempt {
             state,
             slot,
             offered,
+            self.face,
             &mut allowed,
         );
         allowed
