@@ -271,8 +271,11 @@ pub mod tests {
             .unwrap();
         let types = crate::__private::block_state_provider_type_declarations();
         assert_eq!(
-            types.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
-            ["test:altitude", "other:altitude"]
+            types
+                .iter()
+                .map(|(id, mod_id, _)| (id.as_str(), *mod_id))
+                .collect::<Vec<_>>(),
+            [("test:altitude", "test"), ("other:altitude", "test")]
         );
 
         struct Invalid;
@@ -689,6 +692,10 @@ impl FeaturesRegistrar for PartRegistrar {
             return;
         }
         self.block_state_provider_types
-            .push(BlockStateProviderTypeInfo { id: id.into(), ty });
+            .push(BlockStateProviderTypeInfo {
+                id: id.into(),
+                mod_id: self.mod_id,
+                ty,
+            });
     }
 }

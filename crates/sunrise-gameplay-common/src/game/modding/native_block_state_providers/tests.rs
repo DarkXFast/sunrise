@@ -149,15 +149,17 @@ impl BlockStateProviderType for AltitudeType {
     }
 }
 
-fn installed_altitude() -> ModBlockStateProviderTypes {
+fn installed(id: &str, inner: Arc<dyn BlockStateProviderType>) -> ModBlockStateProviderTypes {
     let mut types = ModBlockStateProviderTypes::new();
     types.insert(
-        "testmod:altitude".to_owned(),
-        Arc::new(ProviderType {
-            inner: Arc::new(AltitudeType),
-        }),
+        id.to_owned(),
+        Arc::new(ProviderType::new("testmod", id.to_owned(), inner)),
     );
     types
+}
+
+fn installed_altitude() -> ModBlockStateProviderTypes {
+    installed("testmod:altitude", Arc::new(AltitudeType))
 }
 
 /// A datapack provider JSON naming a mod type decodes through the real
@@ -241,5 +243,99 @@ fn undeclared_block_refuses_mod_provider_decode() {
         let message = error.to_string();
         assert!(message.contains("testmod:altitude"), "{message}");
         assert!(message.contains("above"), "{message}");
+    });
+}
+
+/// A mod's refusal stands though its config also reads as a plain `id` block state.
+#[test]
+fn a_mod_provider_decode_error_is_not_replaced_by_its_id_state() {
+    let registry = test_registry();
+    let bindings = StateProviderBindings::new(registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
+    with_test_block_state_provider_types(&installed_altitude(), || {
+        let error = BlockStateProvider::from_json(
+            &serde_json::json!({"type": "testmod:altitude", "id": "minecraft:stone"}).to_string(),
+            &bindings,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("threshold: missing integer"), "{error}");
+    });
+}
+
+/// A panic in `get_state` fails that evaluation, naming the type, and disables the type.
+#[test]
+fn a_panicking_get_state_is_an_error_and_disables_the_type() {
+    use std::sync::atomic::AtomicUsize;
+    #[derive(Debug)]
+    struct Panics(Arc<AtomicUsize>);
+    impl ApiBlockStateProvider for Panics {
+        fn get_state(
+            &self,
+            _: &mut dyn BlockStateProviderContext,
+            _: &mut dyn RandomSource,
+            _: [i32; 3],
+        ) -> Result<Option<BlockState>, FeatureError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            panic!("provider exploded");
+        }
+    }
+    struct PanicsType(Arc<AtomicUsize>);
+    impl BlockStateProviderType for PanicsType {
+        fn decode(
+            &self,
+            _: &dyn BlockStateProviderDecodeContext,
+            _: &sunrise_core::nbt::Tag,
+        ) -> Result<Arc<dyn ApiBlockStateProvider>, FeatureError> {
+            Ok(Arc::new(Panics(self.0.clone())))
+        }
+    }
+    let registry = test_registry();
+    let bindings = StateProviderBindings::new(registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let types = installed("testmod:panics", Arc::new(PanicsType(calls.clone())));
+    let provider = with_test_block_state_provider_types(&types, || {
+        BlockStateProvider::from_json(r#"{"type":"testmod:panics"}"#, &bindings).unwrap()
+    });
+    let mut world = StubWorld { registry };
+    let mut random = LegacyRandom::new(7);
+    let mut evaluate = || {
+        provider
+            .get_optional_state(&mut world, &mut random, [0, 80, 0])
+            .unwrap_err()
+            .to_string()
+    };
+    let first = evaluate();
+    assert!(first.contains("testmod:panics"), "{first}");
+    assert!(first.contains("provider exploded"), "{first}");
+    assert!(evaluate().contains("testmod:panics"));
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        1,
+        "a disabled type does not run"
+    );
+}
+
+/// A panic in `decode` refuses the entry, naming the type.
+#[test]
+fn a_panicking_decode_refuses_the_entry() {
+    struct PanicsType;
+    impl BlockStateProviderType for PanicsType {
+        fn decode(
+            &self,
+            _: &dyn BlockStateProviderDecodeContext,
+            _: &sunrise_core::nbt::Tag,
+        ) -> Result<Arc<dyn ApiBlockStateProvider>, FeatureError> {
+            panic!("decode exploded");
+        }
+    }
+    let registry = test_registry();
+    let bindings = StateProviderBindings::new(registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
+    let types = installed("testmod:panics", Arc::new(PanicsType));
+    with_test_block_state_provider_types(&types, || {
+        let error = BlockStateProvider::from_json(r#"{"type":"testmod:panics"}"#, &bindings)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("testmod:panics"), "{error}");
+        assert!(error.contains("decode exploded"), "{error}");
     });
 }

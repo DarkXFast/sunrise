@@ -338,11 +338,19 @@ impl BlockStateProvider {
             bindings.state(json, true),
             Self::decode_typed(json, bindings, depth, remaining, catalog),
         ) {
+            // A mod's config may hold an `id` of its own: its refusal is not a plain state.
+            (Ok(_), Err(error)) if Self::names_mod_type(json) => Err(error),
             (Ok(state), Err(_)) => Ok(Self(Node::Simple(state))),
             (Err(_), Ok(provider)) => Ok(provider),
             (Ok(_), Ok(_)) => Err(DecodeError::Field("exclusive state or provider")),
             (Err(_), Err(error)) => Err(error),
         }
+    }
+    fn names_mod_type(json: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|value| identifier(value.get("type")?.as_str()?).ok())
+            .is_some_and(|kind| mod_providers::mod_block_state_provider_type(&kind).is_some())
     }
     fn decode_typed(
         json: &str,

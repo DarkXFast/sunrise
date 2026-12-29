@@ -19,7 +19,9 @@ use sunrise_core::nbt::Tag;
 
 /// A mod's block state provider type: the codec of vanilla's
 /// `BlockStateProviderType`. The game keeps one instance per registered type.
-/// It must be deterministic and stateless.
+/// It must be deterministic and stateless. A panic here or in a provider it
+/// decoded fails that call and disables the type for the session, with a log
+/// naming the type.
 pub trait BlockStateProviderType: Send + Sync + 'static {
     /// Decode one block state provider. `config` is the provider JSON converted
     /// to NBT, with `type` included. A typed error fails that entry's decode
@@ -157,6 +159,7 @@ pub trait BlockStateProviderContext {
 /// A registered API behaviour; the game builds its engine adapter at startup.
 pub(crate) struct BlockStateProviderTypeInfo {
     pub(crate) id: Box<str>,
+    pub(crate) mod_id: &'static str,
     pub(crate) ty: Arc<dyn BlockStateProviderType>,
 }
 
@@ -164,9 +167,10 @@ pub(crate) struct BlockStateProviderTypeInfo {
 /// boundary.
 // hidden: the game's startup adapter reads the registered behaviours; mods declare them through the registrar.
 #[doc(hidden)]
-pub fn block_state_provider_type_declarations() -> Vec<(String, Arc<dyn BlockStateProviderType>)> {
+pub fn block_state_provider_type_declarations()
+-> Vec<(String, &'static str, Arc<dyn BlockStateProviderType>)> {
     crate::parts::installed_block_state_provider_type_list()
         .iter()
-        .map(|info| (info.id.to_string(), info.ty.clone()))
+        .map(|info| (info.id.to_string(), info.mod_id, info.ty.clone()))
         .collect()
 }
