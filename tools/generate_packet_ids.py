@@ -8,9 +8,9 @@ connection state); the report is the authoritative source for them.
 
 import argparse
 import json
-from pathlib import Path
-
+import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -22,6 +22,17 @@ DIRECTIONS = ["clientbound", "serverbound"]
 
 def const_name(name):
     return name.split(":", 1)[1].replace("/", "_").upper()
+
+
+def format_rust(source: str) -> str:
+    result = subprocess.run(
+        ["rustfmt", "--edition", "2024"],
+        input=source,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return result.stdout
 
 
 def render(report, info):
@@ -63,7 +74,7 @@ def render(report, info):
     lines.append("    };")
     lines.append("    usize::try_from(id).ok().and_then(|i| names.get(i)).copied()")
     lines.append("}")
-    return "\n".join(lines) + "\n"
+    return format_rust("\n".join(lines) + "\n")
 
 
 def main(argv=None):
