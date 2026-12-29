@@ -280,14 +280,15 @@ fn a_world_whose_data_packs_fail_to_load_opens_in_safe_mode_and_keeps_its_packs(
 
             let prepared = game.prepare_world_and_rules(safe).unwrap();
             let stack = game.finish_open_world(lp, prepared).unwrap();
-            assert!(stack.builtin.is_some() && stack.enabled.is_empty());
-            assert!(game.server.fns.0.enabled().is_empty());
+            assert!(stack.builtin.is_some());
+            assert_eq!(stack.enabled, ["vanilla"]);
+            assert_eq!(game.server.fns.0.enabled(), ["vanilla"]);
         });
     });
     // Nothing is disabled for good: the next open finds both packs new and turns them on.
     assert_eq!(
         settings(),
-        serde_json::json!({"enabled": [], "disabled": []})
+        serde_json::json!({"enabled": ["vanilla"], "disabled": []})
     );
     let packs = sunrise_level::datapack::discover(world);
     assert_eq!(
