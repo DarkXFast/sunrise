@@ -1391,6 +1391,14 @@ impl ItemStack {
             [self, other].map(|stack| stack.data().map_or(NONE, StackData::shared));
         ours.is_same(theirs)
     }
+    /// Whether writing `stack` to a slot holding `held` changes nothing: equal stacks can still hold
+    /// different shared values, and the slot must take the written ones.
+    pub fn slot_keeps(held: Option<&Self>, stack: Option<&Self>) -> bool {
+        match (held, stack) {
+            (Some(held), Some(stack)) => held == stack && held.same_shared(stack),
+            (held, stack) => held.is_none() && stack.is_none(),
+        }
+    }
     /// The data `ItemStack.get(id)` reads component `id` from: the stack's own when its changes
     /// set it, none when they remove it (a `!id` entry), else the item's prototype when that has
     /// it (`PatchedDataComponentMap.get`). Read the component's field from the returned data;

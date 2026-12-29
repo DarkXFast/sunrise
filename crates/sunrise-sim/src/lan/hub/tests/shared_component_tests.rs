@@ -106,6 +106,28 @@ fn a_shared_value_changed_in_place_sends_no_slot_but_one_set_anew_does() {
     });
 }
 
+/// `Slot.setByPlayer` stores the stack it is given, so a number key that swaps two equal stacks
+/// swaps their shared values too.
+#[test]
+fn a_menu_writes_back_the_shared_value_of_an_equal_stack() {
+    use crate::{containers::BlockEntity, lan::menu::write_links};
+    const AT: (i32, i32, i32) = (1, 64, 1);
+    with_shared_components(&[CHARGE], || {
+        let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
+        let mut slots = vec![None; 27];
+        slots[0] = Some(stack());
+        world.block_entities.insert(AT, BlockEntity::Chest(slots));
+        let swapped = stack();
+        let mut write = || write_links(&mut world, &[AT], vec![Some(swapped.clone())]);
+        assert_eq!(write(), [AT], "equal, with a value of its own");
+        assert_eq!(write(), [], "the slot holds that very value");
+        set_in_place(&swapped, 7);
+        let held = world.block_entities.get(&AT).unwrap().slots()[0].as_ref();
+        let value = held.unwrap().data().unwrap().value(CHARGE).unwrap();
+        assert_eq!(*value, Tag::Int(7));
+    });
+}
+
 fn menu_type(id: &'static str) -> &'static crate::containers::ModMenuType {
     Box::leak(Box::new(crate::containers::ModMenuType {
         id,

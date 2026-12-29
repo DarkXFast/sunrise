@@ -835,6 +835,7 @@ impl Text {
     pub fn written_component(&self) -> Value {
         let mut component = self.component();
         if self.source.is_some() {
+            // ORDER-FREE: a BTreeMap, in pointer order
             for (path, node) in self.origins.iter() {
                 if let Some(write) = &node.write
                     && let Some(field) = component.pointer_mut(path)
