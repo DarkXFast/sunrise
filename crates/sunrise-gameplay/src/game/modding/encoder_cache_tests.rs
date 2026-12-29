@@ -273,6 +273,45 @@ fn a_boxs_item_holds_its_stacks_as_they_are() {
     });
 }
 
+fn name_engine_in_commands(game: &mut crate::game::ServerGame<'_>) {
+    game.build_registries();
+    let known = &mut game.common.ui.registries;
+    known.persistent_components.push(ENGINE.to_owned());
+    let types = known
+        .by_registry
+        .entry("minecraft:data_component_type".into());
+    types.or_default().ids.push(ENGINE.to_owned());
+}
+
+/// `/setblock` and `/fill` with a tag, on the block that is already there.
+#[test]
+#[ignore = "daily"]
+fn a_block_command_loads_a_changed_value_of_an_equal_encoder_cache_key() {
+    with_an_engine(&by_serial(), |game, lp, _, _| {
+        name_engine_in_commands(game);
+        let place = |game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn, energy| {
+            let tag = format!(
+                r#"{{Items:[{{Slot:0b,id:"minecraft:stone",count:1,components:{{"{ENGINE}":{{serial:1,energy:{energy}}}}}}}]}}"#
+            );
+            let changed = game.load_block_entity_nbt(lp, [4, 65, 4], &tag);
+            let Some(sunrise_level::containers::BlockEntity::Chest(slots)) =
+                lp.common.lv.world.block_entities.get(&(4, 65, 4))
+            else {
+                panic!("no chest");
+            };
+            (changed, energy_of(slots[0].as_ref().unwrap()))
+        };
+        let chest = (game.pack.assets.registry).default_state("minecraft:chest");
+        let chest = chest.unwrap();
+        lp.common.lv.world.set(4, 65, 4, chest).unwrap();
+        let empty = sunrise_level::containers::BlockEntity::Chest(vec![None; 27]);
+        lp.common.lv.world.block_entities.insert((4, 65, 4), empty);
+        assert_eq!(place(game, lp, 10), (true, 10));
+        assert_eq!(place(game, lp, 30), (true, 30));
+        assert_eq!(place(game, lp, 30), (false, 30));
+    });
+}
+
 /// The chat lines sent since the last call, as SNBT.
 fn chat(rx: &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>) -> Vec<String> {
     use sunrise_protocol::ids::play::clientbound::SYSTEM_CHAT;
@@ -303,13 +342,7 @@ fn a_stack_named_in_feedback_is_encoded_once_the_line_is_sent() {
                 let rules = &mut game.common.ui.rules;
                 let on = sunrise_game_data::gamerules::Value::Bool(sent);
                 assert!(rules.set("send_command_feedback", on));
-                game.build_registries();
-                let known = &mut game.common.ui.registries;
-                known.persistent_components.push(ENGINE.to_owned());
-                let types = known
-                    .by_registry
-                    .entry("minecraft:data_component_type".into());
-                types.or_default().ids.push(ENGINE.to_owned());
+                name_engine_in_commands(game);
                 let hotbar = |game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn| {
                     let slot = |_: &mut _, lp: &mut ServerTurn| lp.common.pl.inventory[0].clone();
                     game.as_player(lp, GUEST, slot).unwrap()

@@ -63,8 +63,8 @@ mod scratch;
 #[path = "testing/services.rs"]
 mod services;
 
-/// An item forward reference missing from a fake's load-owned catalog.
 pub use crate::item::shared_component::with_shared_components;
+/// An item forward reference missing from a fake's load-owned catalog.
 pub use crate::parts::ItemKeyError;
 pub use journal::FakeJournal;
 pub use level::{

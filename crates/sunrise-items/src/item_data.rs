@@ -1384,6 +1384,13 @@ impl ItemStack {
     pub fn data(&self) -> Option<&StackData> {
         self.extra.as_deref()
     }
+    /// Whether both stacks hold the same shared values, not only equal ones.
+    pub fn same_shared(&self, other: &Self) -> bool {
+        const NONE: &SharedComponents = &SharedComponents::new();
+        let [ours, theirs] =
+            [self, other].map(|stack| stack.data().map_or(NONE, StackData::shared));
+        ours.is_same(theirs)
+    }
     /// The data `ItemStack.get(id)` reads component `id` from: the stack's own when its changes
     /// set it, none when they remove it (a `!id` entry), else the item's prototype when that has
     /// it (`PatchedDataComponentMap.get`). Read the component's field from the returned data;

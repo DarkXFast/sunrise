@@ -93,6 +93,15 @@ pub fn slot_write(
     }
 }
 
+/// Whether writing `stack` to a slot holding `held` changes nothing: equal stacks can still hold
+/// different shared values, and the slot must take the written ones.
+pub fn slot_keeps(held: Option<&EngineStack>, stack: Option<&EngineStack>) -> bool {
+    match (held, stack) {
+        (Some(held), Some(stack)) => held == stack && held.same_shared(stack),
+        (held, stack) => held.is_none() && stack.is_none(),
+    }
+}
+
 /// Resolve an API item to the registry's shared identity and definition.
 pub(in crate::game) fn stack_item_definition(
     item: mod_api::ItemKey,

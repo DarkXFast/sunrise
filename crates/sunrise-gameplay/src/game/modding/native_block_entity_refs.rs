@@ -9,7 +9,7 @@ use mod_api::{
 use sunrise_core::nbt::{Compound, Tag};
 use sunrise_core::position::BlockPos;
 use sunrise_game_data::block_entity_nbt;
-use sunrise_gameplay_common::game::api_values::slot_write;
+use sunrise_gameplay_common::game::api_values::{slot_keeps, slot_write};
 use sunrise_gameplay_common::game::container_loot_level::LootTarget;
 use sunrise_gameplay_common::game::native_block_entity_read::{
     loaded_block_entity, mod_item_slots, mod_payload, save_with_metadata, save_without_metadata,
@@ -432,7 +432,7 @@ impl ServerGame<'_> {
         {
             return Err(BlockEntityItemError::InvalidStack);
         }
-        if held == stack.as_ref() && !block_entity.has_opaque_item_slot(index) {
+        if slot_keeps(held, stack.as_ref()) && !block_entity.has_opaque_item_slot(index) {
             return Ok(false);
         }
         // A slot of a list already its full length: the journal keeps that slot, not the

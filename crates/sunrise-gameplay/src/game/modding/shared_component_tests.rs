@@ -112,3 +112,75 @@ fn a_mod_changes_a_shared_value_in_place_and_sends_no_slot_until_it_is_set_anew(
         });
     });
 }
+
+/// `Container.setItem` stores the stack it is given, so a later change of that stack's value shows in the slot even where the slot held an equal one.
+#[test]
+#[ignore = "daily"]
+fn a_slot_takes_the_shared_value_of_an_equal_stack_written_to_it() {
+    use crate::game::server_side::native_hooks_server::block_entity_tick::ResidentBlockEntityAccess;
+    use sunrise_level::containers::{BlockEntity, ModBlockEntity, ModContainer};
+    const AT: (i32, i32, i32) = (4, 65, 4);
+    mod_api::testing::with_shared_components(&[CHARGE], || {
+        with_guests(|game| {
+            game.with_turn(|game, lp| {
+                let chunk = std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0));
+                let world = &mut lp.common.lv.world;
+                world.chunks.insert((0, 0), chunk);
+                let barrel = game.pack.assets.registry.default_state("minecraft:barrel");
+                let barrel = barrel.unwrap();
+                world.set(AT.0, AT.1, AT.2, barrel).unwrap();
+                let machine = ModBlockEntity::new("test:machine".into(), Default::default());
+                let machine = BlockEntity::Mod(Box::new(machine));
+                world.block_entities.insert(AT, machine);
+                let slots = ModContainer {
+                    slots: 1,
+                    ..Default::default()
+                };
+                let containers = [(barrel.0, std::sync::Arc::new(slots))];
+                world
+                    .block_entities
+                    .set_mod_containers(containers.into_iter().collect());
+
+                let key = mod_api::__private::item_key("minecraft:stone").unwrap();
+                let stone = || {
+                    let mut stack = ItemStack::new(key, 1).unwrap();
+                    stack.set(&Charge, 1).unwrap();
+                    stack
+                };
+                let (entity, state) = game.resident_block_entity_target(lp, AT).unwrap();
+                for through_the_handle in [true, false] {
+                    let mut write = |stack: ItemStack| {
+                        if through_the_handle {
+                            let host: &mut dyn ServerHost = &mut ServerAt { g: game, lp };
+                            let write = host.transaction(|host, tx| {
+                                entity.set_item_slot(host, tx, 0, Some(stack))
+                            });
+                            return write.unwrap();
+                        }
+                        let mut access =
+                            ResidentBlockEntityAccess::for_handle(lp, game, entity, state);
+                        mod_api::BlockEntityScope::new(&mut access)
+                            .with_view(|mut view| view.set_item_slot(0, Some(stack)))
+                            .unwrap()
+                            .unwrap()
+                    };
+                    let (first, second) = (stone(), stone());
+                    assert!(write(first.clone()));
+                    assert!(!write(first), "the slot holds that very value");
+                    assert!(write(second.clone()), "handle: {through_the_handle}");
+                    let host = &mut ServerAt { g: game, lp };
+                    let shared = second.shared(&Charge).unwrap();
+                    shared.mutate(host, &Charge, |charge| *charge = 7).unwrap();
+                    let Some(BlockEntity::Mod(machine)) =
+                        lp.common.lv.world.block_entities.get(&AT)
+                    else {
+                        panic!("no machine");
+                    };
+                    let held = machine.items[0].as_ref().unwrap();
+                    let value = held.data().unwrap().value(CHARGE).unwrap();
+                    assert_eq!(*value, Tag::Int(7), "handle: {through_the_handle}");
+                }
+            });
+        });
+    });
+}

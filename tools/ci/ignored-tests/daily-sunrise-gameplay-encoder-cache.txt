@@ -1,4 +1,5 @@
 # PACKAGE TEST TARGET daily REASON
+sunrise-gameplay game::server_side::encoder_cache_tests::a_block_command_loads_a_changed_value_of_an_equal_encoder_cache_key lib daily resources
 sunrise-gameplay game::server_side::encoder_cache_tests::a_boxs_item_holds_its_stacks_as_they_are lib daily resources
 sunrise-gameplay game::server_side::encoder_cache_tests::a_decorated_pot_holds_its_stack_as_it_is lib daily resources
 sunrise-gameplay game::server_side::encoder_cache_tests::a_save_finds_an_emptied_value_by_the_hash_of_its_creation lib daily resources

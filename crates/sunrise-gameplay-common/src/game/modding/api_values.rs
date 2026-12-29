@@ -552,7 +552,7 @@ pub mod component_edit;
 #[path = "api_values/stack_count.rs"]
 pub mod stack_count;
 #[allow(unused_imports)]
-pub use stack_count::{TryIntoEnginePreservingCount, slot_write};
+pub use stack_count::{TryIntoEnginePreservingCount, slot_keeps, slot_write};
 
 pub trait TryIntoEngine<Context: ?Sized = Items> {
     type Engine;
@@ -907,7 +907,8 @@ thread_local! {
 }
 
 /// Lend the stack to a whole dispatch. Readers share the first encoding of each requested
-/// override (including a miss). The full patch is encoded only for an explicit owned read.
+/// override (including a miss), except where the stack or one inside it holds a shared value,
+/// which can change between two reads. The full patch is encoded only for an explicit owned read.
 pub fn with_stack_view<R>(
     stack: Option<&EngineStack>,
     read: impl FnOnce(Option<mod_api::ItemStackView<'_>>) -> R,
@@ -917,14 +918,22 @@ pub fn with_stack_view<R>(
     else {
         return read(None);
     };
+    let changes = mod_api::__private::has_shared_components()
+        && sunrise_items::item_data::encoder_cache::holds_shared(stack);
     let owned = std::cell::OnceCell::new();
     let project = |metadata| {
+        if changes {
+            return project_stack(stack, metadata).ok();
+        }
         owned
             .get_or_init(|| project_stack(stack, metadata).ok())
             .clone()
     };
     let overrides = std::cell::RefCell::new(FxHashMap::<String, Option<Tag>>::default()); // LOOKUP
     let read_override = |id: &str| {
+        if let Some(shared) = stack.data().and_then(|data| data.shared().get(id)) {
+            return Some(shared.value());
+        }
         let mut overrides = overrides.borrow_mut();
         if let Some(value) = overrides.get(id) {
             return value.clone();
@@ -939,7 +948,9 @@ pub fn with_stack_view<R>(
                 Some(Tag::Compound(mut patch)) => patch.remove(&JavaString::from(id)),
                 _ => None,
             };
-        overrides.insert(id.to_owned(), value.clone());
+        if !changes {
+            overrides.insert(id.to_owned(), value.clone());
+        }
         value
     };
     read(Some(mod_api::ItemStackView::resident_with_components(
@@ -1608,6 +1619,56 @@ pub mod enchantment_boundary_tests {
             }
             event.enchantments.set(id("minecraft:sharpness"), 0);
         }
+    }
+
+    /// A listener that changes a shared value reads the change through the view it was lent, in the
+    /// stack and in a stack inside it.
+    #[test]
+    fn a_lent_view_reads_a_shared_value_changed_between_two_reads() {
+        super::prepare_stack_boundary_tests();
+        struct Inside;
+        impl Component for Inside {
+            type Value = i32;
+            fn id(&self) -> &str {
+                "minecraft:container"
+            }
+            fn decode(&self, value: &Tag) -> Option<i32> {
+                let Tag::List(slots) = value else {
+                    return None;
+                };
+                let inside = slots[0].get("item")?.get("components")?;
+                Note.decode(inside.get("test:note")?)
+            }
+            fn encode(&self, _: i32) -> Tag {
+                unreachable!()
+            }
+        }
+        mod_api::testing::with_shared_components(&["test:note"], || {
+            let mut sword = ItemStack::new("minecraft:iron_sword", 1);
+            sword.data_mut().set_other("test:note", Some(Tag::Int(1)));
+            let note = sword.data().unwrap().shared().get("test:note").cloned();
+            let note = note.unwrap();
+            let mut full = ItemStack::new("minecraft:iron_sword", 1);
+            full.data_mut().container = vec![(0, sword.clone())].into();
+            let set = |to| {
+                let host = &mut mod_api::testing::FakeHost::new();
+                note.mutate(host, &Note, |note| *note = to).unwrap();
+            };
+            super::with_stack_view(Some(&sword), |view| {
+                let view = view.unwrap();
+                assert_eq!(view.get(&Note), Some(1));
+                set(2);
+                assert_eq!(view.get(&Note), Some(2));
+            });
+            super::with_stack_view(Some(&full), |view| {
+                let view = view.unwrap();
+                assert_eq!(view.get(&Inside), Some(2));
+                assert_eq!(view.project().unwrap().get(&Inside), Some(2));
+                set(3);
+                assert_eq!(view.get(&Inside), Some(3));
+                assert_eq!(view.project().unwrap().get(&Inside), Some(3));
+            });
+        });
     }
 
     /// Gameplay reads see the mod's levels; the stack's own component, a

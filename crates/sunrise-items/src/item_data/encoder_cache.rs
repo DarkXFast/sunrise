@@ -203,7 +203,8 @@ pub(super) fn container_hash_key(slots: &[(u8, ItemStack)]) -> Option<Tag> {
     changes.then(|| container_tag(slots, &|nested| keyed_template(nested, Reads::HashCode)))
 }
 
-fn holds_shared(stack: &ItemStack) -> bool {
+/// Whether `stack`, or one inside it, holds a shared value, which can change while it is borrowed.
+pub fn holds_shared(stack: &ItemStack) -> bool {
     stack.data().is_some_and(|data| {
         !data.shared.is_empty()
             || data
@@ -283,7 +284,7 @@ struct Entries<E, const SIZE: usize> {
     /// By the key's hash when the entry was made.
     by_hash: FxHashMap<u64, Vec<Entry<E>>>, // LOOKUP
     /// Last use to hash, oldest first.
-    by_use: BTreeMap<u64, u64>,
+    by_use: BTreeMap<u64, u64>, // ORDER: EncoderCache.cache, least recently used first
     uses: u64,
 }
 
