@@ -97,6 +97,7 @@ impl SoundEventHandle {
 
 /// Engine-side record of a declared sound event.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 // no wire: engine-side declaration record
 pub struct SoundEventDeclaration {
     /// Declaring mod id.
@@ -107,6 +108,23 @@ pub struct SoundEventDeclaration {
     pub category: crate::SoundSource,
     /// Declared range.
     pub range: SoundEventRange,
+}
+
+impl SoundEventDeclaration {
+    /// The record of event `id`, declared by `mod_id`.
+    pub fn new(
+        mod_id: &'static str,
+        id: String,
+        category: crate::SoundSource,
+        range: SoundEventRange,
+    ) -> Self {
+        Self {
+            mod_id,
+            id,
+            category,
+            range,
+        }
+    }
 }
 
 /// Installed sound event declarations, in registration order.
@@ -231,13 +249,7 @@ mod tests {
         assert_eq!(SoundEventRange::Variable.range(0.25), 16.0);
         assert_eq!(SoundEventRange::Variable.range(1.0), 16.0);
         assert_eq!(SoundEventRange::Variable.range(2.5), 40.0);
-        assert_eq!(
-            SoundEventRange::Variable.range(0.5),
-            16.0 * 0.5f32.max(1.0)
-        );
-        assert_eq!(
-            SoundEventRange::Variable.range(3.0),
-            16.0 * 3.0f32.max(1.0)
-        );
+        assert_eq!(SoundEventRange::Variable.range(0.5), 16.0 * 0.5f32.max(1.0));
+        assert_eq!(SoundEventRange::Variable.range(3.0), 16.0 * 3.0f32.max(1.0));
     }
 }

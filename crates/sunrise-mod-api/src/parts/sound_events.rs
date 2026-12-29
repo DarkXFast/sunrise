@@ -31,11 +31,7 @@ impl SoundEventsRegistrar for PartRegistrar {
                     reason: "only side = \"both\" packages may declare sound events".into(),
                 });
             }
-            if let Some(first) = self
-                .sound_events
-                .iter()
-                .find(|declared| declared.id == id)
-            {
+            if let Some(first) = self.sound_events.iter().find(|declared| declared.id == id) {
                 return Err(DeclarationError::Rejected {
                     id,
                     reason: format!(
@@ -59,12 +55,8 @@ impl SoundEventsRegistrar for PartRegistrar {
             let Some(key) = crate::SoundEventKey::parse(&id) else {
                 return Err(DeclarationError::InvalidId { id });
             };
-            self.sound_events.push(SoundEventDeclaration {
-                mod_id: self.mod_id,
-                id,
-                category,
-                range,
-            });
+            self.sound_events
+                .push(SoundEventDeclaration::new(self.mod_id, id, category, range));
             Ok(sound_event_handle(key, category, range))
         })();
         result.inspect_err(|error| {
@@ -185,11 +177,7 @@ mod tests {
     #[test]
     fn sound_event_declaration_refuses_a_builtin_key() {
         let data = mod_vocab::__private::RegistrationData::new(
-            [(
-                "minecraft:sound_event".into(),
-                vec!["other:builtin".into()],
-            )]
-            .into(),
+            [("minecraft:sound_event".into(), vec!["other:builtin".into()])].into(),
             Default::default(),
             crate::InstanceDirectory::from_path(std::path::Path::new("unused")).unwrap(),
             crate::RuntimeEnvironment::new(
@@ -228,7 +216,10 @@ mod tests {
             fall: silent,
         };
         assert_eq!(sounds.step.as_str(), "demo:block.demo.step");
-        assert_eq!(sounds.event(crate::BlockSoundCause::Step).as_str(), handle.id());
+        assert_eq!(
+            sounds.event(crate::BlockSoundCause::Step).as_str(),
+            handle.id()
+        );
     }
 
     #[test]
