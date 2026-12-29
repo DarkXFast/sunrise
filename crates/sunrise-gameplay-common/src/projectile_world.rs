@@ -126,6 +126,7 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
             self.w.world,
             self.w.collision,
             BlockPos::new(p[0], p[1], p[2]),
+            self.projectile,
             entity_y,
         )
     }

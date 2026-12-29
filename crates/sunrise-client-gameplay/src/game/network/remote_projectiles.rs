@@ -1021,13 +1021,14 @@ impl crate::game::ClientGame<'_> {
                             &lp.common.lv,
                         );
                         let w = game.client_mob_world_base(lp, &[], &side, &actors);
+                        let border = Some(lp.common.lv.border.bounds());
                         let world = |id: u32| super::creatures::ProjWorld {
                             projectile: sunrise_world::entity_obstruction::EntityIdentity(
                                 u64::from(id),
                             ),
                             w: &w,
                             targets: &targets,
-                            border: Some(lp.common.lv.border.bounds()),
+                            border,
                         };
                         for (key, pose, mut random) in drawn.drain(..) {
                             if let Some(p) = projectiles.get_mut(key) {
