@@ -1098,7 +1098,7 @@ impl mod_api::InsideEntityAccess for GamePlayerInsideAccess<'_, '_> {
         )
     }
 
-    /// `Entity.lavaHurt` on the server player: skips fire-immune players, deals 4.0 `minecraft:lava` damage, and plays the burn sound on landed non-silent hits.
+    /// The lava burn of the server player: skips fire-immune players, deals 4.0 `minecraft:lava` damage, and plays the burn sound on landed non-silent hits.
     #[inline]
     fn lava_hurt(&mut self) -> bool {
         if !self

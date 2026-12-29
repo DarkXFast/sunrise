@@ -84,7 +84,7 @@ impl ServerGame<'_> {
         .expect("infallible crumb transaction");
     }
 
-    /// Server `Entity.baseTick` sprint-particle step for a guest; opens a turn only when subscribed.
+    /// The sprint-particle step of a guest's base tick on the server; opens a turn only when subscribed.
     pub(in crate::game) fn guest_running_effects(
         &mut self,
         lp: &mut ServerTurn,

@@ -1,7 +1,7 @@
-//! `Entity.spawnSprintParticle`: the block-dust crumb a runner throws back.
+//! The `add_running_effects` hook: the block-dust crumb a runner throws back.
 pub trait Hooks {
     /// The block under the runner's feet is asked on either logical side before
-    /// `Entity.spawnSprintParticle` checks its render shape. Return `Flow::Cancel`
+    /// the sprint crumb checks its render shape. Return `Flow::Cancel`
     /// to skip the crumb and its two entity-random draws. On the server the
     /// vanilla particle sink is inert. Use `level.with_random` for level-random
     /// draws. On the client, an explicit `entity.sprint_particles` from this

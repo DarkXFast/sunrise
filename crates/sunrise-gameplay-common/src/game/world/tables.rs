@@ -616,7 +616,7 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
         })
     }
 
-    /// `Entity.getOnPosLegacy` beneath a runner on either side.
+    /// The block a runner's sprint crumbs come from, on either side.
     fn sprint_particle_pos(
         &self,
         lp: &crate::game::Turn<Self::TurnSide>,

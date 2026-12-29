@@ -130,33 +130,33 @@ pub struct RetiredModBlockEntity {
 #[derive(Default)]
 struct RemovalNotices {
     entries: Vec<Option<RetiredModBlockEntity>>,
-    slots: FxHashMap<(Pos, u64), usize>, // LOOKUP
+    by_instance: FxHashMap<(Pos, u64), usize>, // LOOKUP
 }
 
 impl RemovalNotices {
     fn push(&mut self, entry: RetiredModBlockEntity) {
         let previous = self
-            .slots
+            .by_instance
             .insert((entry.pos, entry.generation), self.entries.len());
         debug_assert!(previous.is_none());
         self.entries.push(Some(entry));
     }
 
     fn cancel(&mut self, pos: Pos, generation: u64) {
-        if let Some(slot) = self.slots.remove(&(pos, generation)) {
+        if let Some(slot) = self.by_instance.remove(&(pos, generation)) {
             self.entries[slot] = None;
         }
     }
 
     fn rewind(&mut self, start: usize) {
         for entry in self.entries.drain(start..).flatten() {
-            self.slots.remove(&(entry.pos, entry.generation));
+            self.by_instance.remove(&(entry.pos, entry.generation));
         }
     }
 
     fn clear(&mut self) {
         self.entries.clear();
-        self.slots.clear();
+        self.by_instance.clear();
     }
 }
 
@@ -1753,7 +1753,7 @@ impl BlockEntities {
         if !std::mem::take(&mut self.freed) && self.out.is_empty() {
             return Arc::clone(&self.tickers);
         }
-        // Expired leases are live removals. Keep the taken type available until removal captures it.
+        // ORDER-FREE: sorted by token. Expired leases are live removals; `remove` captures the taken type.
         let mut expired: smallvec::SmallVec<[Pos; 4]> = self.out.keys().copied().collect();
         expired.sort_unstable_by_key(|pos| self.out[pos].token);
         for pos in expired {

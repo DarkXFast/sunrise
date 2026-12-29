@@ -1,4 +1,4 @@
-//! The `outline_shape` Part method (vanilla `BlockBehaviour.getShape` with a scoped read host).
+//! The `outline_shape` Part method (a block's own selection shape, read through a scoped host).
 use super::LevelView;
 use crate::game::{
     api_values::{TryIntoApi, block_state},

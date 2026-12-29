@@ -242,7 +242,7 @@ fn slot_copy(stack: ItemStack) -> Result<RegisteredSlotCopy, LootError> {
 /// Decode and resolve a registered slot source for a command read.
 /// `None` means the type is not registered. Decode, resolve and count errors name the type.
 /// `entity` and `position` are the command source's and `container` is the target, as
-/// `ItemCommands.getSlotsFromProvider` binds them. Commands have no loot params. Command tags are unavailable until the command side lends a live snapshot.
+/// vanilla's item commands bind them. Commands have no loot params. Command tags are unavailable until the command side lends a live snapshot.
 pub fn resolve_registered_slot_source(
     kind: &str,
     data: &serde_json::Value,

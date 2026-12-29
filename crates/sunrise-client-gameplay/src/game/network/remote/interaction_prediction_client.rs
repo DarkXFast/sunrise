@@ -914,7 +914,7 @@ impl crate::game::ClientGame<'_> {
         }
         item_used && self.remote_vanilla_item_on(lp, &hit, hand, held.as_ref(), seq, stand_fits)
     }
-    /// `EnderEyeItem.useOn`'s test: an end portal frame without an eye.
+    /// Whether an Eye of Ender fits at `pos`: an end portal frame without an eye.
     fn frame_takes_eye(&self, lp: &crate::game::ClientTurn, pos: [i32; 3]) -> bool {
         let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
         self.common

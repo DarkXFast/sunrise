@@ -159,7 +159,7 @@ fn a_minecart_click_on_another_cart_ends_there() {
     });
 }
 
-/// The block turn of a click (`Minecraft.startUseItem`) with an Eye of Ender, a compass or a
+/// The block turn of a click with an Eye of Ender, a compass or a
 /// minecart: the order of sent packets, the swing hand and the held-stack change.
 #[cfg(feature = "client")]
 #[test]
@@ -532,7 +532,7 @@ fn an_ender_eye_a_compass_and_a_minecart_end_the_click_where_vanilla_does() {
     });
 }
 
-/// `Player.interactOn` on a mob: its own `mobInteract` first, then the stack's
+/// A player's click on a mob: its own `mobInteract` first, then the stack's
 /// `equippable.equip_on_interact`; the mob's result and synced tags decide the swing and consumption.
 #[cfg(feature = "client")]
 #[test]
@@ -886,7 +886,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
     });
 }
 
-/// Server `MinecartItem.useOn`: the placed cart takes the snapped experimental pose, a predicted
+/// A minecart item used on a rail, on the server: the placed cart takes the snapped experimental pose, a predicted
 /// swing is not echoed to the actor, and another cart in its box is terminal FAIL without a swing.
 #[cfg(feature = "client")]
 #[test]

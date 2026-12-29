@@ -63,21 +63,21 @@ pub const SYNCHRONIZED: &[&str] = &[
 fn append_declared_ids(
     builtin: &mut Builtin,
     registry: &str,
-    ids: impl IntoIterator<Item = impl AsRef<str>>,
+    declared: impl IntoIterator<Item = impl AsRef<str>>,
 ) {
-    let mut pending = ids.into_iter().peekable();
+    let mut pending = declared.into_iter().peekable();
     if pending.peek().is_none() {
         return;
     }
     let table = builtin.registries.entry(registry.into()).or_default();
-    let mut names = std::mem::take(&mut table.names);
+    let mut extended = std::mem::take(&mut table.names);
     for id in pending {
         let id = id.as_ref();
-        if !names.iter().any(|name| name == id) {
-            names.push(id.to_owned());
+        if !extended.iter().any(|name| name == id) {
+            extended.push(id.to_owned());
         }
     }
-    *table = sunrise_protocol::registry::Ids::from_names(names);
+    *table = sunrise_protocol::registry::Ids::from_names(extended);
 }
 
 /// Append validated load declarations after vanilla, preserving its numeric IDs.

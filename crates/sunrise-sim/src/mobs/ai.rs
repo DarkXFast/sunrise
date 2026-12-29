@@ -163,7 +163,7 @@ impl Ai {
     }
 }
 impl Mob {
-    /// `Entity.canSpawnSprintParticle` on both sides, including the rabbit and iron golem overrides.
+    /// Whether the mob throws sprint crumbs, on both sides, including the rabbit and iron golem overrides.
     pub fn can_spawn_sprint_particle(
         &mut self,
         base: &EntityBase,

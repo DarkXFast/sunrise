@@ -880,7 +880,7 @@ pub trait HeldItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         self.side_emit_consume(lp, consumable, stack, count);
     }
 
-    /// `ItemStack.getInteractAnimation` as `Minecraft.startUseItem` swings it.
+    /// `ItemStack.getInteractAnimation`, as a use click swings it.
     fn item_interact_animation(
         &self,
         stack: &ItemStack,

@@ -1985,7 +1985,7 @@ impl mod_api::InsideEntityAccess for PlayerInsideAccess<'_, '_, '_, '_> {
         }
     }
 
-    /// `Entity.lavaHurt`: skips fire-immune players and applies 4.0 `minecraft:lava` environment damage, returning whether the hit landed.
+    /// The player's lava burn: skips fire-immune players and applies 4.0 `minecraft:lava` environment damage, returning whether the hit landed.
     fn lava_hurt(&mut self) -> bool {
         if self.m.player.mod_fire_immune {
             return false;

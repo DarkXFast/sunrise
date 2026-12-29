@@ -48,7 +48,7 @@ pub struct Equippable<'a> {
     /// `Equippable.slot`, an `EquipmentSlot` name (`head`, `mainhand`, `body`, `saddle`, ...).
     pub slot: &'static str,
     /// `Equippable.equipOnInteract`: a player's click puts it on a mob that can wear it
-    /// (`ItemStack.interactLivingEntity`, `Equippable.equipOnTarget`).
+    /// (`Equippable.equipOnTarget`).
     pub equip_on_interact: bool,
     /// `Equippable.allowedEntities`: when absent any entity type may wear it.
     allowed: Option<&'a Tag>,

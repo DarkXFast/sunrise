@@ -87,7 +87,7 @@ fn pet_client_outcome(
     }
 }
 
-/// What `Player.interactOn` answered on a mob: its own `Mob.interact` result, or the stack's `Equippable.equipOnTarget` SUCCESS.
+/// What `Player.interactOn` answered on a mob: its own `Mob.interact` result, or SUCCESS from the stack's own equip-on-interact.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MobAnswer {
     Equip,

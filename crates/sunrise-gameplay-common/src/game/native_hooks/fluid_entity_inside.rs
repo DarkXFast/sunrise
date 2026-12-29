@@ -10,7 +10,7 @@ impl FluidInsideLevel<'_> {
         }
     }
 
-    /// `FluidState.entityInside` for a mod fluid, told mid-sweep into the same `InsideEffects` collector as the cell's block parts.
+    /// Tell a mod fluid's parts that an entity is inside it, mid-sweep into the same `InsideEffects` collector as the cell's block parts.
     pub(in crate::game) fn native_fluid_entity_inside(
         &mut self,
         call: super::fire::FluidEntityInsideCall<'_>,

@@ -1,7 +1,7 @@
 //! The `set_removed` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
 
 pub trait Hooks {
-    /// `BlockEntity.setRemoved`: the live instance at `pos` has left its level for good.
+    /// The live block entity instance at `pos` has left its level for good.
     ///
     /// `block_entity` is the handle of the departing *instance*: the one
     /// [`BlockEntitiesHost::block_entity`](crate::BlockEntitiesHost::block_entity) gave

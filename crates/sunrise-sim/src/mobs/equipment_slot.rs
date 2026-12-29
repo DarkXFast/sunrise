@@ -58,13 +58,6 @@ impl Slot {
     }
 }
 
-/// Mobs with species-specific body equipment.
-pub fn body_equipment_species(s: Species) -> bool {
-    is_equine(s)
-        || matches!(s, Species::Wolf | Species::HappyGhast | Species::SulfurCube)
-        || super::nautilus::is_nautilus(s)
-}
-
 /// What a mob holds in a slot.
 pub fn mob_slot_item(m: &Mob, slot: Slot) -> Option<Arc<str>> {
     let x = &m.extra;
@@ -97,9 +90,9 @@ pub fn mob_can_use_slot(m: &Mob, synced: MobSyncedRef<'_>, slot: Slot) -> bool {
     }
 }
 
-/// `LivingEntity.isEquippableInSlot` for an item whose `equippable` names `slot`, and
+/// Whether the mob may wear in `slot` an item whose `equippable` names that slot, and
 /// `SulfurCube`'s override: its body takes a swallowable item whatever the `equippable` says.
-/// `allowed` is `Equippable.canBeEquippedBy` for this mob's type.
+/// `allowed` is whether that `equippable` allows this mob's type (`equip::Equippable::allows`).
 pub fn mob_equippable_in_slot(
     m: &Mob,
     synced: MobSyncedRef<'_>,

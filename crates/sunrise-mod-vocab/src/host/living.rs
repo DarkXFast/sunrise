@@ -567,7 +567,7 @@ pub trait LivingBackendMut {
         amount: i32,
     ) -> Option<ItemStack>;
     /// Side: server.
-    /// Runs `LivingEntity.onEquippedItemBroken` (or `ServerPlayer.onEquippedItemBroken` for players) for a caller-broken `stack` in `slot` without writing the slot: immediately broadcasts the break entity event before end-of-tick `SetEquipment` (call in the same tick as or before clearing/replacing the slot), tears down `stack`'s slot attribute modifiers and location-based enchantment effects, then for players awards `broken` once and fires `player_destroy_item` (all immediate and unjournaled in transactions; Sunrise's client plays cues for tracked mobs and players on `MainHand..=Feet`, not armor stands, the dragon, or a local player's `Body`/`Saddle`; returns `false` on stale, non-living, client, or unavailable hosts).
+    /// Runs vanilla's equipment break (the player's own version for players) for a caller-broken `stack` in `slot` without writing the slot: immediately broadcasts the break entity event before end-of-tick `SetEquipment` (call in the same tick as or before clearing/replacing the slot), tears down `stack`'s slot attribute modifiers and location-based enchantment effects, then for players awards `broken` once and fires `player_destroy_item` (all immediate and unjournaled in transactions; Sunrise's client plays cues for tracked mobs and players on `MainHand..=Feet`, not armor stands, the dragon, or a local player's `Body`/`Saddle`; returns `false` on stale, non-living, client, or unavailable hosts).
     #[decline_unavailable]
     fn living_broadcast_item_break(
         &mut self,
@@ -691,7 +691,7 @@ pub trait LivingBackendMut {
     /// trident has no release of its own, as in vanilla.
     fn living_release_using_item(&mut self, living: LivingRef) -> bool;
     /// Side: server.
-    /// Ends active item use without release (`LivingEntity.stopUsingItem`), clearing state before `on_stop_using` and syncing living flags; returns `false` when unused or unavailable.
+    /// Ends active item use without release, clearing state before `on_stop_using` and syncing living flags; returns `false` when unused or unavailable.
     #[decline_unavailable]
     fn living_stop_using_item(&mut self, living: LivingRef) -> bool;
     /// Side: server.

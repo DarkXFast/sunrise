@@ -1,4 +1,4 @@
-//! `BlockEntity.setRemoved`: the departing instance's last notice.
+//! The departing block entity instance's last notice, for the `set_removed` hook.
 use super::*;
 
 impl GameLevel<'_> {

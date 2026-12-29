@@ -75,9 +75,7 @@ pub fn shrink(mut stack: ItemStack) -> Option<ItemStack> {
 pub type Dispensed = (Option<ItemStack>, i32);
 
 use sunrise_sim::mobs::equine::is_equine as equine;
-pub use sunrise_sim::mobs::equipment_slot::{
-    Slot, body_equipment_species, mob_can_use_slot, mob_slot_item,
-};
+pub use sunrise_sim::mobs::equipment_slot::{Slot, mob_can_use_slot, mob_slot_item};
 
 /// `Mob.canDispenserEquipIntoSlot` and its overrides.
 pub fn mob_can_dispenser_equip(m: &Mob, slot: Slot) -> bool {

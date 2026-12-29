@@ -3392,7 +3392,7 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
         )
     }
 
-    /// `Entity.lavaHurt`: skips fire-immune mobs, deals 4.0 `minecraft:lava` damage, and plays the burn sound on the mob's sound source unless silent.
+    /// The lava burn of a lent mob: skips fire-immune mobs, deals 4.0 `minecraft:lava` damage, and plays the burn sound on the mob's sound source unless silent.
     #[inline]
     fn lava_hurt(&mut self) -> bool {
         if !self.mob().is_some_and(|m| !m.fire_immune())

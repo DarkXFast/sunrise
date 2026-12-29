@@ -102,7 +102,7 @@ impl DamageContainer {
     pub fn record_post_attack_invulnerability_ticks(&mut self, ticks: i32) {
         self.state.post_attack_invulnerability_ticks = ticks;
     }
-    /// The damage sequence: set `DamageContainer.setShouldCauseSideEffects`.
+    /// The damage sequence: whether the hit causes its side effects (block, hurt mark, knockback, sounds).
     #[doc(hidden)]
     pub fn record_should_cause_side_effects(&mut self, side_effects: bool) {
         self.state.should_cause_side_effects = side_effects;

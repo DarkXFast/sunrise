@@ -117,7 +117,7 @@ pub enum SlotSourceContainer<'a> {
 
 /// Facts a bound slot source may read while resolving.
 /// This borrow cannot be retained. A loot roll supplies loot params. A command
-/// (`ItemCommands.getSlotsFromProvider`) supplies the command source's entity and
+/// (`/item` reading a slot source) supplies the command source's entity and
 /// position, and the entity or block it targets as the container.
 pub trait SlotSourceContext {
     /// Loot parameters when this resolution is a loot roll; `None` for a command.

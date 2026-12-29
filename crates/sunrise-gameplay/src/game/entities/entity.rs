@@ -565,7 +565,7 @@ impl mod_api::InsideEntityAccess for ItemInsideAccess<'_, '_> {
         )
     }
 
-    /// `Entity.lavaHurt` for a dropped item: skips fire-immune items, deals 4.0 `minecraft:lava` damage, and plays the burn sound when dying or on every tenth tick unless silent.
+    /// The lava burn of a dropped item: skips fire-immune items, deals 4.0 `minecraft:lava` damage, and plays the burn sound when dying or on every tenth tick unless silent.
     #[inline]
     fn lava_hurt(&mut self) -> bool {
         if !item_can_burn(self.game, self.item)
@@ -866,7 +866,7 @@ impl mod_api::InsideEntityAccess for ProjectileInsideAccess<'_, '_> {
         )
     }
 
-    /// `Entity.lavaHurt` through the projectile's hurt path: plays the burn sound with its own random and sound source on a landed non-silent hit.
+    /// The lava burn through the projectile's hurt path: plays the burn sound with its own random and sound source on a landed non-silent hit.
     #[inline]
     fn lava_hurt(&mut self) -> bool {
         // Entity.lavaHurt: the burn plays when `hurtServer` returned true, which only a shulker bullet's does (unless silent).

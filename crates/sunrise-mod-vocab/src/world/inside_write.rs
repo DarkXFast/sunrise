@@ -1,4 +1,4 @@
-//! The typed inside-block effects and callbacks a sweep's parts queue, matching `Block.entityInside` and `FluidState.entityInside` (`InsideBlockEffectApplier.StepBasedCollector`). Callbacks flush in `apply_and_clear` over [`InsideEntityView`] until the entity dies.
+//! The typed inside-block effects and callbacks a sweep's parts queue, matching `Block.entityInside` and its fluid counterpart (`InsideBlockEffectApplier.StepBasedCollector`). Callbacks flush in `apply_and_clear` over [`InsideEntityView`] until the entity dies.
 use crate::{BlockState, DamageTypeKey, EffectKey, EntityRef, FluidEntityInsideEvent};
 
 /// Exclusive loan of the swept entity and its live level, lent to queued `run_before`
