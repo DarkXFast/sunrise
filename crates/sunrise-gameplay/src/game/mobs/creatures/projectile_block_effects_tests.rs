@@ -82,7 +82,7 @@ fn fire_lava_and_water_reach_a_projectile_in_its_tick() {
         &[
             "fire",
             "lava",
-            "lava_base_tick",
+            "already_in_lava",
             "water",
             "lava_impact_batch",
             "bullet_block_hit",
@@ -260,8 +260,8 @@ fn fire_lava_and_water_reach_a_projectile_in_its_tick() {
                 );
                 assert!(sounds.iter().any(|s| s == "minecraft:entity.generic.burn"));
             }
-            // A bullet already in lava burns in its base tick: Hostile, pitched by its own random.
-            Ok("lava_base_tick") => {
+            // A bullet already in lava burns from the block effects of its move: Hostile, pitched by its own random.
+            Ok("already_in_lava") => {
                 game.options.dedicated = Some(Vec::new());
                 lp.common
                     .lv

@@ -9052,7 +9052,7 @@ impl crate::game::ServerGame<'_> {
         }
         let query = TargetQuery::for_projectile(pid, &p, mob_shot || pvp);
         let mut scratch = std::mem::take(&mut self.common.creatures.arrow_hit_scratch);
-        // `Entity.lavaHurt` draws in the base tick, before the bullet's own flight draws.
+        // `Entity.lavaHurt` runs from the lava's inside effects after the move, before the bullet draws its next direction.
         let mut lava_random =
             matches!(p.kind, ProjectileKind::ShulkerBullet { .. }).then(|| random.clone());
         let (keep, hit, bubble_tops) = {
