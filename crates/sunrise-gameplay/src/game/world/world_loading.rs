@@ -425,6 +425,7 @@ impl PreparedWorld {
         let mut world = sunrise_gameplay_common::game::authoritative_world_for_mods(
             res,
             sunrise_level::random_source::unique_seed(),
+            pack.assets.registry,
         );
         world.attachments = save.load_attachments();
         world.shape = shape;

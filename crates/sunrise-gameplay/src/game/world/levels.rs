@@ -2873,6 +2873,7 @@ impl crate::game::ServerGame<'_> {
         let mut world = sunrise_gameplay_common::game::authoritative_world_for_mods(
             &self.common.res,
             sunrise_level::random_source::unique_seed(),
+            self.common.pack.assets.registry,
         );
         world.attachments = save.load_attachments();
         world.shape = shape;
@@ -4681,10 +4682,6 @@ impl crate::game::ServerGame<'_> {
         let levels = &mut self.server.levels.0;
         levels.announce(dim);
         levels.open_incarnation(dim);
-        // A frozen level runs no block entity pass, and its commands read the mod containers.
-        if in_place {
-            self.ensure_block_entity_tables(lp);
-        }
         self.init_custom_spawners(lp, dim);
         self.native_level_load(lp, dim.id());
         // An opening lifetime publishes its load only when `publish_open` commits it.
