@@ -20,8 +20,8 @@ use sunrise_world::loot::access::{
 use sunrise_world::loot::bind::{
     BindError, GenerationSources, LootGeneration, LootReadNeeds, LootRegistry,
 };
-use sunrise_world::loot::kinds::RegistryKind;
 use sunrise_world::loot::eval::apply_function;
+use sunrise_world::loot::kinds::RegistryKind;
 use sunrise_world::loot::roll_random::RollRandom;
 use sunrise_world::loot::tree::{FunctionId, HolderSetNode};
 use sunrise_world::loot::visit::VisitStack;
@@ -30,7 +30,7 @@ use sunrise_world::rows::{BlockRow, RegistryRows, RowRegistry};
 /// The tags that reloads dropped, with what they held last (`MappedRegistry.prepareTagReload` binds
 /// only the tags it reads, so a holder set already handed out keeps its entries).
 #[derive(Default)]
-pub struct HeldTags(FxHashMap<(RegistryKind, Identifier), Box<[Identifier]>>); // LOOKUP
+pub struct HeldTags(FxHashMap<(RegistryKind, String), Box<[Identifier]>>); // LOOKUP
 
 impl HeldTags {
     /// The tags of `previous` that `items` lack, and those `before` still lacks.
@@ -51,16 +51,14 @@ impl HeldTags {
             let gone = |tag: &str| !new.contains_key(tag);
             // ORDER-FREE: inserted by key
             for ((registry, tag), ids) in before.iter().flat_map(|before| &before.0) {
-                if *registry == kind && gone(tag.as_str()) {
+                if *registry == kind && gone(tag) {
                     held.0.insert((kind, tag.clone()), ids.clone());
                 }
             }
             // ORDER-FREE: inserted by key
             for (tag, ids) in old.iter().filter(|(tag, _)| gone(tag)) {
-                if let Ok(tag) = Identifier::parse(tag) {
-                    let ids = ids.iter().filter_map(|id| Identifier::parse(id).ok());
-                    held.0.insert((kind, tag), ids.collect());
-                }
+                let ids = ids.iter().filter_map(|id| Identifier::parse(id).ok());
+                held.0.insert((kind, tag.clone()), ids.collect());
             }
         }
         held
@@ -93,7 +91,7 @@ impl GenerationSources for KeptSources<'_> {
         self.sources.registered()
     }
     fn held_tag(&self, registry: RegistryKind, tag: &Identifier) -> Option<&[Identifier]> {
-        let held = self.held.0.get(&(registry, tag.clone()))?;
+        let held = self.held.0.get(&(registry, tag.to_string()))?;
         Some(held)
     }
     fn lists_every_registry(&self) -> bool {
