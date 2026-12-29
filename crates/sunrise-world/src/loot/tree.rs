@@ -2,6 +2,7 @@
 use super::access::{
     HolderSetRef, LootRegisteredCondition, LootRegisteredFunction, LootRegisteredSlotSource,
 };
+use super::item_predicates::ComponentMatchers;
 use super::kinds::{ContextArg, EnchantmentTarget, EntityTarget, RegistryKind};
 use super::schema::{
     ConditionBody, EntryBody, FloatBody, FunctionBody, IntBody, LevelValueBody, SlotSourceBody,
@@ -290,7 +291,7 @@ pub struct BlockPredicate {
     pub blocks: Option<BlockSet>,
     pub state: Box<[StatePropertyMatcher]>,
     pub nbt: Option<Compound>,
-    pub components: Option<Value>,
+    pub components: Option<ComponentMatchers>,
 }
 
 impl BlockPredicate {
@@ -359,6 +360,8 @@ pub enum ComponentEdit {
     Remove,
     /// A vanilla type's value, read when the function runs.
     Vanilla(Value),
+    /// A vanilla type's value as a command typed it.
+    Typed(Tag),
     /// A mod's type takes any NBT, so its value is read and checked when the table binds.
     Mod(Tag),
 }
