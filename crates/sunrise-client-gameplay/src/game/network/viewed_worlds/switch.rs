@@ -247,3 +247,7 @@ impl ClientGame<'_> {
 }
 
 use sunrise_gameplay_common::game::light_emission::LightEmissionGameExt1 as _;
+
+#[cfg(all(test, feature = "client"))]
+#[path = "level_random_tests.rs"]
+mod level_random_tests;

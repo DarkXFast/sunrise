@@ -354,7 +354,7 @@ fn read_raids_for_loads_target_dimension_raids_while_placeholder_is_active() {
 #[ignore = "daily"]
 fn openings_of_one_world_seed_share_terrain_but_not_level_randoms() {
     use sunrise_core::random::RandomSource;
-    use sunrise_level::random_source::{record_seeds, replay_seeds};
+    use sunrise_level::random_source::{record_seeds, replay_seeds, unique_seed};
     with_game(|game| {
         game.with_turn(|game, lp| {
             let open = |game: &mut crate::game::ServerGame<'_>| {
@@ -372,9 +372,11 @@ fn openings_of_one_world_seed_share_terrain_but_not_level_randoms() {
             assert_ne!(first.1, second.1, "Level.randValue");
             assert_eq!(first.2, second.2, "terrain follows the world seed");
 
-            let (recorded, seeds) = record_seeds(|| open(game));
-            assert_eq!(replay_seeds(seeds.clone(), || open(game)), recorded);
-            assert!(seeds.complete());
+            let (seed, seeds) = record_seeds(unique_seed);
+            let replayed = replay_seeds(seeds.clone(), || open(game));
+            assert!(seeds.complete(), "Level.randValue takes no unique seed");
+            let mut random = sunrise_core::random::LegacyRandom::new(seed);
+            assert_eq!(replayed.0, random.next_long(), "Level.random's one seed");
 
             game.common.level.seed ^= 1;
             assert_ne!(open(game).2, first.2);

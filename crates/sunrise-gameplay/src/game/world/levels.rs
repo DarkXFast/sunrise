@@ -2633,8 +2633,9 @@ fn new_level_record(
 ) -> LevelRecord {
     // Keep this order: the defaults draw thread-local RandomStates.
     let end = EndLevelState::new(locator);
-    // `Level.randValue` is a fresh random's first int, never the world seed.
-    let block_ticks = Ticks::new(sunrise_level::random_source::create().next_int());
+    // `Level.randValue` is a thread-local random's first int: neither the world seed nor a unique seed.
+    let block_ticks =
+        Ticks::new(sunrise_level::random_source::create_thread_local_instance().next_int());
     let tick_chunks = Default::default();
     let chunk_ticking = Default::default();
     let portal_states = Default::default();
