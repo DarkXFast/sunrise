@@ -15,7 +15,7 @@ use sunrise_connected::{
 /// Continuity `resourceCondition`: which pack must provide each named texture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResourceCondition {
-    /// `resourceCondition=!…`: active when the checks do *not* hold.
+    /// `resourceCondition=!…`, a Sunrise extension: active when the checks do *not* hold.
     inverse: bool,
     checks: Vec<ResourceCheck>,
 }
@@ -29,9 +29,9 @@ struct ResourceCheck {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConditionPack {
-    /// No suffix or `@default`: vanilla, or the pack that supplied the rule.
+    /// No suffix or `@default`: the default pack, vanilla's own files.
     Default,
-    /// `@programmer_art`: the programmer-art pack.
+    /// `@programmer_art`: the built-in programmer-art pack.
     ProgrammerArt,
 }
 
@@ -108,8 +108,9 @@ impl std::ops::Deref for Rule {
 /// Every rule `root` holds, in the order they are tried: prioritized (tile) rules first, then by
 /// weight (highest first), then by path. Broken files are logged and left out. A rule whose
 /// `resourceCondition` does not hold in this resource stack is left out the same way, with no
-/// error: a missing condition texture, or a pack above the rule's own covering it.
-pub fn load(root: &ResourceSource) -> Vec<Rule> {
+/// error: a missing condition texture, or one another pack than the condition's supplies.
+/// Without `resource_conditions` the key is ignored, so every rule loads.
+pub fn load(root: &ResourceSource, resource_conditions: bool) -> Vec<Rule> {
     let mut rules: Vec<Rule> = crate::properties_files(root, "ctm")
         .into_iter()
         .filter_map(|path| {
@@ -120,7 +121,7 @@ pub fn load(root: &ResourceSource) -> Vec<Rule> {
             // Java's `Properties.load(InputStream)` reads ISO-8859-1; UTF-8 when it is valid.
             let text = String::from_utf8(bytes)
                 .unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect());
-            Rule::parse(&path, &Properties::parse(&text))
+            Rule::parse(&path, &Properties::parse(&text), resource_conditions)
                 .map_err(|e| log::warn!("Sunrise: connected textures {path}: {e}"))
                 .ok()
                 .flatten()
@@ -139,8 +140,8 @@ pub fn sort(rules: &mut [Rule]) {
 /// The rules of `root`'s packs ([`load`]) as the engine's, for the client's mesher. Rules that
 /// test a custom name are left out: the client meshing chunks never receives block entities'
 /// names, so they could never match.
-pub fn load_engine(root: &ResourceSource) -> Vec<connected::Rule> {
-    load(root)
+pub fn load_engine(root: &ResourceSource, resource_conditions: bool) -> Vec<connected::Rule> {
+    load(root, resource_conditions)
         .into_iter()
         .filter(|r| r.name.is_none())
         .map(|r| r.rule)
@@ -148,8 +149,13 @@ pub fn load_engine(root: &ResourceSource) -> Vec<connected::Rule> {
 }
 
 impl Rule {
-    /// `Ok(None)` for a file the pack keeps from Continuity (`optifineOnly=true`).
-    pub fn parse(path: &str, props: &Properties) -> Result<Option<Self>, String> {
+    /// `Ok(None)` for a file the pack keeps from Continuity (`optifineOnly=true`). Reads
+    /// `resourceCondition` only with `resource_conditions`.
+    pub fn parse(
+        path: &str,
+        props: &Properties,
+        resource_conditions: bool,
+    ) -> Result<Option<Self>, String> {
         let get = |key| props.get(key).filter(|v| !v.is_empty());
         // `Boolean.parseBoolean`.
         let flag = |key| get(key).map(|v: &str| v.eq_ignore_ascii_case("true"));
@@ -305,7 +311,7 @@ impl Rule {
             Some(n) => Some(Name::parse(n).ok_or(format!("bad name {n}"))?),
             None => None,
         };
-        let resource_condition = match get("resourceCondition") {
+        let resource_condition = match get("resourceCondition").filter(|_| resource_conditions) {
             Some(v) => Some(parse_resource_condition(path, v)?),
             None => None,
         };
@@ -320,7 +326,7 @@ impl Rule {
     fn condition_holds(&self, root: &ResourceSource) -> bool {
         self.resource_condition
             .as_ref()
-            .is_none_or(|condition| condition.holds(root, &self.rule.path))
+            .is_none_or(|condition| condition.holds(root))
     }
 
     /// The tests that depend on where the face is, not on what it is. `face` is a [`faces`] bit;
@@ -449,8 +455,8 @@ fn tile_list(props: &str, value: &str) -> Result<Vec<Tile>, String> {
 }
 
 /// Continuity: checks separated by `|`, each a resource location with an optional `@default` or
-/// `@programmer_art`. A leading `!` inverts the whole condition. Un-namespaced paths are in
-/// `minecraft`.
+/// `@programmer_art`. Un-namespaced paths are in `minecraft`. A leading `!`, which inverts the
+/// whole condition, is a Sunrise extension.
 fn parse_resource_condition(rule_path: &str, value: &str) -> Result<ResourceCondition, String> {
     let (inverse, value) = match value.strip_prefix('!') {
         Some(rest) => (true, rest),
@@ -494,7 +500,7 @@ fn condition_texture(location: &str) -> Option<String> {
 impl ResourceCondition {
     /// All checks hold, then inverted when the value started with `!`. A missing texture fails
     /// the condition either way, with no error.
-    fn holds(&self, root: &ResourceSource, rule_path: &str) -> bool {
+    fn holds(&self, root: &ResourceSource) -> bool {
         if self
             .checks
             .iter()
@@ -502,55 +508,29 @@ impl ResourceCondition {
         {
             return false;
         }
-        let pass = self.checks.iter().all(|check| check.holds(root, rule_path));
+        let pass = self.checks.iter().all(|check| check.holds(root));
         if self.inverse { !pass } else { pass }
     }
 }
 
 impl ResourceCheck {
-    fn holds(&self, root: &ResourceSource, rule_path: &str) -> bool {
-        let Some(winner) = provider(root, &self.path) else {
-            return false;
-        };
+    fn holds(&self, root: &ResourceSource) -> bool {
         match self.pack {
-            ConditionPack::ProgrammerArt => is_programmer_art(&winner),
-            ConditionPack::Default => {
-                provider(root, rule_path).is_some_and(|pack| pack.same_generation(&winner))
-                    || provided_by_vanilla(root, &self.path)
-            }
+            ConditionPack::Default => provided_by_vanilla(root, &self.path),
+            ConditionPack::ProgrammerArt => root
+                .stack(&self.path)
+                .last()
+                .and_then(|file| root.pack_id(file))
+                .is_some_and(|id| id == "programmer_art"),
         }
     }
-}
-
-/// The pack that currently supplies `path`, if it is a pack file.
-fn provider(root: &ResourceSource, path: &str) -> Option<ResourceSource> {
-    root.stack(path)
-        .last()
-        .and_then(|file| file.file_source().cloned())
 }
 
 /// Whether no selected pack provides `path`, so the winner is vanilla beneath them. A single
 /// folder or archive is its own base: every file it holds is "vanilla" for that view.
 fn provided_by_vanilla(root: &ResourceSource, path: &str) -> bool {
-    match root.layers() {
-        None => true,
-        Some(layers) => !layers.contains_key(path),
-    }
-}
-
-/// The programmer-art pack: a folder of that name, or a pack whose `pack.mcmeta` names it.
-fn is_programmer_art(source: &ResourceSource) -> bool {
-    if source
-        .as_directory()
-        .and_then(|dir| dir.file_name())
-        .is_some_and(|name| name == "programmer_art")
-    {
-        return true;
-    }
-    source.read("pack.mcmeta").ok().is_some_and(|bytes| {
-        let text = String::from_utf8_lossy(&bytes);
-        text.contains("programmer_art")
-    })
+    root.layers()
+        .is_none_or(|layers| !layers.contains_key(path))
 }
 
 fn face_bits(value: &str) -> u8 {
@@ -601,7 +581,7 @@ mod tests {
     const DIR: &str = "assets/minecraft/optifine/ctm/glass";
 
     fn rule(file: &str, text: &str) -> Result<Option<Rule>, String> {
-        Rule::parse(&format!("{DIR}/{file}"), &Properties::parse(text))
+        Rule::parse(&format!("{DIR}/{file}"), &Properties::parse(text), true)
     }
 
     fn tex(path: &str) -> Tile {
@@ -789,7 +769,7 @@ mod tests {
     #[test]
     fn order_and_continuity_only_files() {
         let mk = |path: &str, text: &str| {
-            Rule::parse(path, &Properties::parse(text))
+            Rule::parse(path, &Properties::parse(text), true)
                 .unwrap()
                 .unwrap()
         };
@@ -831,6 +811,7 @@ mod tests {
             &Properties::parse(
                 "matchBlocks=stone\nmethod=fixed\ntiles=assets/minecraft/textures/block/stone.png",
             ),
+            true,
         );
         assert_eq!(
             full.unwrap().unwrap().tiles,
@@ -841,7 +822,8 @@ mod tests {
         assert!(
             Rule::parse(
                 "assets/mymod/optifine/ctm/a.properties",
-                &Properties::parse(text)
+                &Properties::parse(text),
+                true,
             )
             .unwrap()
             .is_some()
@@ -942,7 +924,7 @@ mod tests {
         let latin1 = b"matchBlocks=furnace\nmethod=fixed\ntiles=0\nname=\xc9p\xe9e\n";
         std::fs::write(ctm.join("c.properties"), latin1).unwrap();
         std::fs::write(ctm.join("z.properties"), "method=fixed\ntiles=0").unwrap();
-        let rules = load(&ResourceSource::directory(root.clone()));
+        let rules = load(&ResourceSource::directory(root.clone()), true);
         let names: Vec<_> = rules
             .iter()
             .map(|r| r.path.rsplit('/').next().unwrap())
@@ -1079,7 +1061,7 @@ mod tests {
             &ResourceSource::directory(vanilla),
             &[ResourceSource::directory(ctm)],
         );
-        let rules = load(&stacked);
+        let rules = load(&stacked, true);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].path, GLASS_RULE);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1101,7 +1083,7 @@ mod tests {
                 ResourceSource::directory(retexture),
             ],
         );
-        assert!(load(&stacked).is_empty());
+        assert!(load(&stacked, true).is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1130,7 +1112,7 @@ mod tests {
                 ResourceSource::directory(retexture),
             ],
         );
-        let rules = load(&stacked);
+        let rules = load(&stacked, true);
         assert_eq!(rules.len(), 1);
         assert_eq!(
             rules[0].path,
@@ -1143,7 +1125,7 @@ mod tests {
     fn a_missing_condition_texture_leaves_the_rule_out_without_failing_the_load() {
         let root = scratch("missing");
         write_files(&root, &[(GLASS_RULE, CONDITIONED)]);
-        let rules = load(&ResourceSource::directory(root.clone()));
+        let rules = load(&ResourceSource::directory(root.clone()), true);
         assert!(rules.is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1164,7 +1146,7 @@ mod tests {
                 ResourceSource::directory(retexture),
             ],
         );
-        let rules = load(&stacked);
+        let rules = load(&stacked, true);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].path, GLASS_RULE);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1184,29 +1166,30 @@ mod tests {
                 "matchBlocks=glass\nmethod=fixed\ntiles=0\nresourceCondition=textures/block/glass.png@programmer_art\n",
             )],
         );
-        write_files(
-            &art,
-            &[
-                (GLASS_TEX, "art"),
-                (
-                    "pack.mcmeta",
-                    r#"{"pack":{"description":{"translate":"resourcePack.programmer_art.description"}}}"#,
-                ),
-            ],
-        );
+        write_files(&art, &[(GLASS_TEX, "art")]);
         let vanilla_only = stack_packs(
             &ResourceSource::directory(vanilla.clone()),
             &[ResourceSource::directory(ctm.clone())],
         );
-        assert!(load(&vanilla_only).is_empty());
-        let with_art = stack_packs(
-            &ResourceSource::directory(vanilla.clone()),
-            &[
-                ResourceSource::directory(art.clone()),
-                ResourceSource::directory(ctm.clone()),
-            ],
-        );
-        assert_eq!(load(&with_art).len(), 1);
+        assert!(load(&vanilla_only, true).is_empty());
+        // A build without the key loads the rule whatever its condition says.
+        assert_eq!(load(&vanilla_only, false).len(), 1);
+        let art_pack = ResourceSource::directory(art.clone());
+        let with_art = |id: &str| {
+            let stacked = stack_packs(
+                &ResourceSource::directory(vanilla.clone()),
+                &[art_pack.clone(), ResourceSource::directory(ctm.clone())],
+            );
+            stacked.cached(|| {
+                let mut ids = sunrise_assets::resource_source::PackIds::default();
+                ids.record(&art_pack, id);
+                ids
+            });
+            load(&stacked, true).len()
+        };
+        assert_eq!(with_art("programmer_art"), 1);
+        // The pack's id counts, not its folder's name.
+        assert_eq!(with_art("file/programmer_art"), 0);
 
         write_files(
             &ctm,
@@ -1219,7 +1202,7 @@ mod tests {
             &ResourceSource::directory(vanilla.clone()),
             &[ResourceSource::directory(ctm.clone())],
         );
-        assert!(load(&inverse_off).is_empty());
+        assert!(load(&inverse_off, true).is_empty());
         let inverse_on = stack_packs(
             &ResourceSource::directory(vanilla),
             &[
@@ -1227,7 +1210,7 @@ mod tests {
                 ResourceSource::directory(art),
             ],
         );
-        assert_eq!(load(&inverse_on).len(), 1);
+        assert_eq!(load(&inverse_on, true).len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

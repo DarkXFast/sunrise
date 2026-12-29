@@ -463,7 +463,7 @@ pub fn resources(
     base: crate::resource_source::ResourceSource,
     packs: &[Pack],
 ) -> io::Result<crate::resource_source::ResourceSource> {
-    use crate::resource_source::{Resource, ResourceSource};
+    use crate::resource_source::{PackIds, Resource, ResourceSource};
     if packs.is_empty() {
         return Ok(base);
     }
@@ -478,6 +478,14 @@ pub fn resources(
         documents,
         languages,
     } = merged_resources(&base, packs, &stacks);
+    // `base` may be composed from packs itself.
+    let mut pack_ids = base
+        .cached_get::<PackIds>()
+        .map(|ids| PackIds::clone(&ids))
+        .unwrap_or_default();
+    for (owner, (_, source, _)) in layers.values().flatten() {
+        pack_ids.record(source, &packs[*owner].id);
+    }
     let mut filtered_leaves = base.cached_get::<FilteredLeaves>().is_some_and(|f| f.0);
     if filters.is_empty() {
         let mut overrides = BTreeMap::new();
@@ -534,6 +542,7 @@ pub fn resources(
             out.cached(|| FilteredLeaves(true));
         }
         out.cached(|| languages);
+        out.cached(|| pack_ids);
         return Ok(out);
     }
     let mut index_base = |source: &ResourceSource, track_filtered: bool| -> BTreeMap<_, _> {
@@ -601,6 +610,7 @@ pub fn resources(
         out.cached(|| FilteredLeaves(true));
     }
     out.cached(|| languages);
+    out.cached(|| pack_ids);
     Ok(out)
 }
 
@@ -2439,6 +2449,48 @@ mod tests {
                 ("programmer_art", Some(b"dirt".to_vec())),
                 ("file/Iconless", None),
                 ("file/Mine", Some(b"mine".to_vec())),
+            ]
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+    #[test]
+    fn composed_resources_know_which_pack_supplies_a_file() {
+        let base = std::env::temp_dir().join(format!("sunrise-pack-ids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let texture = "assets/minecraft/textures/block/glass.png";
+        let write = |dir: &str| {
+            let path = base.join(dir).join(texture);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, dir).unwrap();
+        };
+        write("vanilla");
+        write("art");
+        write("named/programmer_art");
+        let vanilla = crate::resource_source::ResourceSource::directory(base.join("vanilla"));
+        let layer = |id: &str, dir: &str| Pack::mod_layer(id.into(), Source::Dir(base.join(dir)));
+        let winner = |packs: &[Pack]| {
+            let out = resources(vanilla.clone(), packs).unwrap();
+            out.pack_id(out.stack(texture).last().unwrap())
+        };
+        assert_eq!(winner(&[]), None);
+        let art = layer("programmer_art", "art");
+        assert_eq!(winner(&[art.clone()]).as_deref(), Some("programmer_art"));
+        // A user's folder of that name is another pack.
+        let user = layer("file/programmer_art", "named/programmer_art");
+        assert_eq!(
+            winner(&[art.clone(), user.clone()]).as_deref(),
+            Some("file/programmer_art")
+        );
+        // Composed twice, as the client stacks its packs over the mods' layer.
+        let below = resources(vanilla.clone(), &[art]).unwrap();
+        let out = resources(below, &[user]).unwrap();
+        let ids: Vec<_> = out.stack(texture).iter().map(|f| out.pack_id(f)).collect();
+        assert_eq!(
+            ids,
+            [
+                None,
+                Some("programmer_art".to_owned()),
+                Some("file/programmer_art".to_owned())
             ]
         );
         let _ = fs::remove_dir_all(base);
