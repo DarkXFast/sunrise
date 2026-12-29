@@ -100,6 +100,9 @@ pub(crate) mod block_entity_reach_draw_tests;
 #[path = "game/blocks/block_part_tool_tests.rs"]
 mod block_part_tool_tests;
 #[cfg(test)]
+#[path = "game/blocks/block_transform_order_tests.rs"]
+mod block_transform_order_tests;
+#[cfg(test)]
 #[path = "game/entities/boat_refind_tests.rs"]
 mod boat_refind_tests;
 #[cfg(test)]

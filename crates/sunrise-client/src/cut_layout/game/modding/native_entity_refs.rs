@@ -5148,15 +5148,18 @@ pub(crate) mod tests {
         use sunrise_level::chunk::Chunk;
         with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
             game.with_turn(|game, lp| {
+                // A console handle resolves only on a serving server.
+                game.server.serving =
+                    Some(sunrise_gameplay::game::server_side::integrated::Serving::fixture(0));
                 game.server.players.forged_actor().name = Some("Paxel".into());
 
-                lp.common
-                    .pl
-                    .player
-                    .set_live(sunrise_sim::motion::PlayerMotion::new(
+                game.hold_console_body(
+                    lp,
+                    Box::new(sunrise_sim::motion::PlayerMotion::new(
                         game.motion,
                         sunrise_core::geometry::Vec3::new(2.5, 64.0, 3.5),
-                    ));
+                    )),
+                );
                 bind_local_player(game, lp, 20, 123);
                 game.start_audio_capture();
 
@@ -5416,13 +5419,13 @@ pub(crate) mod tests {
             native_guest_turn_tests::open_fixture_hub(game, lp);
             native_guest_turn_tests::add_fixture_guests(game);
             native_guest_turn_tests::admit_fixture_guests(game, lp, &[12]);
-            lp.common
-                .pl
-                .player
-                .set_live(sunrise_sim::motion::PlayerMotion::new(
+            game.hold_console_body(
+                lp,
+                Box::new(sunrise_sim::motion::PlayerMotion::new(
                     game.motion,
                     sunrise_core::geometry::Vec3::new(2.5, 64.0, 3.5),
-                ));
+                )),
+            );
             bind_local_player(game, lp, 20, 123);
             game.start_audio_capture();
             let level = game.level(lp, lp.common.lv.dim().id()).unwrap();

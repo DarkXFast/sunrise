@@ -745,6 +745,9 @@ pub enum After {
         Vec<super::super::spill_common::Spawn>,
         Vec<([f64; 3], u32, i32)>,
     ),
+    /// A block transform's criterion, drops and tool wear, queued ahead of its block write.
+    BlockTransformUse(Box<BlockTransformUse>),
+    /// A block transform's particles, sound, statistic and game event, queued after its block write.
     BlockTransform(Box<BlockTransformEffects>),
     /// Save, remesh and resend a changed biome column.
     Biome((i32, i32)),
@@ -880,6 +883,7 @@ impl After {
             | Self::BlockGameEvent(..)
             | Self::DestroyBlockGameEvent { .. }
             | Self::BlockDropSpawns(..)
+            | Self::BlockTransformUse(_)
             | Self::BlockTransform(_)
             | Self::Biome(_)
             | Self::Drop(..)
@@ -921,6 +925,20 @@ impl After {
     }
 }
 
+/// What `BlockTransformer.transformBlock` does before `setBlock`.
+pub struct BlockTransformUse {
+    pub player: Option<PlayerRef>,
+    pub hand: mod_api::Hand,
+    pub stack: ItemStack,
+    pub pos: [i32; 3],
+    pub old: BlockStateId,
+    pub drops: Vec<super::super::spill_common::Spawn>,
+    pub durability_trigger: Option<(ItemStack, i32)>,
+    pub broke_tool: Option<(ItemStack, ItemStack)>,
+    pub consumed_last: Option<ItemStack>,
+}
+
+/// What `BlockTransformer.transformBlock` and `ItemStack.useOn` do after `setBlock`.
 pub struct BlockTransformEffects {
     pub player: Option<PlayerRef>,
     pub hand: mod_api::Hand,
@@ -928,10 +946,6 @@ pub struct BlockTransformEffects {
     pub pos: [i32; 3],
     pub old: BlockStateId,
     pub new: BlockStateId,
-    pub drops: Vec<super::super::spill_common::Spawn>,
-    pub durability_trigger: Option<(ItemStack, i32)>,
-    pub broke_tool: Option<(ItemStack, ItemStack)>,
-    pub consumed_last: Option<ItemStack>,
     pub sound: String,
     pub particle: String,
     pub copper_chest: bool,

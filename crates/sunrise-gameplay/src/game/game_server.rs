@@ -31,7 +31,9 @@ impl Drop for ActiveBreakGuard<'_, '_> {
     }
 }
 
-use sunrise_gameplay_common::game::transactions::{After, BlockTransformEffects};
+use sunrise_gameplay_common::game::transactions::{
+    After, BlockTransformEffects, BlockTransformUse,
+};
 pub(in crate::game) struct BlockTransformRequest<'a> {
     pub level: mod_api::LevelRef,
     pub player: Option<mod_api::PlayerRef>,
@@ -2362,14 +2364,23 @@ impl crate::game::ServerGame<'_> {
             hand: self.common.hand,
             predicted: true,
         };
-        Ok(matches!(
-            self.execute_block_transform(lp, request),
-            Ok(Some(_))
-        ))
+        match self.execute_block_transform(lp, request) {
+            Ok(outcome) => Ok(outcome.is_some()),
+            Err(error) => {
+                log::warn!(
+                    "block transform {transformer} of {} at {:?} failed, nothing changed: {error:?}",
+                    stack.item,
+                    hit.pos
+                );
+                Ok(false)
+            }
+        }
     }
 
     /// Both a predicted tool click and a named pass run in the requested player's hand.
-    /// The inner frame rolls back a refused write even if its caller commits.
+    /// The inner frame rolls back a refused write even if its caller commits. A transform that
+    /// answers the state already there writes nothing and still counts, as vanilla ignores what
+    /// `setBlock` returns.
     pub(in crate::game) fn execute_block_transform(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2468,17 +2479,24 @@ impl crate::game::ServerGame<'_> {
                         .unwrap_or(1)
                         > 1
                         && (items.stack_max_damage(stack) == 0 || stack.damage == 0);
-                    let mut effects = BlockTransformEffects {
+                    let mut used = BlockTransformUse {
+                        player,
+                        hand,
+                        stack: stack.clone(),
+                        pos,
+                        old,
+                        drops,
+                        durability_trigger: None,
+                        broke_tool: None,
+                        consumed_last: None,
+                    };
+                    let effects = BlockTransformEffects {
                         player,
                         hand,
                         stack: stack.clone(),
                         pos,
                         old,
                         new,
-                        drops,
-                        durability_trigger: None,
-                        broke_tool: None,
-                        consumed_last: None,
                         sound: sound.clone(),
                         particle: particle.clone(),
                         copper_chest: kind.transform_type == "copper_chest",
@@ -2500,7 +2518,7 @@ impl crate::game::ServerGame<'_> {
                                 next.count = next.count.saturating_sub(1);
                                 updated = (next.count > 0).then_some(next);
                                 if updated.is_none() {
-                                    effects.consumed_last = Some(original.clone())
+                                    used.consumed_last = Some(original.clone())
                                 }
                             }
                         } else if damage > 0 {
@@ -2514,10 +2532,9 @@ impl crate::game::ServerGame<'_> {
                             );
                             updated = plan.updated;
                             durability = plan.applied_wear;
-                            effects.durability_trigger =
+                            used.durability_trigger =
                                 plan.durability_changed.map(|n| (original.clone(), n));
-                            effects.broke_tool =
-                                plan.broken.map(|broken| (original.clone(), broken));
+                            used.broke_tool = plan.broken.map(|broken| (original.clone(), broken));
                         }
                     }
                     if game.common.held_slot(&lp.common) != slot
@@ -2526,9 +2543,14 @@ impl crate::game::ServerGame<'_> {
                     {
                         return Err(Some(TransformError::Unavailable));
                     }
+                    // Vanilla's order around `setBlock`: criterion, drops and wear, then the
+                    // write, then particles, sound, statistic and game event.
+                    game.after_commit(lp, After::BlockTransformUse(Box::new(used)));
                     let mut writer = JournalLevelWrite::new(lp, game, level)
                         .ok_or(Some(TransformError::Unavailable))?;
-                    if !writer.write_block(pos, new, sunrise_world::level::flags::UPDATE_ALL) {
+                    if new != old
+                        && !writer.write_block(pos, new, sunrise_world::level::flags::UPDATE_ALL)
+                    {
                         return Err(None);
                     }
                     if updated != before {
@@ -2572,43 +2594,61 @@ impl crate::game::ServerGame<'_> {
         .ok_or(TransformError::Stale)?
     }
 
-    pub(in crate::game) fn commit_block_transform_effects(
+    /// The half of a block transform that vanilla runs before its block write.
+    pub(in crate::game) fn commit_block_transform_use(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
-        mut effects: BlockTransformEffects,
+        mut used: BlockTransformUse,
     ) {
-        let player = effects.player;
+        let player = used.player;
         let mut publish = |game: &mut Self, lp: &mut crate::game::server_side::ServerTurn| {
-            game.with_hand(lp, effects.hand, |game, lp| {
+            game.with_hand(lp, used.hand, |game, lp| {
                 let _ = game.trigger_block_use_state(
                     lp,
                     "minecraft:item_used_on_block",
-                    effects.pos,
-                    Some(&effects.stack),
-                    Some(effects.old),
+                    used.pos,
+                    Some(&used.stack),
+                    Some(used.old),
                 );
-                game.publish_block_spawns(lp, std::mem::take(&mut effects.drops), Vec::new());
-                if let Some((before, damage)) = &effects.durability_trigger {
+                game.publish_block_spawns(lp, std::mem::take(&mut used.drops), Vec::new());
+                if let Some((before, damage)) = &used.durability_trigger {
                     game.trigger_item_durability(lp, before, *damage)
                 }
-                if let Some((before, broken)) = &effects.broke_tool {
+                if let Some((before, broken)) = &used.broke_tool {
                     use sunrise_core::equipment_slot::EquipmentSlot;
-                    let slot = match effects.hand {
+                    let slot = match used.hand {
                         Hand::Main => EquipmentSlot::MainHand,
                         Hand::Off => EquipmentSlot::OffHand,
                     };
                     game.player_equipment_broke(lp, slot, broken);
-                    game.player_item_destroyed(lp, before, Some(effects.hand));
+                    game.player_item_destroyed(lp, before, Some(used.hand));
                 }
-                if let Some(original) = &effects.consumed_last {
-                    game.player_item_destroyed(lp, original, Some(effects.hand))
+                if let Some(original) = &used.consumed_last {
+                    game.player_item_destroyed(lp, original, Some(used.hand))
                 }
-                game.publish_transform_world(lp, &effects, true);
             });
         };
         if let Some(player) = player {
             if !self.native_as_player_handle(lp, player, publish) {
-                self.publish_block_spawns(lp, std::mem::take(&mut effects.drops), Vec::new());
+                self.publish_block_spawns(lp, std::mem::take(&mut used.drops), Vec::new());
+            }
+        } else {
+            publish(self, lp)
+        }
+    }
+    /// The half of a block transform that vanilla runs after its block write.
+    pub(in crate::game) fn commit_block_transform_effects(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        effects: BlockTransformEffects,
+    ) {
+        let publish = |game: &mut Self, lp: &mut crate::game::server_side::ServerTurn| {
+            game.with_hand(lp, effects.hand, |game, lp| {
+                game.publish_transform_world(lp, &effects, true);
+            });
+        };
+        if let Some(player) = effects.player {
+            if !self.native_as_player_handle(lp, player, publish) {
                 self.publish_transform_world(lp, &effects, false);
             }
         } else {
