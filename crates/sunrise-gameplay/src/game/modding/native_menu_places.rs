@@ -15,7 +15,7 @@ use mod_api::{
     Hand, ItemPlace, ItemResource, MenuContainer, MenuRef, MenuSlotBackRefusal, MenuSlotPlace,
     ServerHost,
 };
-use sunrise_gameplay_common::game::api_values::TryIntoEnginePreservingCount;
+use sunrise_gameplay_common::game::api_values::{TryIntoEngine, TryIntoEnginePreservingCount};
 use sunrise_gameplay_common::game::native_menu_values::MenuSlotPlaces;
 use sunrise_items::items::ItemStack;
 use sunrise_sim::lan::{
