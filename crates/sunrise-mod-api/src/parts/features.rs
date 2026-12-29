@@ -222,8 +222,10 @@ pub mod tests {
                 errors[0].contains("test registered placement modifier type test:below_sea twice")
             );
             assert!(errors[1].contains("invalid identifier \"test:\""));
-            assert!(errors[2]
-                .contains("test registered built-in placement modifier type minecraft:count"));
+            assert!(
+                errors[2]
+                    .contains("test registered built-in placement modifier type minecraft:count")
+            );
         });
     }
 
@@ -290,10 +292,13 @@ pub mod tests {
         )
         .unwrap_err();
         assert_eq!(errors.len(), 3, "{errors:?}");
-        assert!(errors[0].contains("test registered block state provider type test:altitude twice"));
+        assert!(
+            errors[0].contains("test registered block state provider type test:altitude twice")
+        );
         assert!(errors[1].contains("invalid identifier \"test:\""));
         assert!(
-            errors[2].contains("test registered built-in block state provider type minecraft:simple")
+            errors[2]
+                .contains("test registered built-in block state provider type minecraft:simple")
         );
     }
 
@@ -462,12 +467,12 @@ pub mod tests {
                     .get("below")
                     .and_then(tag_string)
                     .ok_or_else(|| refuse("below", "missing block"))?;
-                let above = context.block(&above_id).ok_or_else(|| {
-                    refuse("above", &format!("undeclared block {above_id}"))
-                })?;
-                let below = context.block(&below_id).ok_or_else(|| {
-                    refuse("below", &format!("undeclared block {below_id}"))
-                })?;
+                let above = context
+                    .block(&above_id)
+                    .ok_or_else(|| refuse("above", &format!("undeclared block {above_id}")))?;
+                let below = context
+                    .block(&below_id)
+                    .ok_or_else(|| refuse("below", &format!("undeclared block {below_id}")))?;
                 Ok(std::sync::Arc::new(AltitudeProvider {
                     threshold,
                     above: context.state(above),
@@ -501,11 +506,19 @@ pub mod tests {
             .get_state(&mut low, &mut random, [0, 10, 0])
             .unwrap();
         assert_eq!(
-            above.map(|state| DecodeMeta.metadata().name(state.block()).unwrap().to_owned()),
+            above.map(|state| DecodeMeta
+                .metadata()
+                .name(state.block())
+                .unwrap()
+                .to_owned()),
             Some("minecraft:stone".into())
         );
         assert_eq!(
-            below.map(|state| DecodeMeta.metadata().name(state.block()).unwrap().to_owned()),
+            below.map(|state| DecodeMeta
+                .metadata()
+                .name(state.block())
+                .unwrap()
+                .to_owned()),
             Some("minecraft:dirt".into())
         );
         let mut random_a = mod_api::LegacyRandomSource::new(7);
@@ -658,11 +671,7 @@ impl FeaturesRegistrar for PartRegistrar {
                 return;
             }
         };
-        if self
-            .block_state_provider_types
-            .iter()
-            .any(|t| *t.id == *id)
-        {
+        if self.block_state_provider_types.iter().any(|t| *t.id == *id) {
             self.refused.push(format!(
                 "{} registered block state provider type {id} twice",
                 self.mod_id
