@@ -6,10 +6,13 @@ fn creative_scrollbar_cursor(
     can_scroll: bool,
     scrolling: bool,
 ) -> Option<sunrise_client::widgets::Cursor> {
-    (over && can_scroll).then_some(if scrolling {
-        sunrise_client::widgets::Cursor::ResizeNs
+    use sunrise_client::widgets::Cursor;
+    over.then_some(if !can_scroll {
+        Cursor::NotAllowed
+    } else if scrolling {
+        Cursor::ResizeNs
     } else {
-        sunrise_client::widgets::Cursor::PointingHand
+        Cursor::PointingHand
     })
 }
 
@@ -733,7 +736,11 @@ mod page_arrow_tests {
             Some(Cursor::ResizeNs)
         );
         assert_eq!(creative_scrollbar_cursor(false, true, false), None);
-        assert_eq!(creative_scrollbar_cursor(true, false, false), None);
+        assert_eq!(
+            creative_scrollbar_cursor(true, false, false),
+            Some(Cursor::NotAllowed)
+        );
+        assert_eq!(creative_scrollbar_cursor(false, false, false), None);
     }
 
     #[test]
