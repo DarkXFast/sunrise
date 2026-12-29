@@ -1013,6 +1013,9 @@ mod enchantment_predicate_tests;
 mod equipment_slot_access_tests;
 
 #[cfg(test)]
+mod registered_component_predicate_tests;
+
+#[cfg(test)]
 mod vehicle_slot_tests;
 
 use sunrise_gameplay_common::game::tables::GameItems as _;
