@@ -289,6 +289,8 @@ pub mod item_snapshot;
 pub mod level_data;
 #[path = "game/runtime/memory_common.rs"]
 pub mod memory_common;
+#[path = "game/modding/native_block_state_providers.rs"]
+pub mod native_block_state_providers;
 #[path = "game/modding/native_chunk_snapshot.rs"]
 pub mod native_chunk_snapshot;
 #[path = "game/modding/native_datapack_values_common.rs"]
