@@ -562,7 +562,7 @@ impl OpenTransactions {
         &mut self,
         key: LevelKey,
         world: &World,
-        hoppers: &HashMap<Pos, HopperState>,
+        hoppers: &FxHashMap<Pos, HopperState>,
         holder: Holder,
     ) {
         if matches!(holder, Holder::BlockEntity(_)) {
@@ -1017,7 +1017,7 @@ pub struct Kept {
 impl Kept {
     pub fn capture(
         world: &sunrise_level::world::World,
-        hoppers: &HashMap<Pos, HopperState>,
+        hoppers: &FxHashMap<Pos, HopperState>,
         pos: Pos,
     ) -> Self {
         let entity = world.block_entities.get(&pos);

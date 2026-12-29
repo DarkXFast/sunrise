@@ -577,6 +577,11 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1<'_>"
 
+[host.client."ItemsHost::food_properties"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1<'_>"
+
 [host.client."ItemsHost::item_compost_chance"]
 borrow = "shared"
 kind = "shared_trait"
@@ -1958,6 +1963,11 @@ kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1<'_>"
 
 [host.server."ItemsHost::jukebox_song"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1<'_>"
+
+[host.server."ItemsHost::food_properties"]
 borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1<'_>"
@@ -3599,6 +3609,7 @@ client = [
     "EntityStanceBackend::entity_is_sprinting",
     "EntityStanceBackend::entity_spectator",
     "ItemParticlesClientHost::item_particle_options",
+    "ItemsBackend::fluid_resource_tooltip",
     "ItemsBackend::item_resource_tooltip",
     "LevelChunksBackend::level_visit_surface_heights",
     "LevelCollisionBackend::level_visit_block_shape",
@@ -3642,6 +3653,7 @@ client = [
     "RecipesHost::known_recipes",
     "RecipesHost::recipe_book_category",
     "ScreensClientHost::close_screen",
+    "ScreensClientHost::current_screen_instance",
     "ScreensClientHost::mod_screen_close",
     "ScreensClientHost::mod_screen_open",
     "ScreensClientHost::mod_screen_open_child",
@@ -4285,6 +4297,7 @@ server = [
     "PlayerInventoryBackend::player_ender_chest",
     "PlayerInventoryBackendMut::player_drop_stack",
     "PlayerInventoryBackendMut::player_give_stack",
+    "PlayerInventoryBackendMut::player_place_item_back",
     "PlayerInventoryBackendMut::player_set_ender_chest_slot",
     "PlayerInventoryBackendMut::player_set_inventory_slot",
     "PlayerInventoryBackendMut::player_set_selected_slot",
@@ -4351,6 +4364,7 @@ server = [
     "PlayerSleepBackendMut::player_set_sleep_ignored",
     "PlayerSleepBackendMut::player_set_sleep_timer",
     "PlayerWorldBackend::player_respawn_config",
+    "PlayerWorldBackendMut::player_anger_nearby_piglins",
     "PlayerWorldBackendMut::player_respawn",
     "PlayerWorldBackendMut::player_respawn_target",
     "PlayerWorldBackendMut::player_set_chunk_areas",
