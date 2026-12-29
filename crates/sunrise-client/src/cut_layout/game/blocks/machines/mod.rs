@@ -193,7 +193,7 @@ pub(crate) mod brewing_fuel_transfer_tests {
                         &stand,
                         4,
                         fuel,
-                        sunrise_gameplay_common::game::machine_containers::PlacementQuery::Offer(&mut sunrise_gameplay_common::game::machine_containers::PlacementAttempt::default()),
+                        sunrise_gameplay_common::game::machine_containers::PlacementQuery::Offer(&mut sunrise_gameplay_common::game::machine_containers::PlacementAttempt::new(None)),
                     ),
                     accepted
                 );

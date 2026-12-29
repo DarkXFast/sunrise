@@ -16,6 +16,8 @@ use sunrise_gameplay_common::game::spill_common as spill;
 mod can_take_item_through_face_tests;
 pub mod cauldron_contents;
 pub(in crate::game) mod crafter;
+#[cfg(test)]
+mod hopper_item_catch_tests;
 pub(in crate::game) mod native_energy;
 pub(in crate::game) mod native_fluids;
 pub(in crate::game) mod native_items;
@@ -32,6 +34,7 @@ use sunrise_level::containers::ModContainer;
 use sunrise_level::containers::{BlockEntity, HOPPER_SLOTS};
 use sunrise_sim::save;
 use sunrise_sim::store::{
+    base::BaseFlags,
     entity_store::{EntityStore, FamilyBody},
     key::EntityKey,
     occupant::ServerOccupant,
@@ -264,7 +267,7 @@ impl ServerGame<'_> {
                 &view,
                 slot,
                 stack,
-                PlacementQuery::Offer(&mut PlacementAttempt::default()),
+                PlacementQuery::Offer(&mut PlacementAttempt::new(None)),
             )
     }
     pub fn slot_mut_at<'a>(
@@ -569,7 +572,7 @@ impl ServerGame<'_> {
                 face == Some(Direction::Up),
             );
         }
-        let mut attempt = PlacementAttempt::default();
+        let mut attempt = PlacementAttempt::new(face);
         let mut rest = Some(stack);
         for slot in view.slots_to_add_iter(face) {
             let Some(stack) = rest.take() else { break };
@@ -939,6 +942,8 @@ impl ServerGame<'_> {
     /// tick: an item whose box meets the hopper's bowl (`Hopper.INSIDE`) and
     /// its suck area runs `tryMoveItems` with that item as the pickup, in the
     /// entity phase, before the hopper's own tick counts its cooldown down.
+    /// An item whose tick ran with `noPhysics` (its box met a collision shape)
+    /// is not affected by blocks; `suckInItems` can still take it.
     pub(in crate::game::server_side) fn hoppers_catch_items(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -962,6 +967,10 @@ impl ServerGame<'_> {
             ) else {
                 continue;
             };
+            // `checkInsideBlocks` runs in the item's own tick, and only if `Entity.isAffectedByBlocks`.
+            if base.tick_count == 0 || base.flags.contains(BaseFlags::NO_PHYSICS) {
+                continue;
+            }
             // `ItemEntity.tick` moves 1 of 4 ticks at rest, and `checkInsideBlocks` follows a move.
             let moved = base.position() != item.previous
                 || base
@@ -1188,9 +1197,11 @@ impl ServerGame<'_> {
     }
     /// `HopperBlockEntity.ejectItems`: one root attempt across source slots, restoring each
     /// refused slot directly. Only the caller's final cooldown mark changes the hopper.
+    /// The part is told the `tickedGameTime` of the hopper at `pos`, as `tryMoveInItem` reads it.
     pub(in crate::game::server_side) fn eject_into_part(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
         hopper: &View,
         part: &Capability<dyn ResourceHandler<ItemResource>>,
         at: [i32; 3],
@@ -1205,6 +1216,7 @@ impl ServerGame<'_> {
             return false;
         }
         let from = self.container_world_pos(lp, hopper);
+        let ticked = lp.lv.hoppers.get(&pos).copied().unwrap_or_default().ticked;
         self.storage_transaction(lp, |game, lp, tx| {
             use sunrise_gameplay_common::game::api_values::TryIntoApi;
             for slot in 0..hopper.len() {
@@ -1226,7 +1238,7 @@ impl ServerGame<'_> {
                     continue;
                 };
                 let went = part
-                    .insert(
+                    .insert_from_hopper(
                         &mut crate::game::server_side::ServerAt {
                             g: &mut *game,
                             lp: &mut *lp,
@@ -1234,6 +1246,7 @@ impl ServerGame<'_> {
                         tx,
                         &resource,
                         1,
+                        ticked,
                     )
                     .map_err(|_| ())?;
                 if went == 1 {
@@ -1298,7 +1311,7 @@ impl ServerGame<'_> {
                 if came != 1 {
                     return Err(());
                 }
-                let mut attempt = PlacementAttempt::default();
+                let mut attempt = PlacementAttempt::new(None);
                 let mut rest = one;
                 for target in 0..hopper.len() {
                     match game.try_move_in_item(
@@ -1344,7 +1357,7 @@ impl ServerGame<'_> {
         if let Some(part) = self.item_part_at(lp, front, face) {
             let at = [front.0, front.1, front.2];
             self.native_hopper_inventory_search(lp, [pos.0, pos.1, pos.2], Some(at), None);
-            return self.eject_into_part(lp, hopper, &part, at);
+            return self.eject_into_part(lp, pos, hopper, &part, at);
         }
         if let Some(target) = self.containers(lp).hopper_insertion_view(front) {
             self.native_hopper_inventory_search(
@@ -1381,7 +1394,7 @@ impl ServerGame<'_> {
                     None,
                     Some(entity.id().get()),
                 );
-                self.eject_into_part(lp, hopper, &part, [front.0, front.1, front.2])
+                self.eject_into_part(lp, pos, hopper, &part, [front.0, front.1, front.2])
             }
         }
     }

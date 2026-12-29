@@ -407,6 +407,10 @@ impl crate::game::ServerGame<'_> {
         let Slot::Block(p, i) = s else {
             return true;
         };
+        // `Container.canPlaceItem`: a pot takes anything.
+        if self.is_decorated_pot(lp, *p) {
+            return true;
+        }
         let air = ItemStack {
             item: "minecraft:air".into(),
             count: 0,
@@ -423,7 +427,10 @@ impl crate::game::ServerGame<'_> {
     ) -> Option<usize> {
         let world = &lp.common.lv.world;
         let state = world.block(p[0], p[1], p[2]);
-        let size = match world.block_entities.get(&(p[0], p[1], p[2]))? {
+        let Some(entity) = world.block_entities.get(&(p[0], p[1], p[2])) else {
+            return self.is_decorated_pot(lp, p).then_some(1);
+        };
+        let size = match entity {
             BlockEntity::Mod(_) => world
                 .block_entities
                 .mod_container(state.0)
