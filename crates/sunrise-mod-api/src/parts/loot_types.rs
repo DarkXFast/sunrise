@@ -10,16 +10,6 @@ const BUILTIN_NEOFORGE_LOOT_CONDITIONS: &[&str] = &[
     "neoforge:can_item_perform_ability",
 ];
 
-/// Vanilla slot source types. Used when the startup snapshot omits `minecraft:slot_source_type`.
-const BUILTIN_SLOT_SOURCE_TYPES: &[&str] = &[
-    "minecraft:group",
-    "minecraft:filtered",
-    "minecraft:limit_slots",
-    "minecraft:slot_range",
-    "minecraft:contents",
-    "minecraft:empty",
-];
-
 impl PartRegistrar {
     fn loot_type_id(&mut self, id: &crate::Identifier, condition: bool) -> Option<String> {
         let id = id.to_string();
@@ -59,7 +49,7 @@ impl PartRegistrar {
 
     fn slot_source_type_id(&mut self, id: &crate::Identifier) -> Option<String> {
         let id = id.to_string();
-        let builtin = BUILTIN_SLOT_SOURCE_TYPES.contains(&id.as_str())
+        let builtin = id.starts_with("minecraft:")
             || self.has_builtin_entry("minecraft:slot_source_type", &id);
         if builtin {
             self.refused.push(format!(

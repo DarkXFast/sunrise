@@ -140,11 +140,7 @@ fn slot_source_type_ids_accept_explicit_namespaces_refuse_builtins_and_duplicate
         r.register_slot_source_type(&id, Codec);
         r.register_slot_source_type(&id, Codec);
         r.register_slot_source_type(&crate::Identifier::parse("other:entry").unwrap(), Codec);
-        r.register_slot_source_type(
-            &crate::Identifier::parse("minecraft:custom_slot").unwrap(),
-            Codec,
-        );
-        assert_eq!(registrar.slot_source_types.len(), 3);
+        assert_eq!(registrar.slot_source_types.len(), 2);
         assert_eq!(registrar.slot_source_types[1].id, "other:entry");
         assert_eq!(registrar.refused.len(), 1);
         assert!(
@@ -157,14 +153,18 @@ fn slot_source_type_ids_accept_explicit_namespaces_refuse_builtins_and_duplicate
             Codec,
         );
         rollback(&mut registrar);
-        assert_eq!(registrar.slot_source_types.len(), 3);
+        assert_eq!(registrar.slot_source_types.len(), 2);
 
         let mut builtins = PartRegistrar::new("example");
         let r = &mut builtins as &mut dyn crate::Registrar;
         r.register_slot_source_type(&crate::Identifier::parse("minecraft:empty").unwrap(), Codec);
         r.register_slot_source_type(&crate::Identifier::parse("minecraft:group").unwrap(), Codec);
+        r.register_slot_source_type(
+            &crate::Identifier::parse("minecraft:custom_slot").unwrap(),
+            Codec,
+        );
         assert!(builtins.slot_source_types.is_empty());
-        assert_eq!(builtins.refused.len(), 2);
+        assert_eq!(builtins.refused.len(), 3);
         assert!(
             builtins
                 .refused

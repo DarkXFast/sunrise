@@ -220,11 +220,19 @@ fn slot_copy(stack: ItemStack) -> Result<RegisteredSlotCopy, LootError> {
             stack.damage()
         ))
     })?;
+    let mut components = stack.components().map(|patch| patch.as_nbt().clone());
+    if stack.damage_component() == Some(0) {
+        // An explicit zero overrides the item's own damage; a plain 0 inherits it.
+        components.get_or_insert_default().insert(
+            sunrise_core::nbt::JavaString::from("minecraft:damage"),
+            sunrise_core::nbt::Tag::Int(0),
+        );
+    }
     Ok(RegisteredSlotCopy {
         item: item.to_owned(),
         count,
         damage,
-        components: stack.components().map(|patch| patch.as_nbt().clone()),
+        components,
     })
 }
 
@@ -1633,6 +1641,29 @@ mod slot_source_bridge_tests {
                     .any(|(id, _)| id == "minecraft:custom_data"),
                 "{:?}",
                 sunrise_world::loot::LootStackAccess::components(&candidate)
+            );
+        });
+    }
+
+    #[test]
+    fn a_slot_copy_keeps_an_explicit_zero_damage() {
+        with_network(|| {
+            let key = mod_api::__private::item_key("minecraft:stick").unwrap();
+            let plain = super::slot_copy(ItemStack::new(key, 1).unwrap()).unwrap();
+            assert_eq!(plain.components, None);
+            let mut stack = ItemStack::new(key, 1).unwrap();
+            stack
+                .set_components(sunrise_core::nbt::Compound::from([(
+                    "minecraft:damage".into(),
+                    sunrise_core::nbt::Tag::Int(0),
+                )]))
+                .unwrap();
+            let copy = super::slot_copy(stack).unwrap();
+            assert_eq!(
+                copy.components
+                    .as_ref()
+                    .and_then(|patch| patch.get_str("minecraft:damage")),
+                Some(&sunrise_core::nbt::Tag::Int(0))
             );
         });
     }
