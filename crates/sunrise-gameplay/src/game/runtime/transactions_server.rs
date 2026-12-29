@@ -240,7 +240,7 @@ fn apply_body_rows(
     if let Some(kept) = rows.effects
         && let Some(mob) = mob_mut(level, id, false)
     {
-        mob.restore_effects_snapshot(kept.active);
+        mob.restore_effects_snapshot(kept.active, kept.revision);
         mob.extra.effect_chains = kept.chains;
         mob.extra.ambient_effects = kept.ambient;
         mob.extra.hidden_effects = kept.hidden;
@@ -1544,6 +1544,7 @@ impl crate::game::ServerGame<'_> {
                 .entry(id)
                 .or_insert_with(|| KeptMobEffects {
                     active: mob.extra.effects.clone(),
+                    revision: mob.effects_revision(),
                     chains: mob.extra.effect_chains.clone(),
                     ambient: mob.extra.ambient_effects.clone(),
                     hidden: mob.extra.hidden_effects.clone(),

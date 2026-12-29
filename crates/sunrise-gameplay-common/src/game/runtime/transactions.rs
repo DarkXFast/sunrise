@@ -1139,6 +1139,7 @@ pub struct KeptMobHealth {
 
 pub struct KeptMobEffects {
     pub active: Vec<StoredEffect>,
+    pub revision: u64,
     pub chains: Vec<EffectInstance>,
     pub ambient: Vec<&'static str>,
     pub hidden: Vec<&'static str>,

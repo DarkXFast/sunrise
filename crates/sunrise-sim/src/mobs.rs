@@ -5413,19 +5413,15 @@ impl Mob {
         });
         self.effects_dirty = true;
     }
-    /// Restores a rolled-back effects snapshot, bumping the revision only on structural diffs.
-    pub fn restore_effects_snapshot(&mut self, active: Vec<StoredEffect>) {
-        let structural = self.extra.effects.len() != active.len()
-            || self
-                .extra
-                .effects
-                .iter()
-                .zip(&active)
-                .any(|(a, b)| a.id != b.id || a.pass_slot != b.pass_slot);
+    /// Counts structural edits of the effect list; `tickEffects` stops when it moved.
+    pub fn effects_revision(&self) -> u64 {
+        self.extra.effects_revision
+    }
+    /// Restores a rolled-back effect list and the revision taken with it: an aborted edit never
+    /// happened, so an effect pass running around it goes on.
+    pub fn restore_effects_snapshot(&mut self, active: Vec<StoredEffect>, revision: u64) {
         self.extra.effects = active;
-        if structural {
-            self.extra.effects_revision += 1;
-        }
+        self.extra.effects_revision = revision;
     }
     /// `LivingEntity.addEffect` of a `MobEffectInstance` with its flags: the effect as
     /// `add_effect` has it, and `MobEffectInstance.update`'s rules for the flags of one already

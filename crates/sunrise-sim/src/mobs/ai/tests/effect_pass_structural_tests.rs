@@ -192,15 +192,37 @@ fn rolling_back_an_in_place_effect_update_does_not_end_the_pass() {
     run_pass(&mut m, &mut base, &mut synced, &mut |m, _, synced| {
         if !rolled_back {
             rolled_back = true;
-            let snapshot = m.extra.effects.clone();
+            let (snapshot, revision) = (m.extra.effects.clone(), m.effects_revision());
             m.add_effect(synced, "minecraft:speed", 10, 1);
-            m.restore_effects_snapshot(snapshot);
+            m.restore_effects_snapshot(snapshot, revision);
         }
     });
     assert_eq!(
         durations(&m),
         [("minecraft:speed", 9, 0), ("minecraft:slowness", 9, 0)],
         "restoring an aborted in-place refresh does not invalidate the pass"
+    );
+}
+
+#[test]
+fn rolling_back_an_added_effect_does_not_end_the_pass() {
+    let (mut m, mut base, mut synced) = mob();
+    m.add_effect(&mut synced, "minecraft:speed", 10, 0);
+    m.add_effect(&mut synced, "minecraft:slowness", 10, 0);
+    let mut rolled_back = false;
+    run_pass(&mut m, &mut base, &mut synced, &mut |m, _, synced| {
+        if !rolled_back {
+            rolled_back = true;
+            let (snapshot, revision) = (m.extra.effects.clone(), m.effects_revision());
+            m.add_effect(synced, "minecraft:regeneration", 10, 0);
+            assert_ne!(m.effects_revision(), revision);
+            m.restore_effects_snapshot(snapshot, revision);
+        }
+    });
+    assert_eq!(
+        durations(&m),
+        [("minecraft:speed", 9, 0), ("minecraft:slowness", 9, 0)],
+        "an aborted structural edit does not invalidate the pass"
     );
 }
 
