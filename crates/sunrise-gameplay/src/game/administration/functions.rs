@@ -15,7 +15,10 @@ use sunrise_game_data::{
 };
 use sunrise_gameplay_common::game::Dim;
 pub use sunrise_gameplay_common::game::function_pack_stack::PackStack;
-use sunrise_level::datapack::{self, DataPack, DataPacks, DataStore, Function};
+use sunrise_level::datapack::{
+    self, DataPack, DataPacks, DataStore, Function, IncompleteDiscovery, PackSelectionError,
+    SavedSelection,
+};
 use sunrise_sim::save::root::RelPath;
 
 fn rel_path(rel: &str) -> RelPath {
@@ -37,6 +40,8 @@ pub struct FnState {
     pub data: Arc<DataPacks>,
     /// Enabled pack ids, in load order (later overrides earlier).
     pub enabled: Vec<String>,
+    /// Why `packs` and `enabled` may miss saved packs: while any is held, nothing is saved.
+    selection_errors: Vec<PackSelectionError>,
     pub loaded: bool,
     /// Run the `minecraft:load` tag on the next tick.
     load_pending: bool,
@@ -95,18 +100,67 @@ pub fn pack_stack(
     enabled_features: &[String],
     additional: &[Arc<DataPack>],
 ) -> PackStack {
-    let packs = sunrise_gameplay_common::game::pack_discovery::data_repository(
-        world_dir, resources, additional,
-    );
-    let enabled = datapack::enabled_ids(world_dir, &packs, enabled_features);
-    PackStack::new(
+    world_pack_stack(
+        world_dir,
+        resources,
         builtin_source,
         content_source,
-        vanilla_disabled,
-        packs,
-        enabled,
+        Some(&SavedSelection::of(
+            std::iter::empty(),
+            &[],
+            vanilla_disabled,
+        )),
         enabled_features,
+        additional,
     )
+    .stack
+}
+
+/// A world's pack stack, with what could not be read of its packs and saved selection.
+struct WorldPackStack {
+    stack: PackStack,
+    vanilla_disabled: bool,
+    errors: Vec<PackSelectionError>,
+}
+
+/// [`pack_stack`] over `running`, the open world's live selection: it says whether `vanilla` is
+/// on, and stands in for a saved selection that cannot be read. An opening world has none.
+fn world_pack_stack(
+    world_dir: &std::path::Path,
+    resources: &std::path::Path,
+    builtin_source: &sunrise_assets::resource_source::ResourceSource,
+    content_source: &sunrise_assets::resource_source::ResourceSource,
+    running: Option<&SavedSelection>,
+    enabled_features: &[String],
+    additional: &[Arc<DataPack>],
+) -> WorldPackStack {
+    let (packs, mut errors) = match sunrise_gameplay_common::game::pack_discovery::data_repository(
+        world_dir, resources, additional,
+    ) {
+        Ok(packs) => (packs, Vec::new()),
+        Err(incomplete) => (incomplete.packs, incomplete.errors),
+    };
+    let saved = SavedSelection::read(world_dir).unwrap_or_else(|error| {
+        errors.push(error);
+        running.cloned().unwrap_or_default()
+    });
+    for error in &errors {
+        log::warn!("Sunrise: {error}");
+    }
+    let vanilla_disabled = running.unwrap_or(&saved).vanilla_disabled();
+    let enabled = datapack::select_enabled(&saved, &packs, enabled_features);
+    WorldPackStack {
+        stack: PackStack::new(
+            builtin_source,
+            content_source,
+            vanilla_disabled,
+            packs,
+            enabled,
+            enabled_features,
+        ),
+        vanilla_disabled,
+        errors,
+    }
 }
 
 /// Build the Create World stack from the temporary datapacks folder and the resources root.
@@ -122,7 +176,8 @@ pub(in crate::game) fn creation_stack(
         pack_dir.unwrap_or(std::path::Path::new("")),
         resources,
         additional,
-    );
+    )
+    .unwrap_or_else(IncompleteDiscovery::warn_and_take_packs);
     let enabled = selected
         .iter()
         .filter(|id| packs.iter().any(|pack| &pack.id == *id))
@@ -148,6 +203,15 @@ pub(in crate::game) fn overlay_files(data: &DataPacks) -> OverlayFiles {
 }
 
 impl FnState {
+    /// The live selection over the repository as last scanned.
+    fn selection(&self, vanilla_disabled: bool) -> SavedSelection {
+        SavedSelection::of(
+            self.packs.iter().map(|pack| pack.id.as_str()),
+            &self.enabled,
+            vanilla_disabled,
+        )
+    }
+
     pub(in crate::game) fn enabled_packs(&self) -> impl DoubleEndedIterator<Item = &DataPack> {
         self.enabled.iter().filter_map(|id| {
             self.packs
@@ -275,25 +339,28 @@ impl crate::game::ServerGame<'_> {
         // An opening world's state is the server's only once its level is known to fit.
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
+        let running = (!opening_world).then(|| {
+            self.server
+                .fns
+                .0
+                .selection(self.server.cmds.0.vanilla_disabled)
+        });
         let discover = |world_dir: &std::path::Path| {
-            let vanilla_disabled = if opening_world {
-                // `DataPackConfig` keeps `vanilla` in Disabled across opens.
-                datapack::vanilla_disabled(world_dir)
-            } else {
-                self.server.cmds.0.vanilla_disabled
-            };
-            let stack = pack_stack(
+            world_pack_stack(
                 world_dir,
                 &resources,
                 data,
                 &changes,
-                vanilla_disabled,
+                running.as_ref(),
                 enabled_features,
                 &additional,
-            );
-            (vanilla_disabled, stack)
+            )
         };
-        let (vanilla_disabled, stack) = match opening.as_deref() {
+        let WorldPackStack {
+            stack,
+            vanilla_disabled,
+            errors: selection_errors,
+        } = match opening.as_deref() {
             Some(world) => discover(&world.save_root),
             None => self.with_pack_world_dir(discover),
         };
@@ -394,6 +461,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.server.fns.0.packs = stack.packs.clone();
         self.server.fns.0.enabled = stack.enabled.clone();
+        self.server.fns.0.selection_errors = selection_errors;
         self.common.pack.additional_data = additional.into();
         self.server.fns.0.loaded = true;
         self.server.fns.0.load_pending = true;
@@ -510,7 +578,14 @@ impl crate::game::ServerGame<'_> {
         self.server.fns.0.store = store;
         self.sync_function_registries();
     }
+    /// Saves the selection, unless what is on disk could not be read: saving would then drop it.
     pub fn save_datapack_settings(&self) {
+        if !self.server.fns.0.selection_errors.is_empty() {
+            for error in &self.server.fns.0.selection_errors {
+                log::warn!("Sunrise: datapacks.json is not rewritten: {error}");
+            }
+            return;
+        }
         let json = datapack::selection_json(
             self.server.fns.0.packs.iter().map(|p| p.id.as_str()),
             &self.server.fns.0.enabled,
@@ -519,7 +594,9 @@ impl crate::game::ServerGame<'_> {
         let Ok(root) = self.server.session.root() else {
             return;
         };
-        let _ = root.write_bytes_atomic(&rel_path("datapacks.json"), json.as_bytes());
+        if let Err(error) = root.write_bytes_atomic(&rel_path("datapacks.json"), json.as_bytes()) {
+            log::warn!("Sunrise: datapacks.json is not saved: {error}");
+        }
     }
     pub fn sync_function_registries(&mut self) {
         self.sync_schedule_registry();
@@ -1495,7 +1572,8 @@ impl crate::game::ServerGame<'_> {
             .unwrap_or_default()
     }
 
-    /// Rescan the repository, retaining the selection of packs still present.
+    /// Rescan the repository, retaining the selection of packs still present. A scan that could
+    /// not read everything changes nothing.
     fn reload_pack_repository(&mut self) {
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
@@ -1506,6 +1584,15 @@ impl crate::game::ServerGame<'_> {
                 &additional,
             )
         });
+        let packs = match packs {
+            Ok(packs) => packs,
+            Err(incomplete) => {
+                for error in &incomplete.errors {
+                    log::warn!("Sunrise: the known data packs are kept: {error}");
+                }
+                return;
+            }
+        };
         self.server.fns.0.packs = packs.into_iter().map(Arc::new).collect();
         self.server.fns.0.enabled = datapack::selected_ids(
             self.server.fns.0.packs.iter().map(Arc::as_ref),
@@ -1729,13 +1816,16 @@ impl crate::game::ServerGame<'_> {
         // (`ServerFunctionManager` keeps its queue over a pack change).
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
-        let mut stack = self.with_pack_world_dir(|world_dir| {
-            pack_stack(
+        let running = self.server.fns.0.selection(vanilla_disabled);
+        let WorldPackStack {
+            mut stack, errors, ..
+        } = self.with_pack_world_dir(|world_dir| {
+            world_pack_stack(
                 world_dir,
                 &self.common.options.resources,
                 &self.common.pack.data_source,
                 &self.common.pack.data_changes,
-                vanilla_disabled,
+                Some(&running),
                 &self.common.level.enabled_features,
                 &additional,
             )
@@ -1759,6 +1849,8 @@ impl crate::game::ServerGame<'_> {
         self.server.fns.0.packs = stack.packs.clone();
         self.server.fns.0.enabled = stack.enabled.clone();
         self.server.cmds.0.vanilla_disabled = vanilla_disabled;
+        // The live selection came from the last load, so its errors stand until a reload reads all.
+        self.server.fns.0.selection_errors.extend(errors);
         self.common.pack.additional_data = additional.into();
         self.save_datapack_settings();
         self.server.fns.0.load_pending = true;
@@ -2097,6 +2189,56 @@ mod tests {
                 let enabled = &game.server.fns.0.enabled;
                 assert!(enabled.contains(&"file/gone".to_owned()));
                 assert!(!enabled.contains(&"file/kept".to_owned()));
+            });
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn reload_keeps_the_selection_when_the_pack_folder_cannot_be_listed() {
+        use crate::game::native_entity_refs::tests::with_game;
+        let root = datapack_world("datapack-unlisted", &["off", "on"]);
+        let file = root.join("datapacks.json");
+        let saved = r#"{"enabled":["file/on"],"disabled":["file/off"]}"#;
+        std::fs::write(&file, saved).unwrap();
+        let (folder, aside) = (root.join("datapacks"), root.join("aside"));
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                open_datapack_world(game, lp, &root);
+                let before = std::fs::read(&file).unwrap();
+                std::fs::rename(&folder, &aside).unwrap();
+                std::fs::write(&folder, "not a folder").unwrap();
+                game.run_command(lp, "datapack list");
+                assert_eq!(game.server.fns.0.enabled, ["file/on"]);
+                assert!(game.run_command(lp, "reload"));
+                assert_eq!(std::fs::read(&file).unwrap(), before);
+                std::fs::remove_file(&folder).unwrap();
+                std::fs::rename(&aside, &folder).unwrap();
+                assert!(game.run_command(lp, "reload"));
+                assert_eq!(game.server.fns.0.enabled, ["file/on"]);
+                assert!(saved_disabled(&root, "file/off"));
+            });
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn world_open_and_reload_keep_a_malformed_selection() {
+        use crate::game::native_entity_refs::tests::with_game;
+        let root = datapack_world("datapack-malformed", &["off", "on"]);
+        let file = root.join("datapacks.json");
+        let malformed = r#"{"enabled":["file/on"],"disabled":["file/off""#;
+        std::fs::write(&file, malformed).unwrap();
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                open_datapack_world(game, lp, &root);
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), malformed);
+                assert!(game.run_command(lp, "datapack disable \"file/off\""));
+                assert!(game.run_command(lp, "reload"));
+                assert_eq!(game.server.fns.0.enabled, ["file/on"]);
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), malformed);
             });
         });
         let _ = std::fs::remove_dir_all(root);
