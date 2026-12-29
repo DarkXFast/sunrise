@@ -17,6 +17,13 @@ impl GameLevel<'_> {
     pub fn drain_retired_mod_block_entities(&mut self) {
         while let Some(retired) = self.world.block_entities.next_retired_mod() {
             let Some(level) = self.api_level else {
+                log::warn!(
+                    "Sunrise: set_removed not told for {:?} at {}, {}, {}: the level has no mod API handle",
+                    retired.kind,
+                    retired.pos.0,
+                    retired.pos.1,
+                    retired.pos.2
+                );
                 continue;
             };
             let pos = BlockPos::new(retired.pos.0, retired.pos.1, retired.pos.2);

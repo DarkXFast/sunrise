@@ -13,7 +13,7 @@ pub trait Hooks {
     /// authoritative server: a block replaced by another one (with or without the update
     /// flag that suppresses `pre_remove_side_effects`), and an explicit
     /// `BlockEntityRef::remove` that leaves the block as it is. It does not fire when the
-    /// chunk unloads (that is `on_chunk_unloaded`), when the world closes, or when a
+    /// chunk unloads, where vanilla does call `setRemoved` (use `on_chunk_unloaded`), when the world closes, or when a
     /// transaction that removed it is rolled back. Retire what your mod keeps for the
     /// instance here.
     #[notes = r#"### When a block entity instance is removed
@@ -37,6 +37,10 @@ hears one notice. A removal inside a transaction is told at the root commit, onc
 instance back with no notice. Nothing is told for a chunk that unloads (`on_chunk_unloaded` keeps that moment for a
 copy that leaves the level with its chunk), for a level or world closing (`level_unload`, `server_stopping`,
 `server_stopped`), or for a vanilla block entity, which has no Parts.
+
+Chunk unload is the one difference from vanilla to plan for: `LevelChunk.clearAllBlockEntities` calls `setRemoved` on
+every block entity of the unloading chunk, and Sunrise does not fire `set_removed` there. A mod that relies on vanilla's
+call to drop per-instance state has to do it in `on_chunk_unloaded` as well.
 
 The host is the level's: it reads the level, lends its random stream and its attachments. Removing a mod block entity
 whose type has no Part subscribed costs one type check and calls nothing; another type's Part is not called."#]

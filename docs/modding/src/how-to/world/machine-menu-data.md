@@ -240,7 +240,9 @@ It is told once per instance, on the server, whether the write ran the block's `
 or suppressed them, and for an explicit removal that leaves the block alone. The departing instance's data
 and attachments are already gone, so retire from what you keep, and use `event.pos` rather than asking the
 level what stands there now. A removal inside a transaction is told when it commits, and not at all when
-it aborts; a chunk that unloads is told through `on_chunk_unloaded` instead
+it aborts. Vanilla also calls `setRemoved` on every block entity of an unloading chunk
+(`LevelChunk.clearAllBlockEntities`); Sunrise does not fire `set_removed` there, so retire what must go with
+the chunk in `on_chunk_unloaded` as well
 ([hook notes](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/set_removed.rs)).
 
 ## Client ticks: a machine's hum
