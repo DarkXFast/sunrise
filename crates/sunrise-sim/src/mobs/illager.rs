@@ -1,7 +1,7 @@
 //! Illagers outside raids: pillagers (crossbow charging and volleys) and
 //! vindicators (axes, Johnny), with `IllagerModel`'s arm poses.
 use super::{
-    Mob, MobEvent, MobSyncedRef, Species, Who,
+    Mob, MobEvent, MobSyncedRef, MobSyncedWork, Species, Who,
     anim::{Poses, State},
     goals::{
         Cx, Float, Goal, HurtByTarget, LOOK, LookAtPlayer, MOVE, MeleeAttack, NearestTarget, Prey,
@@ -493,6 +493,70 @@ impl CrossbowAttack {
             path_delay: 0,
         }
     }
+    /// The states before `READY_TO_ATTACK`: the charge is a use of the main hand's crossbow,
+    /// whatever the off hand holds, then the loaded crossbow waits out the attack delay.
+    fn load(
+        &mut self,
+        m: &mut Mob,
+        base: &EntityBase,
+        synced: &mut MobSyncedWork,
+        needs_to_move: bool,
+        events: &mut Vec<MobEvent>,
+    ) {
+        match self.state {
+            Crossbow::Uncharged => {
+                if !needs_to_move {
+                    self.state = Crossbow::Charging;
+                    m.extra.flag = true;
+                    m.extra.using_item = 1;
+                    synced.set_using_off_hand(false);
+                    let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
+                    events.push(MobEvent::Sound(
+                        "item.crossbow.loading_start",
+                        m.center(base).components(),
+                        1.0,
+                        pitch,
+                    ));
+                }
+            }
+            Crossbow::Charging => {
+                if !super::spear_use::is_using_item(m) {
+                    self.state = Crossbow::Uncharged;
+                    m.extra.flag = false;
+                    return;
+                }
+                // A mod may have set the use's ticks left to anything.
+                super::spear_use::count_use_tick(m);
+                if m.extra.using_item > charge_ticks(m) {
+                    m.extra.using_item = 0;
+                    m.extra.flag = false;
+                    self.state = Crossbow::Charged;
+                    let weapon = m
+                        .extra
+                        .main_hand_stack()
+                        .cloned()
+                        .unwrap_or_else(|| ItemStack::new("minecraft:crossbow", 1));
+                    set_crossbow_charged(m, true);
+                    // The attack delay is drawn before the sound's pitch, as before.
+                    self.attack_delay = 20 + m.random.next_int_bound(20).unwrap_or(0);
+                    let pitch = 1.0 / (m.random.next_float() * 0.5 + 1.0) + 0.2;
+                    events.push(MobEvent::CrossbowLoad {
+                        mob: base.id.get(),
+                        at: m.center(base).components(),
+                        pitch,
+                        weapon,
+                    });
+                }
+            }
+            Crossbow::Charged => {
+                self.attack_delay -= 1;
+                if self.attack_delay == 0 {
+                    self.state = Crossbow::Ready;
+                }
+            }
+            Crossbow::Ready => {}
+        }
+    }
 }
 /// The crossbow goal for other crossbow users (piglins).
 pub fn crossbow_goal(speed: f64, radius: f64) -> impl Goal {
@@ -607,63 +671,13 @@ impl Goal for CrossbowAttack {
             m.nav_stop();
         }
         m.look_at_speed([t.position.x, t.eye_y, t.position.z], 30.0, 30.0);
-        match self.state {
-            Crossbow::Uncharged => {
-                if !needs_to_move {
-                    self.state = Crossbow::Charging;
-                    m.extra.flag = true;
-                    m.extra.using_item = 1;
-                    cx.synced.set_using_off_hand(false);
-                    let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
-                    cx.events.push(MobEvent::Sound(
-                        "item.crossbow.loading_start",
-                        m.center(cx.base).components(),
-                        1.0,
-                        pitch,
-                    ));
-                }
+        if self.state == Crossbow::Ready {
+            if sees {
+                shoot_crossbow(m, who, cx);
+                self.state = Crossbow::Uncharged;
             }
-            Crossbow::Charging => {
-                if !super::spear_use::is_using_item(m) {
-                    self.state = Crossbow::Uncharged;
-                    m.extra.flag = false;
-                } else {
-                    // A mod may have set the use's ticks left to anything.
-                    super::spear_use::count_use_tick(m);
-                    if m.extra.using_item > charge_ticks(m) {
-                        m.extra.using_item = 0;
-                        m.extra.flag = false;
-                        self.state = Crossbow::Charged;
-                        let weapon = m
-                            .extra
-                            .main_hand_stack()
-                            .cloned()
-                            .unwrap_or_else(|| ItemStack::new("minecraft:crossbow", 1));
-                        set_crossbow_charged(m, true);
-                        // The attack delay is drawn before the sound's pitch, as before.
-                        self.attack_delay = 20 + m.random.next_int_bound(20).unwrap_or(0);
-                        let pitch = 1.0 / (m.random.next_float() * 0.5 + 1.0) + 0.2;
-                        cx.events.push(MobEvent::CrossbowLoad {
-                            mob: cx.base.id.get(),
-                            at: m.center(cx.base).components(),
-                            pitch,
-                            weapon,
-                        });
-                    }
-                }
-            }
-            Crossbow::Charged => {
-                self.attack_delay -= 1;
-                if self.attack_delay == 0 {
-                    self.state = Crossbow::Ready;
-                }
-            }
-            Crossbow::Ready => {
-                if sees {
-                    shoot_crossbow(m, who, cx);
-                    self.state = Crossbow::Uncharged;
-                }
-            }
+        } else {
+            self.load(m, cx.base, cx.synced, needs_to_move, cx.events);
         }
     }
 }
@@ -1479,3 +1493,6 @@ mod tests {
         assert!(ran, "vanilla data is missing");
     }
 }
+
+#[cfg(test)]
+mod piglin_crossbow_tests;

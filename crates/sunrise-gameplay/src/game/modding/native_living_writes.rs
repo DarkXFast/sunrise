@@ -304,9 +304,8 @@ impl crate::game::ServerGame<'_> {
     /// vanilla (`Minecraft.handleKeybinds`), so that use lasts until its next
     /// tick, which releases it; an item with no use of its own ends then too.
     /// A mob's use shows and its goals see it, but it never runs out: only
-    /// `release_using_item`, `stop_using_item` or a goal ends it. False for a piglin with
-    /// something in its off hand and a drinking witch, whose counter is their
-    /// own timer.
+    /// `release_using_item`, `stop_using_item` or a goal ends it. False for a
+    /// drinking witch, whose counter is its own timer.
     pub fn living_start_using_item(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1083,14 +1082,14 @@ pub(in crate::game) mod tests {
                     uses.lock().unwrap().on_stops.last(),
                     Some(&(Some(13), Hand::Main, 72_000))
                 );
-                // An admiring piglin and a drinking witch keep their own timers untouched.
+                // An admiring piglin uses nothing, and a drinking witch keeps its own timer.
                 let piglin = game.living(lp, game.entity(lp, 14).unwrap()).unwrap();
                 mob_at(lp, 14)
                     .extra
                     .set_slot_stack(OFFHAND, Some(ItemStack::new("minecraft:gold_ingot", 1)));
-                mob_at(lp, 14).extra.using_item = 20;
+                mob_at(lp, 14).extra.piglin.held_admire.set(20);
                 assert!(!game.living_stop_using_item(lp, piglin));
-                assert_eq!(mob_at(lp, 14).extra.using_item, 20);
+                assert_eq!(mob_at(lp, 14).extra.piglin.held_admire.left(), Some(20));
                 let witch = game.living(lp, game.entity(lp, 15).unwrap()).unwrap();
                 mob_at(lp, 15)
                     .extra
@@ -1229,15 +1228,16 @@ pub(in crate::game) mod tests {
                     mob_at(lp, 12).extra.set_slot_stack(slot, None);
                 }
 
-                // A piglin's off hand makes the counter its admiring timer.
+                // A piglin's admiring is a memory, apart from any use.
                 let gold = ItemStack::new("minecraft:gold_ingot", 1);
-                mob_at(lp, 13)
-                    .extra
-                    .set_slot_stack(OFFHAND, Some(gold.clone()));
-                mob_at(lp, 13).extra.set_slot_stack(MAINHAND, Some(gold));
-                assert!(!game.living_start_using_item(lp, piglin, Hand::Main));
-                assert_eq!(mob_at(lp, 13).extra.using_item, 0);
+                mob_at(lp, 13).extra.set_slot_stack(OFFHAND, Some(gold));
+                mob_at(lp, 13).extra.piglin.held_admire.set(20);
                 assert_eq!(game.living_item_use_remaining(lp, piglin), Some(0));
+                let bow = ItemStack::new("minecraft:bow", 1);
+                mob_at(lp, 13).extra.set_slot_stack(MAINHAND, Some(bow));
+                assert!(game.living_start_using_item(lp, piglin, Hand::Main));
+                assert_eq!(game.living_item_use_remaining(lp, piglin), Some(72_000));
+                assert_eq!(mob_at(lp, 13).extra.piglin.held_admire.left(), Some(20));
 
                 // A witch's drink is its own timer: no use to read, end or replace.
                 let witch = game.living(lp, game.entity(lp, 14).unwrap()).unwrap();

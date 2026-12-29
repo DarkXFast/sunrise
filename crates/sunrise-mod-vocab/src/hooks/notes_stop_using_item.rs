@@ -10,6 +10,6 @@ pub trait Notes {
   the target player's level. It refuses when that level is unavailable, on partial hosts, when the target is dead, and
   for a suspended outer player in a nested turn.
 - A mob's goals see the stop: a charging crossbow resets to uncharged and a wandering trader clears its held drink.
-  A piglin with something in its off hand and a drinking witch have no use to stop."#]
+  Admiring gold and a witch's drink are no use to stop."#]
     fn stop_using_item();
 }

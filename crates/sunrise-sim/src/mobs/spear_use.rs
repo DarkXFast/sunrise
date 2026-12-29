@@ -22,18 +22,12 @@ pub fn main_hand_kinetic(m: &Mob) -> Option<Kinetic> {
 }
 
 /// Whether `using_item` is a timer that vanilla keeps apart from a use: a
-/// piglin with something in its off hand admires it (a memory), and a witch
-/// drinks (`Witch.usingTime`, its own `DATA_USING_ITEM`).
+/// witch's drink (`Witch.usingTime`, its own `DATA_USING_ITEM`).
 pub fn counts_own_timer(m: &Mob) -> bool {
-    match m.species() {
-        Species::Piglin => m.extra.off_hand_id().is_some(),
-        Species::Witch => m.extra.flag,
-        _ => false,
-    }
+    m.species() == Species::Witch && m.extra.flag
 }
 
-/// `LivingEntity.isUsingItem`, which an admiring piglin and a drinking witch
-/// are not.
+/// `LivingEntity.isUsingItem`, which a drinking witch is not.
 pub fn is_using_item(m: &Mob) -> bool {
     m.extra.using_item > 0 && !counts_own_timer(m)
 }

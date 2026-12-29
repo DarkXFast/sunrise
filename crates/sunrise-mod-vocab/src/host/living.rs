@@ -241,8 +241,8 @@ pub trait LivingBackend {
     fn living_owner(&self, living: LivingRef) -> Option<u128>;
     /// Side: server.
     /// `LivingEntity.getUseItemRemainingTicks`: the ticks left of the item a
-    /// player or a mob uses, 0 when it uses none (a piglin admiring gold and
-    /// a drinking witch use none: their counter is their own timer). A mob's
+    /// player or a mob uses, 0 when it uses none (a drinking witch uses
+    /// none: its counter is its own timer). A mob's
     /// is the item's use duration less the ticks its use counter has run.
     /// None for armor stands and the dragon, and for a stale handle.
     fn living_item_use_remaining(&self, living: LivingRef) -> Option<i32>;
@@ -678,9 +678,8 @@ pub trait LivingBackendMut {
     /// vanilla (`Minecraft.handleKeybinds`), so that use lasts until its next
     /// tick, which releases it; an item with no use of its own ends then too.
     /// A mob's use shows and its goals see it, but it never runs out: only
-    /// `release_using_item` or a goal ends it. False for a piglin with
-    /// something in its off hand and a drinking witch, whose counter is their
-    /// own timer.
+    /// `release_using_item` or a goal ends it. False for a
+    /// drinking witch, whose counter is its own timer.
     fn living_start_using_item(&mut self, living: LivingRef, hand: Hand) -> bool;
     /// Side: server.
     /// `LivingEntity.releaseUsingItem`: lets go of the item in use as the use
