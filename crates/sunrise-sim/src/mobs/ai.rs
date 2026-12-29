@@ -1726,6 +1726,10 @@ fn ai_and_finish_tick_at(
         if m.species() == Species::Endermite {
             super::hostile::endermite_lifetime(m, synced);
         }
+        // An enderman's own step comes before what every living mob does.
+        if m.species() == Species::Enderman {
+            super::tame::update_persistent_anger(m, base, synced.read(), w);
+        }
         // AbstractHorse.aiStep (it overrides LivingEntity.aiStep, which NoAI doesn't skip) and AbstractHorse.tick: a NoAI horse still swishes its tail before super.aiStep, then heals, grazes and runs its stand counter and animations.
         let horse = super::equine::is_equine(m.species())
             && !super::camel::is_camel(m.species())
@@ -2041,8 +2045,12 @@ fn continue_ai_tail(
                         aquatic::no_ai_step(m, base, synced, w, events);
                     }
                     super::cube::no_ai_tick(m, base, synced.read(), w, events);
-                    if m.species() == Species::IronGolem {
-                        super::golem::iron_ai_step(m, base, synced.read(), w);
+                    // A bee and a zombified piglin only grow angry with AI.
+                    match m.species() {
+                        Species::IronGolem => super::golem::iron_ai_step(m, base, synced.read(), w),
+                        Species::Wolf => super::tame::ai_step(m, base, synced, w, events),
+                        Species::PolarBear => super::polar_bear::ai_step(m, base, synced.read(), w),
+                        _ => {}
                     }
                     if m.species() == Species::Shulker {
                         super::shulker::shell_tick(m, base, synced, w, events);
@@ -2542,6 +2550,10 @@ fn ai_step(
     // Blaze.aiStep slows the fall before super.aiStep(), so before travel.
     if m.species() == Species::Blaze {
         super::nether::blaze_ai_step(base);
+    }
+    // Enderman.aiStep: its anger starts over before the goals draw.
+    if m.species() == Species::Enderman {
+        super::enderman::ai_step(m, base, synced.read(), w, events);
     }
     // AbstractHorse.aiStep: the tail swishes now and then (moveTail).
     if super::equine::is_equine(m.species()) {
@@ -3339,7 +3351,6 @@ fn species_ai_step(
         return AiStage::DolphinHop;
     }
     match m.species() {
-        Species::Enderman => super::enderman::ai_step(m, base, synced.read(), w, events),
         // Endermite.aiStep: `counter` is the life; an endermite not required to persist is discarded at 2400.
         Species::Endermite => super::hostile::endermite_lifetime(m, synced),
         Species::Wolf => super::tame::ai_step(m, base, synced, w, events),
