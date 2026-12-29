@@ -1,6 +1,7 @@
 //! `DATA_LIVING_ENTITY_FLAGS` of a player leaves in the tick the use starts or stops, with the slots, not one tick later.
 use std::sync::mpsc::Receiver;
 
+use sunrise_core::equipment_slot::EquipmentSlot;
 use sunrise_items::items::ItemStack;
 use sunrise_protocol::buf::Reader;
 use sunrise_protocol::entity_data::Value;
@@ -83,9 +84,11 @@ fn tick(
     (received(archer), received(watcher))
 }
 
-#[test]
-#[ignore = "daily"]
-fn drawing_and_releasing_a_bow_tells_the_living_flags_in_that_tick() {
+/// Runs `run` once the watcher tracks the archer, who has a bow in slot 0 and holds hotbar slot `selected`.
+fn with_tracked_archer(
+    selected: usize,
+    run: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn, &Receiver<Out>, &Receiver<Out>),
+) {
     with_resident_game(|game| {
         game.with_turn(|game, lp| {
             open_fixture_hub(game, lp);
@@ -112,7 +115,7 @@ fn drawing_and_releasing_a_bow_tells_the_living_flags_in_that_tick() {
             }
             let host = game.server.lan.as_ref().unwrap();
             let record = game.server.players.by_conn_mut(host, ARCHER).unwrap();
-            record.common.selected = 0;
+            record.common.selected = selected;
             record.common.inventory[0] = Some(ItemStack::new("minecraft:bow", 1));
             record.common.offhand = Some(ItemStack::new("minecraft:arrow", 5));
             // Their chunks and first slots are sent; a moved viewer then pairs with what stands there.
@@ -131,45 +134,124 @@ fn drawing_and_releasing_a_bow_tells_the_living_flags_in_that_tick() {
                 tick(game, lp, &archer, &watcher);
             }
             with_guest_body(game, ARCHER, |parts| parts.body.set_on_ground(false));
-
-            game.lan_guest_packet(
-                lp,
-                ARCHER,
-                Serverbound::UseItem(play::UseItem {
-                    hand: 0,
-                    sequence: 1,
-                    yaw: 0.0,
-                    pitch: 0.0,
-                }),
-            );
-            let (own, seen) = tick(game, lp, &archer, &watcher);
-            assert_eq!(flags(&own), [1], "the archer, as the draw starts");
-            assert_eq!(flags(&seen), [1], "the watcher, as the draw starts");
-
-            for _ in 0..20 {
-                let (own, seen) = tick(game, lp, &archer, &watcher);
-                assert_eq!(flags(&own), Vec::<i8>::new(), "the draw goes on");
-                assert_eq!(flags(&seen), Vec::<i8>::new(), "the draw goes on");
-            }
-
-            game.lan_guest_packet(
-                lp,
-                ARCHER,
-                Serverbound::PlayerAction(play::PlayerAction {
-                    action: RELEASE_USE_ITEM,
-                    pos: [0; 3],
-                    direction: 0,
-                    sequence: 2,
-                }),
-            );
-            let (own, seen) = tick(game, lp, &archer, &watcher);
-            assert_eq!(
-                offhand_counts(&own),
-                [4],
-                "the shot's arrow leaves the off hand"
-            );
-            assert_eq!(flags(&own), [0], "the archer, as the arrow leaves");
-            assert_eq!(flags(&seen), [0], "the watcher, as the arrow leaves");
+            run(game, lp, &archer, &watcher);
         });
+    });
+}
+
+/// `ServerboundUseItemPacket` of the archer's `hand`.
+fn use_item(game: &mut ServerGame<'_>, lp: &mut ServerTurn, hand: i32) {
+    game.lan_guest_packet(
+        lp,
+        ARCHER,
+        Serverbound::UseItem(play::UseItem {
+            hand,
+            sequence: 1,
+            yaw: 0.0,
+            pitch: 0.0,
+        }),
+    );
+}
+
+/// What a client's `LivingEntity.onSyncedDataUpdated` depends on, in the order sent.
+#[derive(Debug, PartialEq)]
+enum Told {
+    /// `SetEquipment` of one slot, and whether it holds a stack.
+    Equipment(u8, bool),
+    Flags(i8),
+}
+
+fn told(packets: &[Clientbound]) -> Vec<Told> {
+    packets
+        .iter()
+        .flat_map(|packet| match packet {
+            Clientbound::SetEquipment(p) if p.id == ARCHER as i32 => p
+                .slots
+                .iter()
+                .map(|(slot, item)| Told::Equipment(*slot, item.is_some()))
+                .collect::<Vec<_>>(),
+            _ => flags(std::slice::from_ref(packet))
+                .into_iter()
+                .map(Told::Flags)
+                .collect(),
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "daily"]
+fn an_item_drawn_in_the_tick_it_reaches_the_hand_is_told_before_the_use() {
+    const MAIN: u8 = EquipmentSlot::MainHand as u8;
+    const OFF: u8 = EquipmentSlot::OffHand as u8;
+    with_tracked_archer(8, |game, lp, archer, watcher| {
+        game.lan_guest_packet(
+            lp,
+            ARCHER,
+            Serverbound::SetCarriedItem(play::SetCarriedItem { slot: 0 }),
+        );
+        use_item(game, lp, 0);
+        let (own, seen) = tick(game, lp, archer, watcher);
+        assert_eq!(told(&own), [Told::Flags(1)], "its own client has the stack");
+        assert_eq!(
+            told(&seen),
+            [
+                Told::Equipment(MAIN, true),
+                Told::Flags(1),
+                Told::Equipment(MAIN, true)
+            ],
+            "startUsingItem, ChunkMap.tick, detectEquipmentUpdates"
+        );
+    });
+    with_tracked_archer(8, |game, lp, archer, watcher| {
+        let host = game.server.lan.as_ref().unwrap();
+        let record = game.server.players.by_conn_mut(host, ARCHER).unwrap();
+        record.common.offhand = Some(ItemStack::new("minecraft:shield", 1));
+        use_item(game, lp, 1);
+        let (_, seen) = tick(game, lp, archer, watcher);
+        assert_eq!(
+            told(&seen),
+            [
+                Told::Equipment(OFF, true),
+                Told::Flags(3),
+                Told::Equipment(OFF, true)
+            ],
+            "a shield raised as it reaches the off hand"
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn drawing_and_releasing_a_bow_tells_the_living_flags_in_that_tick() {
+    with_tracked_archer(0, |game, lp, archer, watcher| {
+        use_item(game, lp, 0);
+        let (own, seen) = tick(game, lp, archer, watcher);
+        assert_eq!(flags(&own), [1], "the archer, as the draw starts");
+        assert_eq!(flags(&seen), [1], "the watcher, as the draw starts");
+
+        for _ in 0..20 {
+            let (own, seen) = tick(game, lp, archer, watcher);
+            assert_eq!(flags(&own), Vec::<i8>::new(), "the draw goes on");
+            assert_eq!(flags(&seen), Vec::<i8>::new(), "the draw goes on");
+        }
+
+        game.lan_guest_packet(
+            lp,
+            ARCHER,
+            Serverbound::PlayerAction(play::PlayerAction {
+                action: RELEASE_USE_ITEM,
+                pos: [0; 3],
+                direction: 0,
+                sequence: 2,
+            }),
+        );
+        let (own, seen) = tick(game, lp, archer, watcher);
+        assert_eq!(
+            offhand_counts(&own),
+            [4],
+            "the shot's arrow leaves the off hand"
+        );
+        assert_eq!(flags(&own), [0], "the archer, as the arrow leaves");
+        assert_eq!(flags(&seen), [0], "the watcher, as the arrow leaves");
     });
 }

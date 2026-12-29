@@ -95,9 +95,29 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         stack: &ItemStack,
     ) {
+        self.tell_trackers_used_stack(lp, stack);
         lp.pl.presence.living_flags_dirty = true;
         self.use_vibration(lp, stack, "minecraft:item_interact_start");
         self.server.crossbow_sounds = [false; 2];
+    }
+    /// `LivingEntity.startUsingItem`'s `updatePlayersWithNewEquipment`: the used hand's stack reaches the trackers before the living flags, and `detectEquipmentUpdates` still tells the change itself.
+    fn tell_trackers_used_stack(
+        &mut self,
+        lp: &crate::game::server_side::ServerTurn,
+        stack: &ItemStack,
+    ) {
+        use sunrise_core::equipment_slot::EquipmentSlot;
+        let (Some(id), Some(host)) = (self.server.players.actor_entity(), self.server.lan.as_mut())
+        else {
+            return;
+        };
+        let slot = match self.common.hand {
+            Hand::Main => EquipmentSlot::MainHand,
+            Hand::Off => EquipmentSlot::OffHand,
+        };
+        let item = host.hub.stack(&Some(stack.clone()));
+        host.hub
+            .broadcast_equipment(lp.lv.hub_level(), id as i32, vec![(slot as u8, item)]);
     }
     pub fn tick_using_server(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         assert!(
