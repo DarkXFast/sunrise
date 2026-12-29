@@ -1765,6 +1765,7 @@ sunrise-client-gameplay game::client_side::native_render_pair_tests::a_canceled_
 sunrise-client-gameplay game::client_side::native_render_pair_tests::a_canceled_living_pre_skips_the_model_and_the_post_hook lib daily child-process
 sunrise-client-gameplay game::client_side::native_render_pair_tests::a_culled_entity_is_asked_neither_hook lib daily resources
 sunrise-client-gameplay game::client_side::native_render_pair_tests::a_spectator_draws_no_layers_but_gets_its_post_hooks lib daily resources
+sunrise-client-gameplay game::client_side::native_render_pair_tests::synthetic_local_player_model_setup_uses_the_local_player_id lib daily resources
 sunrise-client-gameplay game::client_side::native_render_pair_tests::the_player_pair_wraps_the_living_pair lib daily resources
 sunrise-client-gameplay game::client_side::native_render_pair_tests::two_entities_are_asked_in_the_draw_queues_order lib daily child-process
 sunrise-client cut_layout::game::native_resources::tests::client_assets_read_the_winning_pack_file lib daily resources
