@@ -174,6 +174,9 @@ impl ServerGame<'_> {
 mod command_block_placement_tests;
 
 #[cfg(test)]
+#[path = "container_kept_fields_tests.rs"]
+mod container_kept_fields_tests;
+#[cfg(test)]
 #[path = "container_lock_tests.rs"]
 mod container_lock_tests;
 #[cfg(test)]
