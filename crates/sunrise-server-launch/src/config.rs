@@ -1140,7 +1140,8 @@ mod tests {
             .0;
 
         let guide_value: toml::Value = toml::from_str(toml).expect("parse the settings TOML block");
-        let template_value: toml::Value = toml::from_str(TEMPLATE).expect("parse the config template");
+        let template_value: toml::Value =
+            toml::from_str(TEMPLATE).expect("parse the config template");
         // `[transfer]` and `[discord]` are documented in their own places, not in this block.
         for section in [
             "server",
