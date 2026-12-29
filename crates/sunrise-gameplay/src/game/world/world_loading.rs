@@ -354,6 +354,7 @@ impl PreparedWorld {
         pack: &PackResources,
         options: &Options,
         settings: &SimSettings,
+        items: &Arc<sunrise_items::items::Items>,
         biomes: &WorldBiomeRegistry,
         adopt: impl FnOnce(Dim) -> Result<()>,
     ) -> Result<PreparedTerrain> {
@@ -395,6 +396,7 @@ impl PreparedWorld {
         let streaming_step = startup::step("world.make_streaming");
         let (mut streaming, save, locator, generator_type) = make_streaming(
             res,
+            items.clone(),
             pack,
             options,
             settings,
@@ -412,9 +414,10 @@ impl PreparedWorld {
         drop(streaming_step);
         self.session.hold(save.clone());
         streaming.radius = settings.render_distance;
+        // `Level.random` is `RandomSource.create()`; the world seed is the terrain's alone.
         let mut world = sunrise_gameplay_common::game::authoritative_world_for_mods(
             res,
-            level.seed,
+            sunrise_level::random_source::unique_seed(),
             pack.assets.registry,
         );
         world.attachments = save.load_attachments();
@@ -930,6 +933,7 @@ fn keep_structure_references(
 
 pub fn make_streaming(
     res: &Resources,
+    world_items: Arc<sunrise_items::items::Items>,
     pack: &PackResources,
     options: &Options,
     settings: &SimSettings,
@@ -955,7 +959,7 @@ pub fn make_streaming(
     let generator = level.generator.as_ref().map(|g| g.settings());
     let saved_stem = generator.and_then(|s| s.get("dimensions")?.get(dim.id()));
     let key = sunrise_core::LevelKey::parse(dim.id()).map_err(|e| format!("{}: {e}", dim.id()))?;
-    let mut save = SaveDir::new_bound(&root.level_storage(key)?, shape, Some(res.shared_items()));
+    let mut save = SaveDir::new_bound(&root.level_storage(key)?, shape, Some(world_items));
     save.mark_server_owned();
     save.set_save_reporting(world.to_path_buf(), dim.id(), save_reporter, chunk_reports);
     let save = Arc::new(save);
@@ -1430,6 +1434,7 @@ mod tests {
                 };
                 let built = make_streaming(
                     &game.res,
+                    game.res.shared_items(),
                     &game.pack,
                     &game.options,
                     &game.server.settings,
@@ -1637,6 +1642,7 @@ mod tests {
                 };
                 let built = make_streaming(
                     &game.res,
+                    game.res.shared_items(),
                     &game.pack,
                     &game.options,
                     &game.server.settings,
@@ -1756,6 +1762,7 @@ mod tests {
                 let shape = LevelShape::OVERWORLD;
                 let (mut streaming, _, locator, _) = make_streaming(
                     &game.res,
+                    game.res.shared_items(),
                     &game.pack,
                     &game.options,
                     &game.server.settings,
@@ -1852,6 +1859,7 @@ mod tests {
                 let shape = LevelShape::OVERWORLD;
                 let (mut streaming, _, _, _) = make_streaming(
                     &game.res,
+                    game.res.shared_items(),
                     &game.pack,
                     &game.options,
                     &game.server.settings,

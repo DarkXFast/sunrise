@@ -161,25 +161,10 @@ fn six_slot_menu_shift_click_uses_hotbar_zero_before_any_container_write() {
                         let state = game.pack.assets.registry.default_state(BLOCK).unwrap();
                         if from_save {
                             lp.common.lv.world.set(POS.0, POS.1, POS.2, state).unwrap();
-                            let tag = Tag::compound([
-                                ("id", Tag::String(BLOCK.into())),
-                                ("x", Tag::Int(POS.0)),
-                                ("y", Tag::Int(POS.1)),
-                                ("z", Tag::Int(POS.2)),
-                                (
-                                    "Items",
-                                    Tag::List(vec![Tag::compound([
-                                        ("Slot", Tag::Byte(1)),
-                                        ("id", Tag::String("minecraft:stone".into())),
-                                        ("count", Tag::Int(2)),
-                                    ])]),
-                                ),
-                            ]);
-                            let entity = save::decode_block_entity_for_block(&tag, BLOCK).unwrap();
                             lp.common
                                 .lv
                                 .world
-                                .load_chunk_block_entities((0, 0), vec![entity]);
+                                .load_chunk_block_entities((0, 0), vec![saved_machine_entity()]);
                         } else {
                             assert!(game.set_block_live(
                                 lp,
@@ -272,7 +257,7 @@ fn saved_machine_entity() -> ((i32, i32, i32), containers::BlockEntity) {
             ])]),
         ),
     ]);
-    save::decode_block_entity_for_block(&tag, BLOCK).unwrap()
+    save::decode_block_entity_for_block(&tag, BLOCK, &Default::default()).unwrap()
 }
 
 fn assert_server_tables_bound(
