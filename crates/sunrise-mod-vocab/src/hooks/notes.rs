@@ -754,14 +754,8 @@ handle, an entity the client doesn't track and a level it doesn't show:
   `LivingEntity.startUsingItem`: the item's use timer and the use-item Start hook, not the item's own `use` (no ammo check,
   no sound). A player's client lets go of a use whose button isn't down, as in vanilla, so that use is released on its next
   tick. `living.release_using_item(host)` is `releaseUsingItem`, what letting go of the button runs: the use-item Stop
-  hook, the item's own release (a player's bow or trident shoots), a mod's `release_using`, once. `living.stop_using_item(host)`
-  is `stopUsingItem`: the use ends without its release — no use-item Stop hook, no item's own release, no `release_using`
-  and no use cooldown — cleared before `on_stop_using` hears it (so a listener that stops or releases again finds none),
-  syncing living flags to both the player's own client and observers and routing `minecraft:item_interact_finish` to the
-  target player's level (refusing when that level is unavailable, on partial hosts, when dead, or for a suspended outer
-  player in a nested turn). A mob's use is its goal's
-  counter: it shows and its goals see it (crossbow charging resets to uncharged and a wandering trader clears its held
-  drink on goal stop), and it never runs out on its own, so only a release, a stop or a goal ends it, and vanilla's bow and
+  hook, the item's own release (a player's bow or trident shoots), a mod's `release_using`, once. A mob's use is its goal's
+  counter: it shows and its goals see it, but it never runs out, so only a release, a stop or a goal ends it, and vanilla's bow and
   trident have no release for a mob. A piglin with something in its off hand and a drinking witch refuse a start and have no
   use to read, release or stop: the counter is their own timer.
 - `living.visit_effects(host, &mut visit)` visits a living entity's active effects (vanilla's `activeEffects`) as `ActiveEffect`s — the
@@ -2233,8 +2227,6 @@ registration path.
   a filled map with that `map_id`.
 
 - A loot table's custom function or condition uses a load-time codec (`ModLootFunctionCodec` / `ModLootConditionCodec`) registered by id through `Registrar::register_loot_function_type` or `Registrar::register_loot_condition_type`. Each entry decodes once at load/preparation time into a bound `ModLootFunction` or `ModLootCondition`; unknown types or decode errors refuse the load. Bound rules receive a scoped `&mut LootStackEditor<'_>` (functions), borrowed `LootParamsView` (`LootTypeContext::params()`), authoritative tags (`tags()`) and the actual evaluation random (`random()`) without re-reading JSON at roll time. Entry, pool and table order is preserved in both loot evaluators.
-
-- A slot source uses a load-time codec (`ModSlotSourceCodec`) registered by id through `Registrar::register_slot_source_type`. The same registration serves loot tables, item modifiers, and execute. Each entry decodes once at load/bind time into a bound `ModSlotSource`; unknown types or decode errors refuse the load naming the type. `resolve` answers the addressed stacks in stable order; empty means no stacks, not an error. Missing entity or position answers empty. Loot rolls resolve a registered source, including when it is nested in vanilla `group`, `filtered` or `limit_slots`. `/execute if items|slots` and `/item ... from` read those stack copies. `/item replace|fill|override` still writes live slots, so a registered source is refused as a write target.
 
 - A server's levels opening and closing, on the single player server thread and on a dedicated server: `level_load(dimension)` (v4) when a level opens, before any of its chunks (NeoForge's `LevelEvent.Load`), and `level_unload(dimension)` once it has closed, after its own close completes (`LevelEvent.Unload`). The Overworld fires `level_load` first, then initializes its world spawn if needed. The remaining configured levels follow the `LEVEL_STEM` registry traversal; their relative order is not a promise. All of these loads precede `server_started` (v2), which also observes the completed initial save on an integrated server. That save is outside its listeners’ transaction journals. Unticketed parked non-Overworld levels can evict chunks and entities without firing `level_unload` or a second `level_load` on revisit. Open levels close in creation order during `MinecraftServer.stopServer` after network shutdown, player save/disconnect (each player-file notice requires a successful replacement), and a successful final world save, before `server_stopped` (skipping `level_unload` when the world save fails/panics or that level's own close fails).
 
