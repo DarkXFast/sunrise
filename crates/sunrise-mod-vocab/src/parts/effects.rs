@@ -120,6 +120,7 @@ impl MobEffectAttributeModifier {
 
 /// Engine-side record of a declared mob effect.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MobEffectDeclaration {
     /// Declaring mod id.
     pub mod_id: &'static str,
@@ -127,6 +128,17 @@ pub struct MobEffectDeclaration {
     pub id: String,
     /// Declared definition.
     pub definition: MobEffectDefinition,
+}
+
+impl MobEffectDeclaration {
+    /// The declaration of effect `id` by mod `mod_id`.
+    pub fn new(mod_id: &'static str, id: String, definition: MobEffectDefinition) -> Self {
+        Self {
+            mod_id,
+            id,
+            definition,
+        }
+    }
 }
 
 /// Installed mob effect declarations, in registration order.
@@ -146,7 +158,7 @@ pub trait EffectsRegistrar {
     /// Those ids are network ids, so only `side = "both"` packages may declare,
     /// including a served namespace supplier.
     ///
-    /// A duplicate (from any mod), a built-in effect, an invalid id, a color above
+    /// A duplicate (from any mod), a `minecraft:` id, an invalid id, a color above
     /// `0xFFFFFF`, or a malformed, duplicate-attribute, or non-finite modifier
     /// refuses with [`DeclarationError`](crate::DeclarationError) and refuses
     /// installation even if the returned error is ignored.

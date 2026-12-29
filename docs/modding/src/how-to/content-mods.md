@@ -1058,7 +1058,7 @@ A code mod declares the same effect in `Hooks::register` with
 `registrar.declare_mob_effect("glow", MobEffectDefinition::new(EffectCategory::Beneficial, 0x94A061))`,
 which returns the `EffectKey` for `mob_effect_part`. `with_sort_order` and
 `with_attribute_modifier(MobEffectAttributeModifier::new(...))` set the optional fields. The same
-refusals apply: a duplicate (including one already in content JSON), a built-in effect, and a wrong
+refusals apply: a duplicate (including one already in content JSON), a `minecraft:` id, and a wrong
 side. Only `side = "both"` packages may declare. Instant effects are not declarable yet.
 
 ```rust,ignore

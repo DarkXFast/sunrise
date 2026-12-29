@@ -166,6 +166,12 @@ impl EffectsRegistrar for PartRegistrar {
                     reason: "built-in mob effect".into(),
                 });
             }
+            if id.starts_with("minecraft:") {
+                return Err(DeclarationError::Rejected {
+                    id,
+                    reason: "the minecraft namespace is reserved for built-in mob effects".into(),
+                });
+            }
             if definition.color > 0xFF_FFFF {
                 return Err(DeclarationError::Rejected {
                     id,
@@ -213,11 +219,11 @@ impl EffectsRegistrar for PartRegistrar {
                     });
                 }
             }
-            self.mob_effects.push(MobEffectDeclaration {
-                mod_id: self.mod_id,
-                id: id.clone(),
+            self.mob_effects.push(MobEffectDeclaration::new(
+                self.mod_id,
+                id.clone(),
                 definition,
-            });
+            ));
             match self
                 .registry_keys
                 .borrow_mut()
@@ -294,6 +300,9 @@ impl PartRegistrar {
         let mut ids: Vec<_> = self.parts.effects.keys().cloned().collect();
         ids.sort_unstable();
         for id in ids {
+            if self.mob_effects.iter().any(|declared| declared.id == id) {
+                continue;
+            }
             let namespace = id.split_once(':').map_or("", |(namespace, _)| namespace);
             if packages
                 .iter()
@@ -436,6 +445,11 @@ mod declaration_tests {
                     id: "minecraft:speed".into(),
                     reason: "built-in mob effect".into(),
                 })
+            );
+            assert!(
+                registrar
+                    .declare_mob_effect("minecraft:glow", glow())
+                    .is_err()
             );
             assert!(registrar.mob_effects.is_empty());
         });
