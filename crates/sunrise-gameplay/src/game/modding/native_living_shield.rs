@@ -104,12 +104,11 @@ impl ServerGame<'_> {
                 from,
                 false,
             )?;
-            Some(BlockedHit {
+            Some(BlockedHit::new(
                 blocked,
-                damage: damage - blocked,
-                // Vanilla `BlocksAttacks.hurtBlockingItem` only wears a `Player`'s item.
-                shield_damage: if is_player { item_damage } else { 0 },
-            })
+                damage - blocked,
+                if is_player { item_damage } else { 0 },
+            ))
         })?
     }
 

@@ -239,11 +239,7 @@ mod tests {
                     None,
                     front
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                })
+                Some(BlockedHit::new(10.0, 0.0, 11))
             );
             assert_eq!(
                 player.resolve_blocked_damage(
@@ -253,18 +249,10 @@ mod tests {
                     None,
                     front
                 ),
-                Some(BlockedHit {
-                    blocked: 2.0,
-                    damage: 0.0,
-                    shield_damage: 0,
-                })
+                Some(BlockedHit::new(2.0, 0.0, 0))
             );
             let behind = Some([0.0, 0.0, -3.0]);
-            let nothing = Some(BlockedHit {
-                blocked: 0.0,
-                damage: 10.0,
-                shield_damage: 0,
-            });
+            let nothing = Some(BlockedHit::new(0.0, 10.0, 0));
             assert_eq!(
                 player.resolve_blocked_damage(
                     &ServerAtRef { g: game, lp },
@@ -333,11 +321,7 @@ mod tests {
                     None,
                     behind
                 ),
-                Some(BlockedHit {
-                    blocked: 0.0,
-                    damage: 10.0,
-                    shield_damage: 1,
-                }),
+                Some(BlockedHit::new(0.0, 10.0, 1)),
                 "reached hit from behind still predicts component wear"
             );
             assert_eq!(
@@ -481,11 +465,7 @@ mod tests {
                     None,
                     pos_z
                 ),
-                Some(BlockedHit {
-                    blocked: 0.0,
-                    damage: 10.0,
-                    shield_damage: 0,
-                }),
+                Some(BlockedHit::new(0.0, 10.0, 0)),
                 "+z is behind a local player facing yaw 180"
             );
             assert_eq!(
@@ -496,11 +476,7 @@ mod tests {
                     None,
                     neg_z
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 11)),
                 "-z is in front of a local player facing yaw 180"
             );
 
@@ -630,11 +606,7 @@ mod tests {
                     None,
                     neg_x
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 11)),
                 "-x is in front of a guest facing yaw 90"
             );
             assert_eq!(
@@ -645,11 +617,7 @@ mod tests {
                     None,
                     pos_z
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 11)),
                 "+z is exactly on the inclusive 90-degree edge of the guest's shield"
             );
             let behind_guest = Some([3.0, 0.0, 3.0]);
@@ -661,11 +629,7 @@ mod tests {
                     None,
                     behind_guest
                 ),
-                Some(BlockedHit {
-                    blocked: 0.0,
-                    damage: 10.0,
-                    shield_damage: 0,
-                }),
+                Some(BlockedHit::new(0.0, 10.0, 0)),
                 "+x/+z is behind yaw 90 but in front of head_yaw 0"
             );
 
@@ -737,11 +701,7 @@ mod tests {
                     Some(stale_reused),
                     front,
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 11)),
                 "a stale handle with a reused piercing arrow ID does not pierce"
             );
 
@@ -810,11 +770,7 @@ mod tests {
                     Some(neg_arrow_ref),
                     front,
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 11,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 11)),
                 "negative signed pierce level does not pierce"
             );
             assert_eq!(
@@ -862,11 +818,7 @@ mod tests {
                     None,
                     Some([0.0, 0.0, -3.0]),
                 ),
-                Some(BlockedHit {
-                    blocked: 10.0,
-                    damage: 0.0,
-                    shield_damage: 0,
-                }),
+                Some(BlockedHit::new(10.0, 0.0, 0)),
                 "mob preview uses head_yaw and reports 0 player-only wear"
             );
             assert!(!zombie.hurt_blocking_item(&mut ServerAt { g: game, lp }, 10.0, 11));

@@ -422,8 +422,8 @@ pub struct ShieldBlock {
 }
 /// Blocking outcome predicted by [`LivingRef::resolve_blocked_damage`](crate::LivingRef::resolve_blocked_damage) when a hit reaches a raised `blocks_attacks` item.
 #[derive(Clone, Copy, Debug, PartialEq)]
-// exhaustive: the game builds it with a literal; mods only read it
 #[derive(sunrise_mod_api_macros::Wire)]
+#[non_exhaustive]
 pub struct BlockedHit {
     /// Damage stopped by `BlocksAttacks.resolveBlockedDamage`, clamped to `0..=damage` (0 when the angle misses or no reduction matches while the item is still reached for `hurtBlockingItem`).
     pub blocked: f32,
