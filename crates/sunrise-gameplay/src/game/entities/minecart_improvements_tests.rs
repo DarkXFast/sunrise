@@ -1,11 +1,15 @@
 //! `minecart_improvements` against the old movement: where a moving hopper minecart sucks items in (`MinecartHopper.makeStepAlongTrack`), whether a minecart item goes on a rail another cart stands on (`MinecartItem.useOn`), and where a new cart starts (`AbstractMinecart.createMinecart`).
 use super::{
-    ServerGame, lava_cauldron_contact_tests::with_new_minecarts,
-    native_entity_refs::tests::with_resident_game,
+    ServerGame,
+    lava_cauldron_contact_tests::with_new_minecarts,
+    native_entity_refs::tests::{run_fresh_cases, with_resident_game},
 };
 use crate::game::server_side::ServerTurn;
 use mod_api::EntityId;
-use sunrise_core::{geometry::Vec3, position::BlockPos};
+use sunrise_core::{
+    geometry::Vec3,
+    position::{BlockPos, SectionPos},
+};
 use sunrise_gameplay_common::game::{
     GuestUse, Hit,
     minecarts::{CartKind, Minecart, MinecartRailGameExt as _, cart_key},
@@ -294,6 +298,94 @@ fn a_minecart_items_entity_data_decides_what_the_new_cart_overlaps() {
                 assert_eq!(lp.common.lv.store.by_id(id).is_some(), expected == PLACED);
             }
         });
+    });
+}
+
+/// The entities [`CartWatch`] heard cross into a section, and the joins it heard with where each entity stood.
+static HEARD: std::sync::Mutex<(Vec<u32>, Vec<(u32, [f64; 3])>)> =
+    std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+/// Hears section crossings and joins.
+struct CartWatch;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for CartWatch {
+    fn entity_entering_section(
+        &self,
+        _: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityEnteringSectionEvent,
+    ) {
+        HEARD.lock().unwrap().0.push(event.entity.id().get());
+    }
+    fn entity_join_level(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::EntityJoinLevelEvent<'_>,
+    ) -> mod_api::Flow {
+        let at = event.subject.position(host).expect("a joining entity");
+        HEARD.lock().unwrap().1.push((event.subject.id().get(), at));
+        mod_api::Flow::Continue
+    }
+}
+
+/// The cases of [`a_minecart_items_data_crosses_no_section_before_the_cart_joins`].
+fn place_carts_a_section_up(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
+    with_new_minecarts(game);
+    let occupants = |lp: &ServerTurn| {
+        let (low, high) = (SectionPos::new(0, 4, 0), SectionPos::new(0, 5, 0));
+        lp.common
+            .lv
+            .store
+            .sections()
+            .iter_sections_in_box(low, high)
+            .len()
+    };
+    let above = Vec3::new(0.5, 20.0, 0.5);
+    for (z, other, expected) in [
+        (1, above, BLOCKED),
+        (5, Vec3::new(4.5, 0.0625, 0.5), PLACED),
+    ] {
+        let mut stack = ItemStack::new("minecraft:minecart", 3);
+        let to = [1.5, 84.0, f64::from(z) + 0.5];
+        let data = format!("{{id:\"minecraft:minecart\",Pos:{to:?}}}");
+        let data = sunrise_core::nbt::parse_snbt(&data).unwrap().0;
+        stack
+            .data_mut()
+            .set_other("minecraft:entity_data", Some(data));
+        game.native_joins_skip(lp);
+        *HEARD.lock().unwrap() = Default::default();
+        let before = occupants(lp);
+        let placed = use_minecart_stack(game, lp, [1, z], false, "north_south", other, stack);
+        assert_eq!(placed, expected);
+        let id = game.server.next_entity;
+        assert_eq!(occupants(lp), before + 1 + placed.carts, "the other cart's");
+        let filed = &game.native_lifecycle.entity_sections.filed;
+        assert!(placed == PLACED || !filed.contains_key(&id));
+        game.native_joins_flush(lp, false, 0);
+        let (crossed, mut joined) = std::mem::take(&mut *HEARD.lock().unwrap());
+        assert!(!crossed.contains(&id), "{crossed:?}");
+        joined.retain(|(joining, _)| *joining == id);
+        let joins = if placed == PLACED {
+            vec![(id, to)]
+        } else {
+            vec![]
+        };
+        assert_eq!(joined, joins);
+    }
+}
+
+/// `AbstractMinecart.createMinecart` configures and snaps a cart no level holds: item data that puts it in the section above is no crossing. A refused cart leaves the section index as it was, a placed one joins once, where it ends up.
+#[test]
+#[ignore = "daily"]
+fn a_minecart_items_data_crosses_no_section_before_the_cart_joins() {
+    const NAME: &str = "game::minecart_improvements_tests::a_minecart_items_data_crosses_no_section_before_the_cart_joins";
+    if run_fresh_cases(NAME, "SUNRISE_NEW_CART_SECTION_CHILD", &["placed"]) {
+        return;
+    }
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("cart_watch", Box::new(CartWatch))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_resident_game(|game| game.with_turn(place_carts_a_section_up));
     });
 }
 

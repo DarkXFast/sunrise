@@ -39,9 +39,7 @@ use sunrise_level::containers::BlockEntity;
 use sunrise_sim::entity_rules::EntityRules;
 use sunrise_sim::mobs::seen_grid::SeenGrid;
 use sunrise_sim::mobs::{Species, Who};
-use sunrise_sim::store::base::{
-    BaseFlags, DEFAULT_MAX_AIR, EntityBase, RemovalReason, SHARED_FLAG_ON_FIRE,
-};
+use sunrise_sim::store::base::{BaseFlags, DEFAULT_MAX_AIR, EntityBase, SHARED_FLAG_ON_FIRE};
 use sunrise_sim::store::classes_generated::EntityC;
 use sunrise_sim::store::cold::ColdBase;
 use sunrise_sim::store::column::SlotColumn;
@@ -61,6 +59,9 @@ pub(in crate::game) mod hit;
 
 #[path = "minecarts/section_steps.rs"]
 pub(in crate::game) mod section_steps;
+
+#[path = "minecarts/new_cart.rs"]
+mod new_cart;
 
 /// The wire id of the live cart `key`.
 fn cart_id(lp: &ServerTurn, key: EntityKey) -> Option<u32> {
@@ -464,15 +465,24 @@ impl crate::game::ServerGame<'_> {
         pos: [i32; 3],
         shape: Shape,
     ) {
-        let old = cart_position(lp, key);
-        let velocity = cart_velocity(lp, key);
+        let (old, velocity) = (cart_position(lp, key), cart_velocity(lp, key));
+        let position = Self::adjust_to_rails(c, old, velocity, pos, shape);
+        self.put_body_position(lp, key, position);
+    }
+    /// `NewMinecartBehavior.adjustToRails` for a cart at `old` moving at `velocity`: turns `c` and records its step. Returns where it goes.
+    fn adjust_to_rails(
+        c: &mut Minecart,
+        old: Vec3,
+        velocity: Vec3,
+        pos: [i32; 3],
+        shape: Shape,
+    ) -> Vec3 {
         let (position, yaw) = shape.snap(pos, old, velocity);
         let pitch = match (shape.is_slope(), c.flipped) {
             (false, _) => 0.0,
             (true, true) => 45.0,
             (true, false) => -45.0,
         };
-        self.put_body_position(lp, key, position);
         Self::set_cart_rotation(c, yaw + if c.flipped { 180.0 } else { 0.0 }, pitch);
         let distance = old.distance(position);
         if distance > 0.0 {
@@ -483,6 +493,7 @@ impl crate::game::ServerGame<'_> {
                 if c.first_tick { 0.0 } else { distance as f32 },
             );
         }
+        position
     }
     /// An arrow hit cart `key` (`MinecartTNT.hurtServer`, then `VehicleEntity.hurtServer`): a burning arrow sets off a TNT minecart.
     pub fn arrow_hits_cart(
@@ -1891,9 +1902,20 @@ impl crate::game::ServerGame<'_> {
         cold: ColdBase,
         cart: Minecart,
     ) -> EntityKey {
+        self.admit_cart_with_raw(lp, base, cold, cart, None)
+    }
+    /// [`Self::admit_new_cart`] with the compound the cart was loaded from.
+    fn admit_cart_with_raw(
+        &mut self,
+        lp: &mut ServerTurn,
+        base: EntityBase,
+        cold: ColdBase,
+        cart: Minecart,
+        raw: Option<sunrise_core::nbt::Tag>,
+    ) -> EntityKey {
         let bounds = cart.bounds_at(base.position());
         let kind = base.kind;
-        let key = super::entity_io::admit_loaded_body(
+        let key = super::entity_io::admit_loaded_body_with_raw(
             self,
             lp,
             base,
@@ -1902,6 +1924,7 @@ impl crate::game::ServerGame<'_> {
             FamilyBody::for_kind(kind),
             &[],
             true,
+            raw,
             move |bodies: &mut LevelBodies, key| {
                 bodies.carts.insert(key, cart);
             },
@@ -1909,53 +1932,6 @@ impl crate::game::ServerGame<'_> {
         .expect("a new cart's id and UUID are free in its pinned level");
         self.sync_cart_slots(lp, key);
         key
-    }
-    /// Under `minecart_improvements` the new cart `key` starts on the rail it is over, turned along it, before it joins the level. Returns where it stands.
-    pub(in crate::game::server_side) fn snap_new_cart(
-        &mut self,
-        lp: &mut ServerTurn,
-        key: EntityKey,
-    ) -> Vec3 {
-        let at = cart_position(lp, key);
-        if !self.minecart_improvements() {
-            return at;
-        }
-        let pos = self.rail_block(lp, at, true);
-        let Some(rail) = self.rail(lp, cart_id(lp, key), pos[0], pos[1], pos[2]) else {
-            return at;
-        };
-        let Some(mut c) = lp.common.lv.bodies.carts.get(key).cloned() else {
-            return at;
-        };
-        self.adjust_cart_to_rails(lp, key, &mut c, pos, rail.shape);
-        self.put_cart_pose(lp, key, &c);
-        if let Some(stored) = lp.common.lv.bodies.carts.get_mut(key) {
-            *stored = c;
-        }
-        cart_position(lp, key)
-    }
-    /// `MinecartItem.useOn`'s overlap test for the configured and snapped cart `key`, which stands at `at`.
-    fn new_cart_blocked(&self, lp: &ServerTurn, key: EntityKey, at: Vec3) -> bool {
-        let Some(bounds) = (lp.common.lv.bodies.carts.get(key)).map(|cart| cart.bounds_at(at))
-        else {
-            return false;
-        };
-        let store = &lp.common.lv.store;
-        self.minecart_box_blocked(lp, bounds, |other| {
-            store
-                .base(other)
-                .filter(|base| other != key && !base.is_removed())?;
-            store.bounds(other)
-        })
-    }
-    /// Take back the new cart `key`, which no player or mod was told of: vanilla drops it before it joins the level.
-    fn withdraw_new_cart(&mut self, lp: &mut ServerTurn, key: EntityKey, id: u32) {
-        self.edit_server_with_bodies(lp, |edit, bodies| {
-            edit.remove(key, RemovalReason::Discarded);
-            bodies.remove(Family::Cart, key);
-        })
-        .expect("a new cart's level is pinned");
-        self.forget_entity(lp, id);
     }
     /// Use a minecart item on the clicked rail.
     pub(in crate::game::server_side) fn place_minecart(
@@ -1971,32 +1947,16 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         advance_entity_id_counter(&mut self.server.next_entity);
-        let id = self.server.next_entity;
-        let Some(entity_id) = EntityId::new(id) else {
+        let Some(entity_id) = EntityId::new(self.server.next_entity) else {
             return false;
         };
-        let base = EntityBase::new(
-            entity_id,
-            cart_key(kind),
-            sunrise_sim::save::random_uuid(),
-            at,
-            DEFAULT_MAX_AIR,
-        );
-        let cold = ColdBase::with_random(EntityRandom::own(sunrise_level::random_source::entity()));
-        let key = self.admit_new_cart(lp, base, cold, Minecart::new(kind, at));
-        self.apply_item_stack_config(
-            lp,
-            super::commands::Target::Cart(id),
-            kind.id(),
-            stack,
-            true,
-        );
-        let at = self.snap_new_cart(lp, key);
-        if self.new_cart_blocked(lp, key, at) {
-            self.withdraw_new_cart(lp, key, id);
+        let new = self.create_minecart(lp, entity_id, kind, at, stack, true);
+        if self.new_cart_blocked(lp, &new) {
             self.server.use_failed = true;
             return true;
         }
+        let at = new.position();
+        let key = self.admit_created_cart(lp, new);
         lp.common
             .lv
             .world
