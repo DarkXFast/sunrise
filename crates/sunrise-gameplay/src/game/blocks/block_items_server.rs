@@ -173,11 +173,11 @@ impl ServerGame<'_> {
 mod command_block_placement_tests;
 
 #[cfg(test)]
-#[path = "locked_container_pick_tests.rs"]
-mod locked_container_pick_tests;
-#[cfg(test)]
 #[path = "container_lock_tests.rs"]
 mod container_lock_tests;
+#[cfg(test)]
+#[path = "locked_container_pick_tests.rs"]
+mod locked_container_pick_tests;
 
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt as _;
 
