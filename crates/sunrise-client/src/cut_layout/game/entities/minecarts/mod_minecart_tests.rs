@@ -12,6 +12,8 @@ use sunrise_gameplay_common::game::{
     pick_entity_common::PickEntityCommonGameExt1 as _,
 };
 use sunrise_items::items::ItemStack;
+#[cfg(feature = "client")]
+use sunrise_protocol::packets::play::Serverbound;
 use sunrise_sim::store::key::EntityKey;
 
 /// Three carts: `sorter` overrides everything a subclass can, `relay` only its drop, and
@@ -147,6 +149,170 @@ fn an_item_places_its_cart_as_the_type_says() {
             (Some(("ruby:sorter", false)), 1)
         );
         assert_eq!(use_on_rail("ruby:loose_cart"), (None, 2));
+    });
+}
+
+/// The use packets one click with two of `item` sends, whether the arm swings, and the count left.
+#[cfg(feature = "client")]
+fn click(
+    game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+    lp: &mut sunrise_client_gameplay::game::ClientTurn,
+    peer: &mut sunrise_protocol::connection::ConnReader,
+    item: &str,
+) -> (Vec<Serverbound>, bool, u32) {
+    lp.common.pl.inventory[0] = Some(ItemStack::new(item, 2));
+    lp.common.pl.offhand = Some(ItemStack::new("minecraft:snowball", 16));
+    lp.common.pl.selected = 0;
+    while peer.recv().is_ok() {}
+    let swings = lp.common.pl.swings_started;
+    game.remote_use(lp, mod_api::InteractionAttempt::Press);
+    let mut sent = Vec::new();
+    while let Ok((id, bytes)) = peer.recv() {
+        let packet = Serverbound::decode(id, &bytes);
+        sent.extend(packet.ok().filter(|packet| {
+            matches!(packet, Serverbound::UseItemOn(_) | Serverbound::UseItem(_))
+        }));
+    }
+    let left = lp.common.pl.inventory[0].as_ref().map_or(0, |s| s.count);
+    (sent, lp.common.pl.swings_started != swings, left)
+}
+
+/// `Minecraft.startUseItem` ends the click at `MinecartItem.useOn`'s SUCCESS (a rail) or FAIL.
+#[cfg(feature = "client")]
+#[test]
+#[ignore = "daily"]
+fn a_click_with_a_cart_never_reaches_the_off_hand() {
+    use crate::game::remote::{
+        interaction_event_tests::{hit, setup_interaction_guest},
+        tests::connect_menu_test,
+    };
+    use std::sync::Arc;
+    use sunrise_client_gameplay::game::client_side::native_entity_refs::tests::with_game_role_client;
+    use sunrise_core::game_mode::GameMode;
+    use sunrise_gameplay_common::game::{
+        execution_role::ExecutionRole, pick_ray::PickRayGameExt1 as _,
+    };
+    use sunrise_level::chunk::Chunk;
+    use sunrise_sim::motion::PlayerMotion;
+
+    /// The item, the block clicked, the cart it places there, and whether the click ends there.
+    const CLICKS: [(&str, &str, Option<&str>, bool); 8] = [
+        (
+            "minecraft:minecart",
+            "minecraft:rail",
+            Some("minecraft:minecart"),
+            true,
+        ),
+        (
+            "minecraft:chest_minecart",
+            "minecraft:powered_rail",
+            Some("minecraft:chest_minecart"),
+            true,
+        ),
+        (
+            "ruby:relay_cart",
+            "minecraft:rail",
+            Some("ruby:relay"),
+            true,
+        ),
+        (
+            "ruby:sorter_cart",
+            "minecraft:rail",
+            Some("ruby:sorter"),
+            true,
+        ),
+        ("minecraft:minecart", "minecraft:stone", None, true),
+        ("ruby:relay_cart", "minecraft:stone", None, true),
+        // No `MinecartItem`: the click goes on to the off hand.
+        ("ruby:loose_cart", "minecraft:rail", None, false),
+        ("minecraft:stick", "minecraft:rail", None, false),
+    ];
+    in_own_process("a_click_with_a_cart_never_reaches_the_off_hand", || {
+        crate::game::creatures::mod_arrow_tests::with_ruby_root(&FILES, |root| {
+            let mut clicks = Vec::new();
+            with_game_role_client(root.to_owned(), ExecutionRole::Client, |game| {
+                game.with_here(|game, lp| {
+                    let (mut peer, _writer) = connect_menu_test(game, lp);
+                    peer.set_read_timeout(Some(std::time::Duration::from_millis(50)))
+                        .unwrap();
+                    game.set_local_mode(lp, sunrise_command::args::GameMode::Survival);
+                    let player = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5));
+                    lp.common.pl.player.set_live(player);
+                    let world = &mut lp.common.lv.world;
+                    world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                    game.set_test_forced_hit(Some(hit()));
+                    for (item, block, cart, ends) in CLICKS {
+                        let state = game.pack.assets.registry.default_state(block).unwrap();
+                        lp.common.lv.world.set(0, 64, 0, state).unwrap();
+                        let (sent, swung, left) = click(game, lp, &mut peer, item);
+                        let case = format!("{item} on {block}");
+                        let off_hand = sent.iter().any(|packet| match packet {
+                            Serverbound::UseItemOn(on) => on.hand == 1,
+                            Serverbound::UseItem(item) => item.hand == 1,
+                            _ => unreachable!(),
+                        });
+                        assert_eq!(off_hand, !ends, "{case}: {sent:?}");
+                        assert_eq!(swung && ends, cart.is_some(), "{case}: the arm");
+                        assert_eq!(left, if cart.is_some() { 1 } else { 2 }, "{case}");
+                        if ends {
+                            assert!(matches!(sent[..], [Serverbound::UseItemOn(_)]), "{case}");
+                        }
+                        clicks.push(sent);
+                    }
+                });
+            });
+            sunrise_gameplay::game::native_entity_refs::tests::with_game_at(
+                root.to_owned(),
+                |game| {
+                    let _receiver = game.with_turn(|game, lp| {
+                        game.options.dedicated = Some(Vec::new());
+                        game.set_allow_commands(true);
+                        let mut chunk = Chunk::empty(0, 0);
+                        chunk.lit = true;
+                        lp.common.lv.world.chunks.insert((0, 0), Arc::new(chunk));
+                        setup_interaction_guest(game, lp)
+                    });
+                    game.with_turn(|game, lp| {
+                        let key = game.server.lan.as_ref().unwrap().hub.guests[0].player;
+                        for ((item, block, cart, ends), sent) in CLICKS.into_iter().zip(clicks) {
+                            let state = game.pack.assets.registry.default_state(block).unwrap();
+                            lp.common.lv.world.set(0, 64, 0, state).unwrap();
+                            let record = game.server.players.get_mut(key).unwrap();
+                            record.mode_parts().set_mode(GameMode::Survival);
+                            let selected = record.common.selected;
+                            record.common.inventory[selected] = Some(ItemStack::new(item, 2));
+                            record.common.offhand = Some(ItemStack::new("minecraft:snowball", 16));
+                            for packet in sent {
+                                game.lan_guest_packet(lp, 12, packet);
+                            }
+                            let case = format!("{item} on {block}");
+                            let placed: Vec<_> =
+                                carts(lp).iter().map(|_| only_cart(lp).2).collect();
+                            assert_eq!(placed, Vec::from_iter(cart), "{case}");
+                            let record = game.server.players.get_mut(key).unwrap();
+                            let count = |stack: &Option<ItemStack>| {
+                                stack.as_ref().map_or(0, |stack| stack.count)
+                            };
+                            assert_eq!(
+                                (
+                                    count(&record.common.inventory[selected]),
+                                    count(&record.common.offhand)
+                                ),
+                                (
+                                    if cart.is_some() { 1 } else { 2 },
+                                    if ends { 16 } else { 15 }
+                                ),
+                                "{case}"
+                            );
+                            let thrown = lp.common.lv.bodies.projectiles.iter().len();
+                            assert_eq!(thrown, usize::from(!ends), "{case}");
+                            clear(game, lp);
+                            assert_eq!(lp.common.lv.bodies.projectiles.iter().len(), 0);
+                        }
+                    });
+                },
+            );
+        });
     });
 }
 

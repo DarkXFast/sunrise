@@ -1,4 +1,9 @@
-use std::{collections::HashSet, ops::ControlFlow, sync::Arc};
+use std::{
+    collections::HashSet,
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use sunrise_core::{
     geometry::{Direction, Vec3},
     nbt::Tag,
@@ -38,9 +43,8 @@ fn with_arrow_game(test: impl FnOnce(&mut ServerGame<'_>)) {
     });
 }
 
-/// A creative player over a stone floor at y 199, with the content mod `ruby`: its declarations
-/// are `files`, by path under `data/ruby/sunrise`.
-pub(crate) fn with_ruby_game(files: &[(&str, &str)], test: impl FnOnce(&mut ServerGame<'_>)) {
+/// The content root of the mod `ruby`: its `files` are by path under `data/ruby/sunrise`.
+pub(crate) fn with_ruby_root(files: &[(&str, &str)], test: impl FnOnce(&Path)) {
     mod_platform::__private::test_platform::install();
     let home = std::env::var_os("SUNRISE_HOME").expect("SUNRISE_HOME");
     std::fs::create_dir_all(&home).unwrap();
@@ -64,7 +68,17 @@ pub(crate) fn with_ruby_game(files: &[(&str, &str)], test: impl FnOnce(&mut Serv
     sources.select(mod_home.path(), &Default::default());
     let base = crate::prepared_test_root::prepared_root(&[]);
     let content_root = sunrise_gameplay_common::game::mods::content_root(&base, &sources).unwrap();
-    let root = content_root.prepared().to_owned();
+    test(content_root.prepared());
+    drop((content_root, mod_home));
+}
+
+/// A creative player over a stone floor at y 199, with the content mod of [`with_ruby_root`].
+pub(crate) fn with_ruby_game(files: &[(&str, &str)], test: impl FnOnce(&mut ServerGame<'_>)) {
+    with_ruby_root(files, |root| ruby_game(root.to_owned(), test));
+}
+
+fn ruby_game(root: PathBuf, test: impl FnOnce(&mut ServerGame<'_>)) {
+    let home = std::env::var_os("SUNRISE_HOME").expect("SUNRISE_HOME");
     let settings = crate::settings::Settings::default();
     let loaded = crate::game::load_resources(
         sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
@@ -136,7 +150,6 @@ pub(crate) fn with_ruby_game(files: &[(&str, &str)], test: impl FnOnce(&mut Serv
         assert!(game.run_command(lp, "fill 0 199 0 31 199 31 stone"));
     });
     test(&mut game);
-    drop((content_root, mod_home));
 }
 
 fn with_darts(test: &str, body: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn)) {
