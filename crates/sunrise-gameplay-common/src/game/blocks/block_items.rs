@@ -4,6 +4,7 @@
 //! placed item gives its block entity.
 use crate::game::api_values::TryIntoApi;
 use crate::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+use crate::game::tables::GameItems as _;
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 use sunrise_game_data::block_entity_nbt;
 use sunrise_items::{item_data, items::ItemStack};
@@ -491,7 +492,10 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let name = &self.res.facts().get(block).name;
         let previous = lp.common.lv.world.block_entities.get(&key);
         let (_, mut entity) = save::decode_block_entity_replacing(&placed, name, previous)?;
-        crate::game::jukebox_common::settle_loaded_song(&mut entity, previous, self.res.items());
+        // The client only reads its own block entity back, so a song it cannot resolve stays.
+        if server {
+            crate::game::jukebox_common::settle_loaded_song(&mut entity, previous, self.items());
+        }
         self.load_block_name(&mut lp.common, key, &entity, &placed);
         lp.common.lv.world.block_entities.insert(key, entity);
         Some(custom_data_loaded)

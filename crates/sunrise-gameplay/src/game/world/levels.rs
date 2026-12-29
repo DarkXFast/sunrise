@@ -2845,6 +2845,7 @@ impl crate::game::ServerGame<'_> {
             .map_err(|_| "the world is closed")?;
         let (streaming, save, locator, generator_type) = super::world_loading::make_streaming(
             &self.common.res,
+            self.shared_items(),
             &self.common.pack,
             &self.common.options,
             &self.server.settings,

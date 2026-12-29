@@ -403,6 +403,11 @@ impl crate::game::ServerGame<'_> {
                             &pack,
                             &options,
                             &game.server.settings,
+                            &tables
+                                .tables
+                                .as_ref()
+                                .expect("opening stages the item registry")
+                                .items,
                             biomes.expect("opening stages the biome registry"),
                             |dim| game.check_world_adoption(turn, dim),
                         )

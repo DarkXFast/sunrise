@@ -438,6 +438,122 @@ fn a_finished_clock_is_gone_from_a_saved_chunk_as_forceload_returns() {
     });
 }
 
+/// `JukeboxBlockEntity.loadAdditional` asks the world's registries: a pack's own song, or its length for a vanilla one.
+#[test]
+#[ignore = "daily"]
+fn a_loaded_clock_is_checked_against_the_worlds_pack_songs() {
+    use sunrise_core::nbt::Tag;
+    use sunrise_gameplay::game::world_loading::WorldRequest;
+    use sunrise_sim::save::{SaveTables, WorldGen, WorldPreset};
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let song = |seconds: f32, comparator: i32| {
+        format!(
+            r#"{{"sound_event":"minecraft:music_disc.cat","description":"tune","length_in_seconds":{seconds:.1},"comparator_output":{comparator}}}"#
+        )
+    };
+    for (file, text) in [
+        (
+            "datapacks/songs/pack.mcmeta",
+            r#"{"pack":{"description":"songs"}}"#.to_owned(),
+        ),
+        (
+            "datapacks/songs/data/test/jukebox_song/tune.json",
+            song(100.0, 7),
+        ),
+        (
+            "datapacks/songs/data/minecraft/jukebox_song/11.json",
+            song(1.0, 11),
+        ),
+        (
+            "datapacks.json",
+            r#"{"enabled":["file/songs"],"disabled":[]}"#.to_owned(),
+        ),
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let flat = WorldGen {
+        preset: WorldPreset::Flat,
+        ..WorldGen::default()
+    };
+    sunrise_sim::save::write_world_gen_settings(root, 1, flat).unwrap();
+    sunrise_gameplay::game::native_entity_refs::tests::with_game(|game| {
+        game.with_turn(|game, lp| {
+            let rules = Arc::new(sunrise_game_data::gamerules::RuleRegistry::vanilla());
+            let mut request =
+                WorldRequest::new("test", Some("test"), Some(1), true, None, rules).unwrap();
+            request.save_root = root.to_owned();
+            game.load_world(lp, request).unwrap();
+            assert!(!game.res.items().songs.contains_key("test:tune"));
+
+            let registry = game.pack.assets.registry;
+            let mut state = registry
+                .state(registry.default_state("minecraft:jukebox").unwrap())
+                .unwrap()
+                .clone();
+            state.properties.insert("has_record".into(), "true".into());
+            let state = registry.id(&state).unwrap();
+            let mut tune = ItemStack::new("minecraft:stick", 1);
+            tune.data_mut().set_other(
+                "minecraft:jukebox_playable",
+                Some(Tag::String("test:tune".into())),
+            );
+            let eleven = ItemStack::new("minecraft:music_disc_11", 1);
+            // Songs of 2000 and 20 ticks, each finished a second past its end.
+            let cases = [
+                (200, &tune, 2019, Some(2019), 7),
+                (210, &tune, 2020, None, 7),
+                (220, &eleven, 39, Some(39), 11),
+                (230, &eleven, 40, None, 11),
+            ];
+            let mut chunk = Chunk::empty(60, 60);
+            for (y, record, ticks, ..) in cases {
+                chunk.set(1, y, 2, state.0);
+                let jukebox = Jukebox {
+                    items: [Some(record.clone())],
+                    ticks,
+                    song_clock_present: true,
+                    playing: true,
+                };
+                chunk
+                    .block_entities
+                    .push(((961, y, 962), BlockEntity::Jukebox(jukebox)));
+            }
+            let save = lp.lv.save.0.clone();
+            save.tables
+                .get_or_init(|| Arc::new(SaveTables::new(&game.pack.assets)));
+            save.save(&[Arc::new(chunk)], registry, game.res.biomes())
+                .unwrap();
+
+            assert!(!lp.common.lv.world.chunks.contains_key(&(60, 60)));
+            assert!(game.run_command(lp, "forceload add 961 962"));
+            for (y, _, _, want, comparator) in cases {
+                let tag = game.block_entity_nbt(lp, [961, y, 962]).unwrap();
+                let clock = sunrise_sim::save::number(tag.get("ticks_since_song_started"));
+                assert_eq!(clock, want, "{y}");
+                let signals = sunrise_gameplay_common::game::jukebox_common::jukebox_signals(
+                    &lp.common.lv.world,
+                    game.items(),
+                    sunrise_core::position::BlockPos::new(961, y, 962),
+                );
+                let power = if want.is_some() { 15 } else { 0 };
+                assert_eq!(signals, Some((power, comparator)), "{y}");
+            }
+            // `/data` loads through the same registries.
+            for (y, ticks, want) in [(210, 100, 100), (220, 40, 39)] {
+                let merge =
+                    format!("data merge block 961 {y} 962 {{ticks_since_song_started:{ticks}L}}");
+                assert!(game.run_command(lp, &merge), "{merge}");
+                let tag = game.block_entity_nbt(lp, [961, y, 962]).unwrap();
+                let clock = sunrise_sim::save::number(tag.get("ticks_since_song_started"));
+                assert_eq!(clock, Some(want), "{merge}");
+            }
+        });
+    });
+}
+
 /// The same three cases on the load path itself, which needs no resources: only
 /// a saved clock brings a song back, and it comes back unstarted.
 #[test]

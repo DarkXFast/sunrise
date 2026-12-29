@@ -662,9 +662,15 @@ impl crate::game::ServerGame<'_> {
         if pistons.is_empty() {
             return;
         }
+        let items = self.shared_items();
         for &(pos, piston) in &pistons {
-            self.common
-                .restore_moving_piston(&mut lp.common, pos, piston, saved.as_deref());
+            self.common.restore_moving_piston(
+                &mut lp.common,
+                pos,
+                piston,
+                saved.as_deref(),
+                &items,
+            );
         }
         if let Some(c) = lp.common.lv.world.chunks.get_mut(&key) {
             let c = Arc::make_mut(c);
@@ -3495,7 +3501,7 @@ pub fn join_saved_team(board: &mut Scoreboard, name: &str, tag: &Tag) -> bool {
     true
 }
 
-use sunrise_gameplay_common::game::tables::GameItems as _;
+use sunrise_gameplay_common::game::tables::{GameItems as _, WorldTablesExt as _};
 
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 
