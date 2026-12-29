@@ -3,6 +3,7 @@ use super::access::HolderSetRef;
 use super::bind::{BindError, Binder, Obj, at, opt, req};
 use super::kinds::*;
 use super::tree::*;
+use super::typed::{settle_damage, settle_entity, settle_location};
 use crate::rows::{BlockRow, ItemRow};
 use serde_json::Value;
 use sunrise_core::identifier::Identifier;
@@ -3320,7 +3321,7 @@ impl Binder<'_> {
                 },
             },
             LootFunctionKind::SetCustomData => FunctionBody::SetCustomData {
-                tag: self.b_json(req(obj, "tag", p)?, &at(p, "tag"))?,
+                tag: self.b_nbt(req(obj, "tag", p)?, &at(p, "tag"))?,
             },
             LootFunctionKind::SetComponents => FunctionBody::SetComponents {
                 components: self
@@ -3708,7 +3709,7 @@ impl Binder<'_> {
             }
             LootConditionKind::EntityProperties => ConditionBody::EntityProperties {
                 predicate: match opt(obj, "predicate") {
-                    Some(v) => Some(self.b_json(v, &at(p, "predicate"))?),
+                    Some(v) => Some(self.b_settled(v, &at(p, "predicate"), settle_entity)?),
                     None => None,
                 },
                 entity: self.b_enum::<EntityTarget>(req(obj, "entity", p)?, &at(p, "entity"))?,
@@ -3749,13 +3750,13 @@ impl Binder<'_> {
             LootConditionKind::SurvivesExplosion => ConditionBody::SurvivesExplosion,
             LootConditionKind::DamageSourceProperties => ConditionBody::DamageSourceProperties {
                 predicate: match opt(obj, "predicate") {
-                    Some(v) => Some(self.b_json(v, &at(p, "predicate"))?),
+                    Some(v) => Some(self.b_settled(v, &at(p, "predicate"), settle_damage)?),
                     None => None,
                 },
             },
             LootConditionKind::LocationCheck => ConditionBody::LocationCheck {
                 predicate: match opt(obj, "predicate") {
-                    Some(v) => Some(self.b_json(v, &at(p, "predicate"))?),
+                    Some(v) => Some(self.b_settled(v, &at(p, "predicate"), settle_location)?),
                     None => None,
                 },
                 offset: self.b_offsets(obj, p)?,
