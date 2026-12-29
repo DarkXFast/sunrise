@@ -300,9 +300,10 @@ means no stacks, not an error. Missing entity or position answers empty.
 
 Loot bind and slot-source validation accept a registered type and refuse an
 unknown one, naming it. A bound source nested in vanilla `group`, `filtered` or
-`limit_slots` keeps that vanilla order. Execute still addresses live slots, so a
-registered source that only answers stacks is not yet a write target for
-`/execute` or `/item`. Command admission accepts a registered type id.
+`limit_slots` keeps that vanilla order. `/execute if items|slots` and
+`/item ... from` read the stacks a registered source answers. `/item replace`,
+`fill` and `override` still write live slots, so a registered source is refused
+as a write target. Command admission accepts a registered type id.
 
 ## Container loot
 

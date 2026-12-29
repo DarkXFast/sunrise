@@ -344,7 +344,9 @@ fn validate_nested_slot_source(
         return Ok(());
     }
     let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
-    match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+    let parsed = sunrise_core::identifier::Identifier::parse(kind).ok();
+    let canonical = parsed.as_ref().map(|id| id.as_str()).unwrap_or(kind);
+    match canonical.strip_prefix("minecraft:").unwrap_or(canonical) {
         "group" => validate_nested_slot_source(&value["terms"], registry, load),
         "contents" | "limit_slots" => {
             validate_nested_slot_source(&value["slot_source"], registry, load)
@@ -355,14 +357,12 @@ fn validate_nested_slot_source(
         }
         "slot_range" | "empty" => Ok(()),
         _ => {
-            let registered = sunrise_core::identifier::Identifier::parse(kind)
-                .ok()
-                .is_some_and(|id| {
-                    registry
-                        .get_or_init(load)
-                        .as_deref()
-                        .is_some_and(|r| r.contains_slot_source(id.as_str()))
-                });
+            let registered = parsed.as_ref().is_some_and(|id| {
+                registry
+                    .get_or_init(load)
+                    .as_deref()
+                    .is_some_and(|r| r.contains_slot_source(id.as_str()))
+            });
             if registered {
                 Ok(())
             } else {
@@ -454,6 +454,20 @@ mod slot_source_tests {
         );
         let err = validate_slot_source(&json!({"type": "example:network_slot"})).unwrap_err();
         assert!(err.contains("example:network_slot"), "{err}");
+    }
+
+    #[test]
+    fn nested_empty_namespace_slot_source_validates() {
+        assert_eq!(validate_slot_source(&json!({"type": ":empty"})), Ok(()));
+        assert_eq!(
+            super::validate_loot_table(&json!({"pools":[{"rolls":1,"entries":[{
+                "type":"minecraft:slots",
+                "slot_source":{"type":":empty"}
+            }]}]})),
+            Ok(())
+        );
+        let err = validate_slot_source(&json!({"type": "example:nope"})).unwrap_err();
+        assert!(err.contains("example:nope"), "{err}");
     }
 }
 

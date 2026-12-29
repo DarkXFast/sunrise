@@ -70,7 +70,7 @@ pub trait ModLootCondition: Send + Sync + 'static {
 
 /// A map codec in `Registries.SLOT_SOURCE_TYPE`, registered before data loads.
 /// Decodes each slot source JSON object once at load time into a bound [`ModSlotSource`].
-/// The same registration serves loot tables, item modifiers, and execute.
+/// The same registration serves loot tables, item modifiers, and execute reads.
 pub trait ModSlotSourceCodec: Send + Sync + 'static {
     /// Decode one slot source object once at load/bind time, not resolve time.
     /// Unknown fields are retained for this codec. A failure refuses the candidate

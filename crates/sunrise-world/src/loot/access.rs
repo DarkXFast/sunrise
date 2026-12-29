@@ -297,6 +297,8 @@ pub struct RegisteredSlotCopy {
     pub count: i32,
     /// Damage, or 0 when the stack is undamaged.
     pub damage: i32,
+    /// Component patch, including a `!minecraft:damage` removal marker when present.
+    pub components: Option<Compound>,
 }
 
 /// Operands a registered slot source may read: loot facts when this is a roll.

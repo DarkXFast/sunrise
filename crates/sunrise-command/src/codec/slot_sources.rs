@@ -190,6 +190,9 @@ mod tests {
             r#"{type:"limit_slots",limit:1L,slot_source:"complete:one"}"#,
             r##"{type:"group",terms:"#complete:selection"}"##,
             r#"{type:"slot_range",source:"this",slots:"weapon.mainhand"}"#,
+            r#"{type:":empty"}"#,
+            r#"{type:"empty"}"#,
+            r#"{type:"limit_slots",limit:1,slot_source:{type:":empty"}}"#,
             // A quoted single holder, at the top and as a group's terms.
             r#""complete:one""#,
             r#"{type:"group",terms:"complete:one"}"#,
