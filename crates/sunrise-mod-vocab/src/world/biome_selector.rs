@@ -246,9 +246,7 @@ mod tests {
         FakeTags {
             entries: entries
                 .iter()
-                .map(|(tag, members)| {
-                    (*tag, members.iter().map(|id| key(id)).collect::<Vec<_>>())
-                })
+                .map(|(tag, members)| (*tag, members.iter().map(|id| key(id)).collect::<Vec<_>>()))
                 .collect(),
             unavailable: false,
         }
@@ -311,13 +309,7 @@ mod tests {
                     "minecraft:cold_ocean",
                 ],
             ),
-            (
-                IS_COLD,
-                &[
-                    "minecraft:snowy_plains",
-                    "minecraft:cold_ocean",
-                ],
-            ),
+            (IS_COLD, &["minecraft:snowy_plains", "minecraft:cold_ocean"]),
             (IS_OCEAN, &["minecraft:cold_ocean"]),
         ]);
         let cold_overworld = BiomeSelector::all_of([
@@ -329,33 +321,29 @@ mod tests {
         assert!(!cold_overworld.matches(&t, &key("minecraft:plains")));
         assert!(!cold_overworld.matches(&t, &key("minecraft:cold_ocean")));
 
-        let either = BiomeSelector::category(BiomeCategory::Overworld)
-            .or(BiomeSelector::tag(IS_OCEAN));
+        let either =
+            BiomeSelector::category(BiomeCategory::Overworld).or(BiomeSelector::tag(IS_OCEAN));
         assert!(either.matches(&t, &key("minecraft:plains")));
         assert!(either.matches(&t, &key("minecraft:cold_ocean")));
         assert!(!either.matches(&t, &key("minecraft:nether_wastes")));
 
-        assert!(!BiomeSelector::all().negate().matches(&t, &key("minecraft:plains")));
+        assert!(
+            !BiomeSelector::all()
+                .negate()
+                .matches(&t, &key("minecraft:plains"))
+        );
         assert!(BiomeSelector::all_of([]).matches(&t, &key("minecraft:plains")));
         assert!(!BiomeSelector::any_of([]).matches(&t, &key("minecraft:plains")));
 
-        let duplicate_and = BiomeSelector::all_of([
-            BiomeSelector::tag(IS_COLD),
-            BiomeSelector::tag(IS_COLD),
-        ]);
+        let duplicate_and =
+            BiomeSelector::all_of([BiomeSelector::tag(IS_COLD), BiomeSelector::tag(IS_COLD)]);
         let single_and = BiomeSelector::tag(IS_COLD);
-        let reordered_and = BiomeSelector::all_of([
-            BiomeSelector::tag(IS_COLD),
-            BiomeSelector::tag(IS_FOREST),
-        ]);
-        let canonical_and = BiomeSelector::all_of([
-            BiomeSelector::tag(IS_FOREST),
-            BiomeSelector::tag(IS_COLD),
-        ]);
-        let duplicate_or = BiomeSelector::any_of([
-            BiomeSelector::tag(IS_COLD),
-            BiomeSelector::tag(IS_COLD),
-        ]);
+        let reordered_and =
+            BiomeSelector::all_of([BiomeSelector::tag(IS_COLD), BiomeSelector::tag(IS_FOREST)]);
+        let canonical_and =
+            BiomeSelector::all_of([BiomeSelector::tag(IS_FOREST), BiomeSelector::tag(IS_COLD)]);
+        let duplicate_or =
+            BiomeSelector::any_of([BiomeSelector::tag(IS_COLD), BiomeSelector::tag(IS_COLD)]);
         let single_or = BiomeSelector::tag(IS_COLD);
         let reordered_or = BiomeSelector::any_of([
             BiomeSelector::tag(IS_COLD),
@@ -365,7 +353,11 @@ mod tests {
             BiomeSelector::category(BiomeCategory::Overworld),
             BiomeSelector::tag(IS_COLD),
         ]);
-        for id in ["minecraft:snowy_plains", "minecraft:plains", "minecraft:cold_ocean"] {
+        for id in [
+            "minecraft:snowy_plains",
+            "minecraft:plains",
+            "minecraft:cold_ocean",
+        ] {
             let b = key(id);
             assert_eq!(duplicate_and.matches(&t, &b), single_and.matches(&t, &b));
             assert_eq!(reordered_and.matches(&t, &b), canonical_and.matches(&t, &b));
