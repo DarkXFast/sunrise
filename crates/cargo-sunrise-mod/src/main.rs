@@ -108,26 +108,8 @@ fn main() -> ExitCode {
                 uses,
                 with,
                 release,
-            }) => {
-                sdk_cmds::check_mod(entry, Path::new("."), uses, &with, release).map(|()| {
-                    let _ = sdk_cmds::write_checked_project_hint(
-                        &mut std::io::stderr().lock(),
-                        entry,
-                        Path::new("."),
-                    );
-                })
-            }
-            Ok(Check::File(file)) => {
-                let json = file.json;
-                let path = Path::new(file.file).to_path_buf();
-                check(file).map(|()| {
-                    let _ = sdk_cmds::write_checked_package_hint(
-                        &mut std::io::stderr().lock(),
-                        &path,
-                        json,
-                    );
-                })
-            }
+            }) => sdk_cmds::check_mod(entry, Path::new("."), uses, &with, release),
+            Ok(Check::File(file)) => check(file),
             Ok(Check::Fit { package, builds }) => {
                 let code = sdk_cmds::check_fit(entry, package, &builds);
                 if code != ExitCode::SUCCESS {
@@ -305,7 +287,9 @@ fn build_command(
     if let Some(bundle) = page::write_bundle(root, &output.dir, &package.manifest)? {
         println!("Built {}", bundle.display());
     }
-    let _ = sdk_cmds::write_built_package_hint(&mut std::io::stderr().lock(), &path);
+    if native && let Some(hint) = sdk_cmds::archived_rebuild_hint(&path) {
+        eprintln!("note: {hint}");
+    }
     Ok(path)
 }
 
@@ -942,7 +926,7 @@ fn check(wanted: CheckFile<'_>) -> Result<(), String> {
     } = wanted;
     let path = Path::new(file);
     let kind = kind.map(|k| sunrise_mod_package::index::Kind::from(k.to_string()));
-    let report = check::check_release(path, kind, attestation, repository);
+    let report = check::check_release(path, kind, attestation, repository, !json);
     if json {
         let json = match &report {
             Ok(r) => serde_json::json!({"ok": true, "report": r.json()}),
@@ -953,6 +937,9 @@ fn check(wanted: CheckFile<'_>) -> Result<(), String> {
     let report = report?;
     if !json {
         print!("{}", report.text());
+        if let Some(hint) = report.rebuild_hint {
+            eprintln!("note: {hint}");
+        }
     }
     Ok(())
 }

@@ -13,7 +13,6 @@ use mod_surface::uses::{Change, Fit, USES_FILE, UsesTable};
 use mod_surface::{Surface, leaf};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use sunrise_mod_package::{Manifest, Package, manifest::MAX_USES};
@@ -244,261 +243,75 @@ pub(crate) enum Subject {
     NotApplicable { message: String },
 }
 
-enum NightlyEligibility {
-    Pinned { nightly: String },
-    Eligible { nightly: String },
-    ExactBuildOnly { reason: String },
-    MissingUses,
-    UnreadableUses { reason: String },
-    Changed { count: usize },
-    Unknown { reason: String },
-}
-
-impl NightlyEligibility {
-    fn hint(self, name: &str) -> String {
-        let sdk = "Native binaries depend on an exact SDK build and must be rebuilt for Nightly.";
-        match self {
-            Self::Pinned { nightly } => {
-                format!("Nightly rebuild: {name} is already pinned to {nightly}; {sdk}")
-            }
-            Self::Eligible { nightly } => {
-                format!("Nightly rebuild: {name} is eligible against {nightly}; {sdk}")
-            }
-            Self::ExactBuildOnly { reason } => format!(
-                "Nightly rebuild: {name} cannot be judged because it is exact-build-only ({}). {sdk}",
-                one_line(&reason)
-            ),
-            Self::MissingUses => format!(
-                "Nightly rebuild: {name} cannot be judged because the package has no readable uses table. Rebuild the package to record its uses. {sdk}"
-            ),
-            Self::UnreadableUses { reason } => format!(
-                "Nightly rebuild: {name} cannot be judged because the uses metadata cannot be read ({}). Rebuild the package to record its uses. {sdk}",
-                one_line(&reason)
-            ),
-            Self::Changed { count } => {
-                let items = if count == 1 {
-                    "item changed"
-                } else {
-                    "items changed"
-                };
-                format!(
-                    "Nightly rebuild: {name} is not eligible against the current Nightly; {count} used API or game-code {items}. Update the source for the Nightly SDK. {sdk}"
-                )
-            }
-            Self::Unknown { reason } => format!(
-                "Nightly rebuild: {name} eligibility is unknown ({}). {sdk}",
-                one_line(&reason)
-            ),
+/// Explains the source's portability using only the metadata already available to the command.
+fn nightly_hint(pin: &str, restriction: Result<(), String>) -> String {
+    let nightly = crate::default_nightly_tag();
+    match restriction {
+        Ok(()) => format!(
+            "Nightly rebuild: source can carry forward while the API items and declared game code it uses stay unchanged. Native binaries must be rebuilt for the target SDK. Run `cargo sunrise-mod check --build {nightly}` to check a specific build."
+        ),
+        Err(reason) => {
+            let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!(
+                "Nightly rebuild: portability beyond pinned build {pin} cannot be established ({reason}). Native binaries must be rebuilt for the target SDK."
+            )
         }
     }
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-enum EligibilityInput {
-    ExactBuildOnly(String),
-    MissingUses,
-    UnreadableUses(String),
-    Unknown(String),
-    Table {
-        manifest: Manifest,
-        table: UsesTable,
-    },
-}
-
-/// Writes the optional post-command hint to a caller-selected stream, which keeps the diagnostic
-/// out of JSON stdout and lets the command leave stderr untouched when it does not apply.
-pub(crate) fn write_nightly_hint(
-    writer: &mut impl Write,
-    hint: Option<&str>,
-) -> std::io::Result<()> {
-    if let Some(hint) = hint {
-        writeln!(writer, "note: {hint}")?;
+fn package_rebuild_hint(path: &Path, manifest: &Manifest) -> Option<String> {
+    let native = manifest.native.as_ref()?;
+    let pin = &native.sunrise;
+    if let Some(table) = game_uses::unjudged(manifest) {
+        return Some(exact_rebuild_hint(pin, &format!("it has a {table} table")));
     }
-    Ok(())
-}
 
-/// Eligibility for the package just built or checked. A content package has no native binary and
-/// therefore gets no hint. Failures in this optional comparison are reported as unknown and never
-/// change the successful build/check result.
-pub(crate) fn nightly_rebuild_hint_for_package(path: &Path) -> Option<String> {
-    let package = Package::read(path).ok()?;
-    let Some(native) = &package.manifest.native else {
-        return None;
-    };
-    let name = package.manifest.name.clone();
-    let pin = native.sunrise.clone();
-    let input = if let Some(why) = game_uses::unjudged(&package.manifest) {
-        EligibilityInput::ExactBuildOnly(format!("it has a {why} table"))
-    } else {
-        match Package::entry(path, USES_FILE, MAX_USES) {
-            Ok(None) => EligibilityInput::MissingUses,
-            Err(why) => EligibilityInput::UnreadableUses(why),
-            Ok(Some(bytes)) => match UsesTable::read(&bytes) {
-                Ok(table) if table.made_for == pin => EligibilityInput::Table {
-                    manifest: package.manifest,
-                    table,
-                },
-                Ok(table) => EligibilityInput::UnreadableUses(format!(
-                    "the list was made for {}, but the package pins {}",
-                    table.made_for, pin
-                )),
-                Err(why) => EligibilityInput::UnreadableUses(why.to_string()),
-            },
+    let validate = || {
+        let bytes = Package::entry(path, USES_FILE, MAX_USES)?
+            .ok_or_else(|| format!("package has no {USES_FILE}"))?;
+        let table = UsesTable::read(&bytes).map_err(|err| format!("{USES_FILE}: {err}"))?;
+        if table.made_for != *pin {
+            return Err(format!(
+                "{USES_FILE} records build {}, expected {pin}",
+                table.made_for
+            ));
         }
-    };
-    Some(nightly_hint(Path::new("."), &name, input))
-}
-
-/// The successful build route writes the package hint to the selected stderr stream.
-pub(crate) fn write_built_package_hint(
-    writer: &mut impl Write,
-    path: &Path,
-) -> std::io::Result<()> {
-    let hint = nightly_rebuild_hint_for_package(path);
-    write_nightly_hint(writer, hint.as_deref())
-}
-
-/// Package check's machine-readable mode owns stdout and promises silence on stderr after a
-/// successful check, so it never reads or emits an eligibility hint.
-pub(crate) fn write_checked_package_hint(
-    writer: &mut impl Write,
-    path: &Path,
-    json: bool,
-) -> std::io::Result<()> {
-    let hint = if json {
-        None
-    } else {
-        nightly_rebuild_hint_for_package(path)
-    };
-    write_nightly_hint(writer, hint.as_deref())
-}
-
-/// Eligibility for the source project after `check` has succeeded. Uses the same scanner and
-/// pinned SDK data as packing, then the native build-fit judge for the current Nightly.
-pub(crate) fn nightly_rebuild_hint_for_project(entry: ChildEntry, root: &Path) -> Option<String> {
-    let manifest = match crate::read_manifest(root) {
-        Ok(manifest) => manifest,
-        Err(why) => return Some(NightlyEligibility::Unknown { reason: why }.hint("native mod")),
-    };
-    let Some(native) = &manifest.native else {
-        return None;
-    };
-    let name = manifest.name.clone();
-    let input = if let Some(why) = game_uses::unjudged(&manifest) {
-        EligibilityInput::ExactBuildOnly(format!("it has a {why} table"))
-    } else {
-        let sdk = match fetch_pinned(root, &native.sunrise) {
-            Ok(sdk) => sdk,
-            Err(why) => {
-                return Some(NightlyEligibility::Unknown { reason: why }.hint(&name));
-            }
-        };
-        let surface = match surface_of(&sdk) {
-            Ok(surface) => surface,
-            Err(why) => return Some(NightlyEligibility::Unknown { reason: why }.hint(&name)),
-        };
-        match uses_table::scan(entry, root, &manifest, surface) {
-            Ok(Scanned::Uses(uses)) => match uses_table::table(&uses, &manifest, &sdk) {
-                Ok(table) => EligibilityInput::Table { manifest, table },
-                Err(why) => EligibilityInput::Unknown(why),
-            },
-            Ok(Scanned::Exact(why)) => EligibilityInput::ExactBuildOnly(why),
-            Ok(Scanned::Unread(why)) => EligibilityInput::UnreadableUses(why),
-            Err(why) => EligibilityInput::Unknown(why),
-        }
-    };
-    Some(nightly_hint(root, &name, input))
-}
-
-/// The successful source-check route writes the project hint to the selected stderr stream.
-pub(crate) fn write_checked_project_hint(
-    writer: &mut impl Write,
-    entry: ChildEntry,
-    root: &Path,
-) -> std::io::Result<()> {
-    let hint = nightly_rebuild_hint_for_project(entry, root);
-    write_nightly_hint(writer, hint.as_deref())
-}
-
-impl EligibilityInput {
-    fn into_status(self) -> Result<(Manifest, UsesTable), NightlyEligibility> {
-        match self {
-            Self::ExactBuildOnly(reason) => Err(NightlyEligibility::ExactBuildOnly { reason }),
-            Self::MissingUses => Err(NightlyEligibility::MissingUses),
-            Self::UnreadableUses(reason) => Err(NightlyEligibility::UnreadableUses { reason }),
-            Self::Unknown(reason) => Err(NightlyEligibility::Unknown { reason }),
-            Self::Table { manifest, table } => Ok((manifest, table)),
-        }
-    }
-}
-
-fn nightly_hint(root: &Path, name: &str, input: EligibilityInput) -> String {
-    let (manifest, mut table) = match input.into_status() {
-        Ok(data) => data,
-        Err(status) => return status.hint(name),
-    };
-    let made_for = table.made_for.clone();
-    let target = match fetch_build(root, "nightly") {
-        Ok(target) => target,
-        Err(reason) => return NightlyEligibility::Unknown { reason }.hint(name),
-    };
-    if target.build() == made_for {
-        return NightlyEligibility::Pinned {
-            nightly: target.name,
-        }
-        .hint(name);
-    }
-    let target_surface = match surface_of(&target) {
-        Ok(surface) => surface,
-        Err(reason) => return NightlyEligibility::Unknown { reason }.hint(name),
-    };
-    let made_for_surface = OnceCell::new();
-    let judged = check::judge(
-        &manifest,
-        Builds {
-            made_for: &made_for,
-            build: target.build(),
-            mixins_rev: &target.index.mixins.rev,
-        },
-        || Ok(&mut table),
-        &mut || Ok(target_surface),
-        &mut || build_data(&manifest, &target),
-        Some(&mut || {
-            made_for_surface
-                .get_or_init(|| fetch_made_for_surface(root, &made_for))
-                .as_deref()
-                .map_err(Clone::clone)
-        }),
-    );
-    let judged = match judged {
-        Ok(judged) => judged,
-        Err(reason) => return NightlyEligibility::Unknown { reason }.hint(name),
-    };
-    match judged.verdict {
-        Verdict::MadeFor => NightlyEligibility::Pinned {
-            nightly: target.name,
-        },
-        Verdict::Fits { .. } => NightlyEligibility::Eligible {
-            nightly: target.name,
-        },
-        Verdict::Exact { why, .. } => NightlyEligibility::ExactBuildOnly {
-            reason: why.to_owned(),
-        },
-        Verdict::NoList { why, .. } => NightlyEligibility::UnreadableUses {
-            reason: format!("the uses table does not contain enough metadata ({why:?})"),
-        },
-        Verdict::DoesNotFit { misfits, .. } => NightlyEligibility::Changed {
-            count: misfits
+        if game_uses::declared(manifest)
+            && !table
+                .entries
                 .iter()
-                .map(|misfit| misfit.id.as_str())
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-        },
-    }
-    .hint(name)
+                .any(|entry| entry.id.starts_with(game_uses::PREFIX))
+        {
+            return Err(format!(
+                "{USES_FILE} has no fingerprints for declared game code"
+            ));
+        }
+        let bytes = Package::entry(
+            path,
+            "Cargo.toml",
+            sunrise_mod_package::manifest::MAX_MANIFEST,
+        )?
+        .ok_or_else(|| "package has no Cargo.toml".to_owned())?;
+        let cargo = std::str::from_utf8(&bytes).map_err(|err| format!("Cargo.toml: {err}"))?;
+        let bundle = sunrise_native_build::Bundle {
+            manifest: manifest.clone(),
+            dir: path.to_path_buf(),
+        };
+        sunrise_native_build::api::Project::parse(&bundle, cargo).map_err(|err| err.to_string())?;
+        Ok(())
+    };
+    Some(nightly_hint(pin, validate()))
+}
+
+fn exact_rebuild_hint(pin: &str, reason: &str) -> String {
+    format!(
+        "Nightly rebuild: source is restricted to pinned build {pin} ({reason}). Native binaries must be rebuilt for the target SDK."
+    )
+}
+
+pub(crate) fn archived_rebuild_hint(path: &Path) -> Option<String> {
+    let package = Package::read(path).ok()?;
+    package_rebuild_hint(path, &package.manifest)
 }
 
 /// What the package at `path` gives `fits` to judge.
@@ -1102,11 +915,15 @@ fn check_mod_with_fetch(
             if show_uses {
                 print!("{}", uses_table::list(&uses));
             }
+            eprintln!("note: {}", nightly_hint(&native.sunrise, Ok(())));
         }
-        Scanned::Exact(_) => println!(
-            "{} is made for exactly one build ({}); it has no uses table.",
-            package.manifest.name, sdk.name
-        ),
+        Scanned::Exact(reason) => {
+            println!(
+                "{} is made for exactly one build ({}); it has no uses table.",
+                package.manifest.name, sdk.name
+            );
+            eprintln!("note: {}", exact_rebuild_hint(&native.sunrise, &reason));
+        }
         Scanned::Unread(why) => return Err(why),
     }
     Ok(())
@@ -1191,125 +1008,46 @@ mod tests {
     const BUILD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const OTHER_BUILD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    fn captured_hint(hint: Option<&str>) -> String {
-        let mut stderr = Vec::new();
-        write_nightly_hint(&mut stderr, hint).unwrap();
-        String::from_utf8(stderr).unwrap()
-    }
-
     #[test]
-    fn nightly_rebuild_hint_covers_eligibility_and_build_scoped_sdk_dependency() {
-        let eligible = NightlyEligibility::Eligible {
-            nightly: "nightly-26.3-2026-12-24".into(),
-        }
-        .hint("Greeter");
-        let captured = captured_hint(Some(&eligible));
-        assert!(captured.contains("is eligible against nightly-26.3-2026-12-24"));
-        assert!(captured.contains("depend on an exact SDK build and must be rebuilt"));
-
-        let pinned = NightlyEligibility::Pinned {
-            nightly: "nightly-26.3-2026-12-24".into(),
-        }
-        .hint("Greeter");
-        assert!(captured_hint(Some(&pinned)).contains("already pinned to nightly-26.3-2026-12-24"));
-
-        let exact = NightlyEligibility::ExactBuildOnly {
-            reason: "it has a [[native.bridge]] table".into(),
-        }
-        .hint("Greeter");
-        assert!(captured_hint(Some(&exact)).contains("exact-build-only"));
-
-        let unreadable = NightlyEligibility::UnreadableUses {
-            reason: "invalid uses.json".into(),
-        }
-        .hint("Greeter");
-        assert!(captured_hint(Some(&unreadable)).contains("uses metadata cannot be read"));
-    }
-
-    #[test]
-    fn content_and_json_package_checks_leave_captured_stderr_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("greeter.smod");
-        let manifest = "id='greeter'\nname='Greeter'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n";
-        let file = Package::write_files(
-            manifest,
-            &[("assets/greeter/greeter.txt", b"hello".as_slice())],
-        )
-        .unwrap();
-        std::fs::write(&path, file).unwrap();
-        let mut stderr = Vec::new();
-        write_checked_package_hint(&mut stderr, &path, false).unwrap();
-        assert!(String::from_utf8(stderr).unwrap().is_empty());
-
-        let native_manifest = format!("{manifest}[native]\ngame='26.3'\nsunrise='{BUILD}'\n");
-        let no_uses = Package::write_files(
-            &native_manifest,
-            &[("src/lib.rs", b"pub fn greet() {}".as_slice())],
-        )
-        .unwrap();
-        std::fs::write(&path, no_uses).unwrap();
-        let mut json_stderr = Vec::new();
-        write_checked_package_hint(&mut json_stderr, &path, true).unwrap();
-        assert!(String::from_utf8(json_stderr).unwrap().is_empty());
-
-        let mut check_stderr = Vec::new();
-        write_checked_package_hint(&mut check_stderr, &path, false).unwrap();
-        assert!(
-            String::from_utf8(check_stderr)
-                .unwrap()
-                .contains("no readable uses table")
-        );
-
-        let mut build_stderr = Vec::new();
-        write_built_package_hint(&mut build_stderr, &path).unwrap();
-        assert!(
-            String::from_utf8(build_stderr)
-                .unwrap()
-                .contains("no readable uses table")
-        );
-    }
-
-    #[test]
-    fn successful_project_check_route_writes_the_exact_build_hint() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest = format!(
-            "id='greeter'\nname='Greeter'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nsunrise='{BUILD}'\n[[native.module]]\nid='runtime'\nfile='crates/sunrise-client/src/game.rs'\nname='runtime'\nsource='src/runtime.rs'\n"
-        );
-        std::fs::write(dir.path().join(MANIFEST), manifest).unwrap();
-
-        let mut stderr = Vec::new();
-        write_checked_project_hint(&mut stderr, mod_surface::child::child_entry(), dir.path())
-            .unwrap();
-        assert!(
-            String::from_utf8(stderr)
-                .unwrap()
-                .contains("cannot be judged because it is exact-build-only")
-        );
-    }
-
-    #[test]
-    fn native_package_with_unreadable_uses_metadata_gets_a_captured_reason() {
+    fn package_hint_uses_pinned_metadata_and_validates_sdk_dependency_paths() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("greeter.smod");
         let manifest = format!(
             "id='greeter'\nname='Greeter'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nsunrise='{BUILD}'\n"
         );
-        let bytes = Package::write_files(
-            &manifest,
-            &[
-                ("src/lib.rs", b"pub fn greet() {}".as_slice()),
-                (USES_FILE, b"not json".as_slice()),
-            ],
-        )
-        .unwrap();
-        std::fs::write(&path, bytes).unwrap();
-        let mut stderr = Vec::new();
-        write_checked_package_hint(&mut stderr, &path, false).unwrap();
-        assert!(
-            String::from_utf8(stderr)
-                .unwrap()
-                .contains("uses metadata cannot be read")
+        let cargo = "[package]\nname='greeter'\n[dependencies.api]\npackage='sunrise-mod-api'\npath='.sunrise/sdk/api/crates/sunrise-mod-api'\n";
+        let cargo_with_target = format!(
+            "{cargo}[target.'cfg(unix)'.dependencies.target_api]\npackage='sunrise-mod-api'\npath='elsewhere'\n"
         );
+        let uses = UsesTable {
+            schema: mod_surface::uses::USES_SCHEMA,
+            made_for: BUILD.to_owned(),
+            entries: Vec::new(),
+        }
+        .to_json();
+        let cases = [
+            (Some(cargo), Some(uses.as_str()), "source can carry forward"),
+            (
+                Some(cargo_with_target.as_str()),
+                Some(uses.as_str()),
+                "E_SDK_SOURCE: target_api",
+            ),
+            (None, Some(uses.as_str()), "package has no Cargo.toml"),
+            (Some(cargo), None, "package has no uses.json"),
+            (Some(cargo), Some("not json"), "uses.json:"),
+        ];
+        let parsed = Manifest::parse(&manifest).unwrap();
+        for (cargo, uses, expected) in cases {
+            let mut entries = vec![("src/lib.rs", b"pub fn greet() {}".as_slice())];
+            entries.extend(cargo.map(|cargo| ("Cargo.toml", cargo.as_bytes())));
+            entries.extend(uses.map(|uses| (USES_FILE, uses.as_bytes())));
+            std::fs::write(&path, Package::write_files(&manifest, &entries).unwrap()).unwrap();
+            let hint = package_rebuild_hint(&path, &parsed).unwrap();
+            assert!(hint.contains(expected), "{hint}");
+        }
+        assert!(!dir.path().join(".sunrise").exists());
+        let content = manifest.split("[native]").next().unwrap();
+        assert!(package_rebuild_hint(&path, &Manifest::parse(content).unwrap()).is_none());
     }
 
     #[test]
