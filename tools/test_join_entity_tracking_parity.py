@@ -404,7 +404,7 @@ def main():
         subprocess.run(
             ['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'sunrise-game',
              '--bin', 'sunrise-client', '-p', 'sunrise-bots', '--bin', 'sunrise-bots',
-             '--no-default-features', '--features', 'audio,net-trace'],
+             *lab.VANILLA_GAME, '--features', 'net-trace'],
             env=parity.run_environment(), check=True,
         )
     fast = parity.TARGET / 'fast'
