@@ -67,6 +67,9 @@ impl ScreenWidgets for Mounted {
     fn set_message(&mut self, _: ScreenWidgetId, _: Text) -> bool {
         unreachable!()
     }
+    fn set_text_value(&mut self, _: ScreenWidgetId, _: &str) -> bool {
+        unreachable!()
+    }
     fn set_active(&mut self, _: ScreenWidgetId, _: bool) -> bool {
         unreachable!()
     }
