@@ -3,6 +3,8 @@
 use mod_api::{EntityId, Hooks, HostSide, PlayerDestroyItemEvent};
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
+use sunrise_client_gameplay::game::client_side::remote_client::session_state::RemoteDimensionEntry;
+#[cfg(test)]
 use sunrise_gameplay::game::shield;
 use sunrise_gameplay_common::game::commands_common::Target;
 use sunrise_protocol::connection::Pipe;
@@ -250,7 +252,8 @@ fn continuations_preserve_listener_hand_writes(
 ) {
     // A broken steering stick must not install its fishing rod over the new stack.
     let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
-    let mob = sunrise_sim::mobs::Mob::new(pig, 0.0);
+    let mut mob = sunrise_sim::mobs::Mob::new(pig, 0.0);
+    mob.extra.set_saddled(true);
     let base = EntityBase::new(
         EntityId::new(21).unwrap(),
         mob.kind.type_key,
@@ -364,10 +367,8 @@ fn run_isolated() {
         const PLAYER: u128 = 0x0000_0001_0000_0002_0000_0003_0000_0004;
         native_entity_refs::tests::with_game(|game| {
             game.with_turn(|game, lp| {
-                lp.common
-                    .pl
-                    .player
-                    .set_live(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)));
+                let body = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5));
+                game.hold_console_body(lp, Box::new(body));
                 native_entity_refs::tests::bind_local_player(game, lp, 71, PLAYER);
                 game.set_mode_id(lp, 0);
                 lp.common.pl.selected = 0;
@@ -531,9 +532,27 @@ fn run_isolated() {
                 let (local, _peer) = Pipe::pair();
                 game.connect_local(lp, local, "DestroyTest").unwrap();
                 let remote = game.client.remote.as_mut().unwrap();
-                remote.logged_in = true;
                 remote.entity_id = 71;
                 remote.profile = PLAYER;
+                let spawn = sunrise_protocol::packets::play::SpawnInfo {
+                    dimension_type: 0,
+                    dimension: "minecraft:overworld".into(),
+                    seed: 0,
+                    game_type: 0,
+                    previous_game_type: None,
+                    debug: false,
+                    flat: true,
+                    last_death: None,
+                    portal_cooldown: 0,
+                    sea_level: 63,
+                };
+                game.enter_remote_dimension(
+                    lp,
+                    &spawn,
+                    RemoteDimensionEntry::Login,
+                    sunrise_client::level_loading::Reason::Other,
+                );
+                game.client.remote.as_mut().unwrap().logged_in = true;
                 let mut player = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5));
                 player.entity_id = 71;
                 lp.common.pl.player.set_live(player);

@@ -45,12 +45,11 @@ pub(crate) mod tests {
         use sunrise_sim::motion::PlayerMotion;
         super::super::native_entity_refs::tests::with_game(|game| {
             game.with_turn(|game, lp| {
-                lp.common
-                    .pl
-                    .player
-                    .set_live(PlayerMotion::new(game.motion, Vec3::ZERO));
+                let body = PlayerMotion::new(game.motion, Vec3::ZERO);
+                game.hold_console_body(lp, Box::new(body));
                 let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
-                let mob = Mob::new(kind, 0.0);
+                let mut mob = Mob::new(kind, 0.0);
+                mob.extra.set_saddled(true);
                 let base = EntityBase::new(
                     EntityId::new(21).unwrap(),
                     mob.kind.type_key,
