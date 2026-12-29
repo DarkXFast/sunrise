@@ -31,6 +31,7 @@ pub(in crate::game) fn leave_fullscreen_after(
 
 #[cfg(feature = "client")]
 pub fn run_event_loop(mut game: crate::game::ClientGame<'_>) -> Result<()> {
+    super::event_loop::require_display_server(game.options.headless)?;
     // Minecraft.onGameLoadFinished: a start that made it this far is clean.
     if is_client_start(&game.options) && game.options.headless {
         game.client.settings.file.set(
