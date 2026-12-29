@@ -603,7 +603,9 @@ impl crate::game::ServerGame<'_> {
                     }
                     self.retire_worldgen_parts_if_closed();
                 }
-                return Err(error.diagnostic().into());
+                return Err(Box::new(function_pack_stack::PacksRefused(
+                    error.diagnostic().to_string(),
+                )));
             }
         };
         let world_loading::PreparedTerrain {
@@ -1306,11 +1308,20 @@ impl crate::game::ServerGame<'_> {
         for event in events {
             match event {
                 LevelEvent::LevelEvent { .. } => {}
-                LevelEvent::ContainerLootTable { pos, tag } => {
+                LevelEvent::ContainerLoaded { pos, tag } => {
                     let key = (pos.x, pos.y, pos.z);
-                    if let Some(mut entity) = lp.common.lv.world.block_entities.remove(&key) {
+                    if self
+                        .common
+                        .data_block_name(&lp.common, [pos.x, pos.y, pos.z])
+                        == "minecraft:hopper"
+                    {
+                        let hopper = sunrise_gameplay_common::hoppers::HopperState::load(&tag);
+                        lp.lv.hoppers.insert(key, hopper);
+                    }
+                    // The block entity stays where it is, so its turn among the tickers does too.
+                    let entity = lp.common.lv.world.block_entities.get(&key).cloned();
+                    if let Some(mut entity) = entity {
                         self.take_loot_table(lp, key, &tag, &mut entity);
-                        lp.common.lv.world.block_entities.insert(key, entity);
                         lp.common.lv.world.modified.insert((pos.x >> 4, pos.z >> 4));
                     }
                 }
@@ -1426,6 +1437,9 @@ impl crate::game::ServerGame<'_> {
                     }
                     PlayerEffect::RespawnAnchor => {
                         self.respawn_anchor_used(lp, [pos.x, pos.y, pos.z])?
+                    }
+                    PlayerEffect::BuildLimitTooHigh(max_y) => {
+                        self.server_send_build_limit_message(lp, true, max_y);
                     }
                     PlayerEffect::InteractLoot(_) => {}
                 },

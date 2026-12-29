@@ -383,10 +383,10 @@ pub enum LevelEvent {
         volume: f32,
         pitch: f32,
     },
-    /// A placed template's container whose data has a `LootTable`
-    /// (`RandomizableContainer.tryLoadLootTable`): the caller keeps the table
-    /// and rolls it, as for a container a command gives one.
-    ContainerLootTable {
+    /// A placed template's hopper, or its container whose data has a `LootTable`
+    /// (`RandomizableContainer.tryLoadLootTable`): the caller keeps the hopper's cooldown, and
+    /// the table, which it rolls as for a container a command gives one.
+    ContainerLoaded {
         pos: BlockPos,
         tag: sunrise_core::nbt::Tag,
     },
@@ -457,7 +457,7 @@ pub enum LevelEvent {
         a: i32,
         b: i32,
     },
-    /// A player-side effect of [`Behaviours::use_without_item`].
+    /// A player-side effect of block interaction or placement.
     Player {
         pos: BlockPos,
         state: BlockStateId,

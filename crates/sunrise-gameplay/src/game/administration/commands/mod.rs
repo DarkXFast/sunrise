@@ -12,7 +12,7 @@ pub(in crate::game) mod effects;
 pub mod execute;
 pub(in crate::game) mod extra;
 pub(in crate::game) mod give;
-pub(in crate::game) mod item_count;
+pub(in crate::game) mod item_tests;
 pub mod items;
 pub(in crate::game) mod misc;
 pub(in crate::game) mod modprofile;
@@ -38,16 +38,13 @@ use sunrise_command::{
     args::{BlockInput, Coordinates, ItemInput, Selector},
     vanilla::DIFFICULTIES,
 };
-use sunrise_core::{
-    fast_hash::FxHashMap, java_number::float_to_string, java_string::java_trim,
-    random::RandomSource,
-};
+use sunrise_core::{fast_hash::FxHashMap, java_number::float_to_string, random::RandomSource};
 use sunrise_game_data::gamerules::{self, Value};
 use sunrise_gameplay_common::game::api_values::block_edit::block_predicate_matches_state;
 use sunrise_protocol::packets::play::{self, Clientbound as C};
 use sunrise_sim::store::{
     base::BaseFlags, entity_store::SyncBits, key::EntityKey, occupant::ServerOccupant,
-    owner::ServerTarget, section_index::unpack_section,
+    owner::ServerTarget,
 };
 use sunrise_world::registry::BlockStateId;
 
@@ -247,49 +244,6 @@ impl crate::game::ServerGame<'_> {
             })
             .collect()
     }
-    /// Sorts what a selector found in the level in place, as `EntitySelector.addEntities` lists it:
-    /// in `EntityLookup.getEntities` order, the order the entities were added to the level, or with
-    /// a search box (`boxed`) in `EntitySectionStorage.getEntities` order: sections by x, then by z
-    /// and y as their packed keys sort (negative after non-negative), each in joining order.
-    pub(in crate::game) fn order_selected(
-        lp: &crate::game::server_side::ServerTurn,
-        found: &mut [(Target, f64)],
-        boxed: bool,
-    ) {
-        if found.len() < 2 {
-            return;
-        }
-        let store = &lp.common.lv.store;
-        if boxed {
-            found.sort_by_cached_key(|(target, _)| {
-                target
-                    .entity_id()
-                    .and_then(|id| entity_key_of(store, id))
-                    .and_then(|key| store.sections().section_of(ServerOccupant::Entity(key)))
-                    .map_or((i32::MAX, u32::MAX, u32::MAX, u32::MAX), |seat| {
-                        let section = unpack_section(seat.section);
-                        (section.x, section.z as u32, section.y as u32, seat.at)
-                    })
-            });
-            return;
-        }
-        let mut added: FxHashMap<i32, usize> = found // LOOKUP: places by id
-            .iter()
-            .filter_map(|(target, _)| Some((target.non_player_entity_id()?, usize::MAX)))
-            .collect();
-        for (at, (_, base)) in store.iter_live_lookup_order().enumerate() {
-            if let Some(place) = added.get_mut(&base.id.wire()) {
-                *place = at;
-            }
-        }
-        found.sort_by_cached_key(|(target, _)| {
-            target
-                .non_player_entity_id()
-                .and_then(|id| added.get(&id).copied())
-                .unwrap_or(usize::MAX)
-        });
-    }
-
     /// `ServerLevel.getEntityOrPart` for a part: the `EnderDragonPart` of the
     /// level in place with this network id. `level_entity` does not find it,
     /// as `Level.getEntity` does not: no selector or command reaches a part.
@@ -536,6 +490,7 @@ impl crate::game::ServerGame<'_> {
                 lp.common.pl.pitch = pitch.clamp(-90.0, 90.0);
             }
         }
+        self.sync_acting_player_store_body(lp);
         from
     }
 
@@ -2061,130 +2016,6 @@ impl crate::game::ServerGame<'_> {
         }
         predicate.id == item
     }
-    /// `ItemPredicateArgument`: the item test and its `[...]` component
-    /// tests (presence, `=` equality, `!` negation, `|` alternatives).
-    pub fn stack_matches(&self, predicate: &ItemInput, stack: &ItemStack) -> bool {
-        if !self.item_matches(predicate, &stack.item) {
-            return false;
-        }
-        let Some(tests) = predicate.components.as_deref() else {
-            return true;
-        };
-        let inner = java_trim(tests)
-            .strip_prefix('[')
-            .and_then(|t| t.strip_suffix(']'))
-            .unwrap_or("");
-        let components = sunrise_items::item_data::effective_components(stack, self.items());
-        let test = |term: &str| -> bool {
-            let term = java_trim(term);
-            let (negated, term) = match term.strip_prefix('!') {
-                Some(t) => (true, java_trim(t)),
-                None => (false, term),
-            };
-            let split = term.find(['=', '~']).unwrap_or(term.len());
-            let id = java_trim(&term[..split]);
-            let id = if id.contains(':') {
-                id.to_owned()
-            } else {
-                format!("minecraft:{id}")
-            };
-            let present = components.get(&id.as_str().into());
-            let result = match term[split..].chars().next() {
-                // Both count wrappers in `ItemPredicateArgument` use the live
-                // stack count and the same integer bounds matcher.
-                Some('=' | '~') if id == "minecraft:count" => {
-                    let value = sunrise_core::nbt::parse_snbt(java_trim(&term[split + 1..]));
-                    value.is_ok_and(|(v, _)| item_count::matches(stack.count, &v))
-                }
-                Some('=') => {
-                    let value = sunrise_core::nbt::parse_snbt(java_trim(&term[split + 1..]))
-                        .ok()
-                        .map(|(t, _)| t);
-                    match (present, value) {
-                        (Some(have), Some(want)) => {
-                            sunrise_world::loot::component_value_equals(&id, &want, have)
-                        }
-                        _ => false,
-                    }
-                }
-                Some('~') => {
-                    // Component sub-predicates.
-                    let value = sunrise_core::nbt::parse_snbt(java_trim(&term[split + 1..]))
-                        .ok()
-                        .map(|(t, _)| t);
-                    match (id.as_str(), value) {
-                        // `DamagePredicate.matches`: effective DAMAGE presence is required;
-                        // durability is `max_damage.unwrap_or(0) - damage`.
-                        ("minecraft:damage", Some(v)) => {
-                            let damage = match present {
-                                Some(tag) => sunrise_game_data::nbt_value::number(Some(tag))
-                                    .map(|n| n as i32),
-                                None if self.stack_component_present(stack, "minecraft:damage") => {
-                                    Some(stack.damage as i32)
-                                }
-                                None => None,
-                            };
-                            damage.is_some_and(|damage| {
-                                let max_damage = components
-                                    .get(&"minecraft:max_damage".into())
-                                    .and_then(|tag| sunrise_game_data::nbt_value::number(Some(tag)))
-                                    .map_or(0, |n| n as i32);
-                                sunrise_command::item::damage_predicate(&v)
-                                    .is_ok_and(|predicate| predicate.matches(damage, max_damage))
-                            })
-                        }
-                        ("minecraft:enchantments" | "minecraft:stored_enchantments", Some(v)) => {
-                            let levels: Vec<_> =
-                                sunrise_world::loot::item_predicates::enchantment_levels(present)
-                                    .into_iter()
-                                    .map(|(id, level)| (id.into(), level.max(0) as u32))
-                                    .collect();
-                            self.stack_component_present(stack, &id)
-                                && self.enchantments_predicate(&v, &levels)
-                        }
-                        // A component with no predicate type of its own tests only presence.
-                        (id, Some(_)) if !self.has_component_predicate(id) => {
-                            self.stack_component_present(stack, id)
-                        }
-                        (_, Some(v)) => present.is_some_and(|have| {
-                            sunrise_game_data::nbt_path::compare_nbt(&v, Some(have))
-                        }),
-                        _ => false,
-                    }
-                }
-                // Count is a pseudo-component, not a catalog component.
-                _ if id == "minecraft:count" => present.is_some(),
-                _ => self.stack_component_present(stack, &id),
-            };
-            result != negated
-        };
-        split_top_level(inner, ',')
-            .iter()
-            .filter(|t| !java_trim(t).is_empty())
-            .all(|term| split_top_level(term, '|').iter().any(|alt| test(alt)))
-    }
-    /// `Context.lookupPredicateType`: a registered `DataComponentPredicate.Type`, which
-    /// comes ahead of `createComponentExistencePredicate`.
-    fn has_component_predicate(&self, id: &str) -> bool {
-        self.ui
-            .registries
-            .ids("minecraft:data_component_predicate_type")
-            .iter()
-            .any(|name| name == id)
-    }
-    fn enchantments_predicate(
-        &self,
-        entries: &sunrise_core::nbt::Tag,
-        levels: &[(std::sync::Arc<str>, u32)],
-    ) -> bool {
-        sunrise_command::item::enchantment_predicates(entries).is_ok_and(|predicates| {
-            predicates.iter().all(|predicate| {
-                predicate.contained_in(levels, |tag, id| {
-                    self.registry_tag_contains("enchantment", tag, id)
-                })
-            })
-        })
-    }
     /// `ItemPredicateArgument.createComponentExistencePredicate`: the stack's
     /// effective component presence, with its patch ahead of its prototype.
     pub(in crate::game) fn stack_component_present(&self, stack: &ItemStack, id: &str) -> bool {
@@ -2282,9 +2113,13 @@ impl crate::game::ServerGame<'_> {
             v.push(lp.common.pl.carried.clone());
             v
         };
+        let tests = self.item_tests(predicate);
         let matching: Vec<bool> = all(self)
             .iter()
-            .map(|s| s.as_ref().is_some_and(|s| self.stack_matches(predicate, s)))
+            .map(|s| {
+                s.as_ref()
+                    .is_some_and(|s| self.stack_passes(predicate, &tests, s))
+            })
             .collect();
         let mut slots: Vec<&mut Option<ItemStack>> = Vec::new();
         slots.extend(lp.common.pl.inventory.iter_mut());

@@ -13,6 +13,7 @@ use sunrise_game_data::scoreboard::pushable_by;
 use sunrise_gameplay_common::game::commands_common::Target;
 use sunrise_gameplay_common::game::minecarts::CART_KEY_Y;
 use sunrise_gameplay_common::game::minecarts::CartKind;
+use sunrise_gameplay_common::game::minecarts::CartType;
 use sunrise_gameplay_common::game::minecarts::Minecart;
 use sunrise_gameplay_common::game::minecarts::Rail;
 use sunrise_gameplay_common::game::minecarts::Shape;
@@ -541,7 +542,7 @@ impl crate::game::ServerGame<'_> {
         };
         let writes = self.body_step_on(
             lp,
-            (id, c.kind.id()),
+            (id, c.id()),
             (position, c.bounds_at(position)),
             &c.ground,
             &mut velocity,
@@ -1507,28 +1508,33 @@ impl crate::game::ServerGame<'_> {
     /// `AbstractMinecartContainer.interact`: the menu opens over the cart's own slots, kept under a placeholder key until it closes.
     pub fn open_cart_container(&mut self, lp: &mut ServerTurn, key: EntityKey) {
         self.unpack_cart_loot(lp, key);
-        let (Some(id), Some(c)) = (
-            cart_id(lp, key),
-            lp.common.lv.bodies.carts.get(key).cloned(),
-        ) else {
+        let Some(kind) = lp.common.lv.bodies.carts.get(key).map(|c| c.kind) else {
             return;
         };
+        self.show_cart_container(lp, key);
+        if kind == CartKind::Chest {
+            let p = cart_position(lp, key);
+            let ctx = self.player_context(lp, None);
+            self.post_game_event(lp, "minecraft:container_open", [p.x, p.y, p.z], ctx);
+            self.anger_piglins(lp, true);
+        }
+    }
+    /// The cart's menu alone, without the cart's use.
+    pub(in crate::game) fn show_cart_container(&mut self, lp: &mut ServerTurn, key: EntityKey) {
+        let (Some(id), Some(c)) = (cart_id(lp, key), lp.common.lv.bodies.carts.get(key)) else {
+            return;
+        };
+        let items = c.items.clone();
         let container = (i32::MAX - 15, CART_KEY_Y, id as i32);
         if !lp.common.lv.world.block_entities.contains_key(&container) {
             lp.common
                 .lv
                 .world
                 .block_entities
-                .insert(container, BlockEntity::Chest(c.items.clone()));
+                .insert(container, BlockEntity::Chest(items));
         }
         lp.common.pl.container = Some(container);
         self.server_set_acting_use(lp, false);
-        if c.kind == CartKind::Chest {
-            let p = cart_position(lp, key);
-            let ctx = self.player_context(lp, None);
-            self.post_game_event(lp, "minecraft:container_open", [p.x, p.y, p.z], ctx);
-            self.anger_piglins(lp, true);
-        }
     }
     /// `OldMinecartBehavior.pushAndPickupEntities` for living entities in cart `key`'s box (0.2 wider on each side): an eligible mob boards a moving rideable cart; others get `Entity.push`.
     pub fn pickup_from_cart(&mut self, lp: &mut ServerTurn, key: EntityKey) {
@@ -1905,7 +1911,7 @@ impl crate::game::ServerGame<'_> {
             base,
             cold,
             bounds,
-            FamilyBody::for_kind(kind),
+            FamilyBody::for_entity(kind, false, false),
             &[],
             true,
             raw,
@@ -1917,25 +1923,26 @@ impl crate::game::ServerGame<'_> {
         self.sync_cart_slots(lp, key);
         key
     }
-    /// Use a minecart item on the clicked rail.
+    /// `MinecartItem.useOn`: false only for a stack that places no cart, as its FAIL ends the click too.
     pub(in crate::game::server_side) fn place_minecart(
         &mut self,
         lp: &mut ServerTurn,
         hit: &Hit,
         stack: &ItemStack,
     ) -> bool {
-        let Some(kind) = CartKind::from_id(&stack.item) else {
+        let Some(cart) = CartType::placed_by(&stack.item) else {
             return false;
         };
         let Some(at) = self.minecart_item_position(lp, hit.pos) else {
-            return false;
+            self.server.use_failed = true;
+            return true;
         };
         advance_entity_id_counter(&mut self.server.next_entity);
         let Some(entity_id) = EntityId::new(self.server.next_entity) else {
             return false;
         };
-        let new = self.create_minecart(lp, entity_id, kind, at, stack, true);
-        if self.new_cart_blocked(lp, &new) {
+        let new = self.create_minecart(lp, entity_id, cart, at, stack, true);
+        if !cart.placed_bare() && self.new_cart_blocked(lp, &new) {
             self.server.use_failed = true;
             return true;
         }
@@ -1948,7 +1955,7 @@ impl crate::game::ServerGame<'_> {
             .insert((hit.pos[0] >> 4, hit.pos[2] >> 4));
         self.lan_add_joined(lp, key);
         if self.server.serving.is_some() || self.common.options.dedicated.is_some() {
-            self.native_vehicle_create(lp, kind.id(), [at.x, at.y, at.z]);
+            self.native_vehicle_create(lp, cart.id(), [at.x, at.y, at.z]);
         }
         let below = lp
             .common
@@ -1966,7 +1973,7 @@ impl crate::game::ServerGame<'_> {
             self.consume_held(lp);
         }
         self.award_stat(lp, "used", &stack.item, 1);
-        self.swing_arm(lp);
+        self.swing_arm_predicted(lp);
         true
     }
     /// `AbstractMinecart.push` from each player walking into a cart (`LivingEntity.pushEntities`), then from each mob.
@@ -2586,7 +2593,7 @@ impl crate::game::ServerGame<'_> {
         #[cfg_attr(not(feature = "state-digest"), allow(unused_variables))]
         let (Some(id), Some(kind)) = (
             cart_id(lp, key),
-            lp.common.lv.bodies.carts.get(key).map(|c| c.kind.id()),
+            lp.common.lv.bodies.carts.get(key).map(|c| c.id()),
         ) else {
             return false;
         };
@@ -2617,7 +2624,7 @@ impl crate::game::ServerGame<'_> {
     ) -> sunrise_game_data::Result<()> {
         let (Some(id), Some(kind)) = (
             cart_id(lp, key),
-            lp.common.lv.bodies.carts.get(key).map(|c| c.kind.id()),
+            lp.common.lv.bodies.carts.get(key).map(|c| c.id()),
         ) else {
             return Ok(());
         };
