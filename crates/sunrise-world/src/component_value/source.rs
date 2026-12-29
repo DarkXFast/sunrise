@@ -3,6 +3,7 @@ use super::{
     Patch, Template, Value,
     consume_effects::{self, Admitted},
 };
+use crate::item_defaults::{VANILLA_STACK_CEILING, stack_ceiling, stack_count_in_range};
 use sunrise_core::nbt::Tag;
 
 type Result<T, E = String> = std::result::Result<T, E>;
@@ -825,6 +826,8 @@ struct Source<'a> {
     effects: EffectSource<'a>,
     project_text: Option<&'a TextProjection<'a>>,
     deferred_template: bool,
+    /// The highest `max_stack_size` the patched item takes.
+    stack_ceiling: i32,
 }
 impl Source<'_> {
     const SAVED: Self = Self {
@@ -834,6 +837,7 @@ impl Source<'_> {
         effects: EffectSource::Decode,
         project_text: None,
         deferred_template: false,
+        stack_ceiling: VANILLA_STACK_CEILING,
     };
 
     fn component_type(self, id: &str) -> Result<()> {
@@ -846,9 +850,9 @@ impl Source<'_> {
 }
 
 #[doc(hidden)]
-pub fn validate_template_count(count: i32) -> Result<()> {
-    if !(1..=99).contains(&count) {
-        return Err("template count outside 1..99".into());
+pub fn validate_template_count(item: &str, count: i32) -> Result<()> {
+    if !stack_count_in_range(item, count.into()) {
+        return Err(format!("template count outside 1..{}", stack_ceiling(item)));
     }
     Ok(())
 }
@@ -934,11 +938,19 @@ fn compound_template_tag(t: &Tag, source: Source<'_>) -> Result<Template> {
             return Err("native template count must be nonzero".into());
         }
     } else {
-        validate_template_count(count)?;
+        validate_template_count(&item, count)?;
     }
     let patch = t
         .get("components")
-        .map(|c| template_patch(c, source))
+        .map(|c| {
+            template_patch(
+                c,
+                Source {
+                    stack_ceiling: stack_ceiling(&item),
+                    ..source
+                },
+            )
+        })
         .transpose()?
         .unwrap_or_default();
     Ok(Template { item, count, patch })
@@ -1169,7 +1181,7 @@ fn component_tag(id: &str, t: &Tag, source: Source<'_>) -> Result<Value> {
 }
 fn decode_component(id: &str, t: &Tag, source: Source<'_>) -> Result<Value> {
     let name = id.strip_prefix("minecraft:").unwrap_or(id);
-    validate_source(name, t)?;
+    validate_codec_limits(name, Input::Tag(t), source.stack_ceiling)?;
     // Recursive template and predicate paths do not carry the large leaf dispatcher's frame.
     Ok(match name {
         "lock" => item_predicate(t, source)?,
@@ -1852,16 +1864,17 @@ impl<'a> Input<'a> {
 }
 
 fn validate_source(name: &str, tag: &Tag) -> Result<()> {
-    validate_codec_limits(name, Input::Tag(tag))
+    validate_codec_limits(name, Input::Tag(tag), VANILLA_STACK_CEILING)
 }
 
 /// Validate the persistent constraints not enforced by the stream type itself.
-/// The typed stream encoder owns the record shape; this does not project NBT.
+/// The typed stream encoder owns the record shape; this does not project NBT. `stack_ceiling` is
+/// the highest `max_stack_size` the patched item takes.
 #[doc(hidden)]
-pub fn validate_stream_value(id: &str, value: &Value) -> Result<()> {
+pub fn validate_stream_value(id: &str, value: &Value, stack_ceiling: i32) -> Result<()> {
     let name = id.strip_prefix("minecraft:").unwrap_or(id);
     let input = Input::Value(value);
-    validate_codec_limits(name, input)?;
+    validate_codec_limits(name, input, stack_ceiling)?;
     match (name, value) {
         ("enchantments" | "stored_enchantments", Value::Map(entries)) => {
             for (_, level) in entries {
@@ -1884,7 +1897,7 @@ pub fn validate_stream_value(id: &str, value: &Value) -> Result<()> {
                             ("minecraft:teleport_randomly", "teleport_randomly"),
                         ] {
                             if kind.matches(id) {
-                                validate_codec_limits(codec, effect)?;
+                                validate_codec_limits(codec, effect, stack_ceiling)?;
                             }
                         }
                     }
@@ -1902,7 +1915,9 @@ pub fn validate_stream_value(id: &str, value: &Value) -> Result<()> {
                         if !super::is_persistent(&key) {
                             return Err(format!("transient exact component {key}"));
                         }
-                        super::with_tree_stack(|| validate_stream_value(&key, value))?;
+                        super::with_tree_stack(|| {
+                            validate_stream_value(&key, value, stack_ceiling)
+                        })?;
                     }
                 }
                 Ok(())
@@ -1929,7 +1944,7 @@ pub fn validate_stream_value(id: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn validate_codec_limits(name: &str, t: Input<'_>) -> Result<()> {
+fn validate_codec_limits(name: &str, t: Input<'_>, stack_ceiling: i32) -> Result<()> {
     fn integer(t: Input<'_>, min: i32, max: i32) -> Result<()> {
         let n = match t {
             Input::Tag(t) => super::source::integer(t)?,
@@ -2025,7 +2040,7 @@ fn validate_codec_limits(name: &str, t: Input<'_>) -> Result<()> {
         "black",
     ];
     match name {
-        "max_stack_size" => integer(t, 1, 99)?,
+        "max_stack_size" => integer(t, 1, stack_ceiling)?,
         "max_damage" => integer(t, 1, i32::MAX)?,
         "damage" | "repair_cost" => integer(t, 0, i32::MAX)?,
         "ominous_bottle_amplifier" => integer(t, 0, 4)?,

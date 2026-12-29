@@ -914,7 +914,7 @@ pub(crate) fn network_stack_projecting(
             .removed
             .push(sunrise_protocol::item::component::RARITY);
     }
-    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=99 on this stack, not the
+    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=99 (or up to a mod's raised default) on this stack, not the
     // item's default. A removed component falls back to that default.
     if s.data()
         .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
@@ -924,7 +924,7 @@ pub(crate) fn network_stack_projecting(
             .push(sunrise_protocol::item::component::MAX_STACK_SIZE);
     } else if let Some(sunrise_core::nbt::Tag::Int(n)) =
         s.data().and_then(|d| d.other("minecraft:max_stack_size"))
-        && (1..=99).contains(n)
+        && (1..=sunrise_world::item_defaults::stack_ceiling(&s.item)).contains(n)
     {
         stack.added.push((
             sunrise_protocol::item::component::MAX_STACK_SIZE,

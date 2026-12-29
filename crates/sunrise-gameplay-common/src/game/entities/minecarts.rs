@@ -459,12 +459,11 @@ impl Minecart {
     pub fn container_signal(slots: &[Option<ItemStack>], items: &Items) -> i32 {
         let mut total = 0.0f32;
         for s in slots.iter().flatten() {
-            let max = items.get(&s.item).map_or(64, |i| i.max_stack).min(64);
-            total += s.count as f32 / max as f32;
+            total += s.count as f32 / s.max_stack_size(items.get(&s.item)) as f32;
         }
         total /= slots.len().max(1) as f32;
-        // Mth.lerpDiscrete(total, 0, 15)
-        (total * 14.0).floor() as i32 + i32::from(total > 0.0)
+        // Mth.lerpDiscrete(total, 0, 15), of a ratio a mod's over-full stack keeps to one.
+        (total.min(1.0) * 14.0).floor() as i32 + i32::from(total > 0.0)
     }
 
     /// Snapshot the component codec used for saved output and failure-text admission checks.

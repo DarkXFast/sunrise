@@ -31,7 +31,7 @@ fn row(tag: Option<&Tag>, known: &dyn Fn(&str) -> bool) -> Hotbar {
 }
 
 /// `ItemStack.OPTIONAL_CODEC` of a saved stack: the count is lenient (1
-/// unless it is a number from 1 to 99), an item that is not registered is an
+/// unless it is a number from 1 to 99, or to a mod's raised default), an item that is not registered is an
 /// error.
 fn stack(tag: &Tag, known: &dyn Fn(&str) -> bool) -> Option<ItemStack> {
     let stack = save::item_from_nbt(tag)?;
@@ -45,7 +45,7 @@ fn stack(tag: &Tag, known: &dyn Fn(&str) -> bool) -> Option<ItemStack> {
         _ => 1,
     };
     Some(ItemStack {
-        count: if (1..=99).contains(&count) {
+        count: if sunrise_world::item_defaults::stack_count_in_range(&stack.item, count.into()) {
             count as u32
         } else {
             1

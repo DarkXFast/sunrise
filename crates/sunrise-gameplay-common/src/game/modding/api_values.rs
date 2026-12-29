@@ -2034,6 +2034,39 @@ pub mod stack_limit_tests {
         }
     }
 
+    #[test]
+    fn a_raised_default_size_takes_whole_stacks_and_lower_patches() {
+        let mut items = catalog();
+        Arc::make_mut(&mut items.items)
+            .get_mut("minecraft:stick")
+            .unwrap()
+            .max_stack = 500;
+        let key = mod_api::__private::item_key("minecraft:stick").unwrap();
+        let write = |count: u32, size: Option<i32>| {
+            let mut stack = ApiStack::new(key, count).unwrap();
+            if let Some(size) = size {
+                stack
+                    .set_components(
+                        [(JavaString::from("minecraft:max_stack_size"), Tag::Int(size))].into(),
+                    )
+                    .unwrap();
+            }
+            stack.try_into_engine(&items).map(|stack| stack.count)
+        };
+        assert_eq!(write(500, None), Ok(500));
+        assert_eq!(write(500, Some(500)), Ok(500));
+        assert_eq!(write(200, Some(200)), Ok(200));
+        assert_eq!(
+            write(501, None),
+            Err(StackWriteError::CountExceeded { maximum: 500 })
+        );
+        assert_eq!(
+            write(201, Some(200)),
+            Err(StackWriteError::CountExceeded { maximum: 200 })
+        );
+        assert_eq!(write(1, Some(501)), Err(StackWriteError::InvalidMaximum));
+    }
+
     #[cfg(test)]
     #[test]
     fn production_snapshots_preserve_component_corpus_contents() {

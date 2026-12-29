@@ -121,7 +121,7 @@ fn to_api(stack: &ItemStack) -> Option<mod_api::ItemStack> {
 }
 fn from_api(stack: mod_api::ItemStack) -> Option<ItemStack> {
     let item = mod_api::__private::item_key_id(stack.item())?;
-    if stack.count() > 99 {
+    if !sunrise_world::item_defaults::stack_count_in_range(item, stack.count().into()) {
         return None;
     }
     let mut patch = stack.components().map(|p| p.as_nbt().clone());
