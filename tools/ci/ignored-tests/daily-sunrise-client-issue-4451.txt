@@ -2123,6 +2123,7 @@ sunrise-client cut_layout::game::remote::tests::client_handles_tests::client_han
 sunrise-client cut_layout::game::client_side::remote_client::tests::client_level_lifecycle_tests::a_reconfiguring_client_plays_menu_music_and_never_indexes_past_the_biomes lib daily resources
 sunrise-client cut_layout::game::client_side::remote_client::tests::client_menu_tests::client_menu_close_and_button_click_reach_the_server lib daily resources
 sunrise-client cut_layout::game::client_side::remote_client::tests::client_menu_tests::client_menu_reads_follow_packets_and_lifetimes lib daily resources
+sunrise-client cut_layout::game::client_side::remote_client::tests::client_menu_tests::creative_menu_keeps_its_cursor_when_the_server_updates_it lib daily resources
 sunrise-client cut_layout::game::remote::tests::client_player_reads_tests::client_player_reads_answer_from_the_local_players_copy lib daily resources
 sunrise-client cut_layout::game::server_side::remote_server::tests::dig_abort_tests::stopping_a_retained_client_dig_aborts_only_once lib daily resources
 sunrise-client cut_layout::game::remote::tests::dimension_transition_tests::dimension_transition_screen_is_selected_at_entry_drawn_and_dropped lib daily child-process
