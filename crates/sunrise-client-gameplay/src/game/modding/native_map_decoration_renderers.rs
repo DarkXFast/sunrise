@@ -1,7 +1,10 @@
 //! Mod-registered map decoration renderers (`RegisterMapDecorationRenderersEvent`),
 //! resolved by canonical decoration type ID (`minecraft:player`, `mymod:beacon`).
 use crate::game::{
-    ClientGame, client_side::native_block_entity_draw::BlockEntityDraw,
+    ClientGame,
+    client_side::native_block_entity_draw::{
+        BlockEntityDraw, count_tagged_quads, forget_nested_draws_from, release_additive,
+    },
     host::draw::GameBlockEntityDrawContext,
 };
 use glam::{DVec3, Mat4};
@@ -176,6 +179,40 @@ fn decoration_surface(
     BlockEntityDraw::posed_with_view(view, light, block, map_pose, lights, vertices)
 }
 
+/// Ends a renderer's draw that began at vertex `start`: its answer with its geometry in `out`, or
+/// none with everything it drew taken back (its vertices, the additive quads it reserved and the
+/// draws it nested) when it failed or panicked.
+fn settle_draw(
+    surface: BlockEntityDraw<'_>,
+    result: Result<Result<bool, String>, String>,
+    start: usize,
+    owner: Option<&CallbackOwner>,
+    decoration_type: &str,
+    out: &mut Vec<Vertex>,
+) -> Option<bool> {
+    *out = surface.into_vertices();
+    match (result, owner) {
+        (Ok(Ok(handled)), _) => return Some(handled),
+        (Ok(Err(error)), Some(owner)) => log::warn!(
+            "Sunrise: mod {}'s map_decoration_renderer for {decoration_type} failed ({error}); falling back to vanilla",
+            owner.id()
+        ),
+        (Ok(Err(error)), None) => log::warn!(
+            "Sunrise: map_decoration_renderer for {decoration_type} failed ({error}); falling back to vanilla"
+        ),
+        // The owner logged its panic.
+        (Err(_), Some(_)) => {}
+        (Err(error), None) => log::error!(
+            "Sunrise: map_decoration_renderer for {decoration_type} panicked ({error}); falling back to vanilla"
+        ),
+    }
+    release_additive(count_tagged_quads(&out[start..]));
+    out.truncate(start);
+    // What the renderer nested went with its geometry.
+    forget_nested_draws_from(start);
+    None
+}
+
 impl ClientGame<'_> {
     /// Invoke a registered [`MapDecorationRenderer`] for `sprite` if one exists.
     ///
@@ -253,46 +290,7 @@ impl ClientGame<'_> {
                 Some(owner) => owner.call("map_decoration_renderer", "render", run),
                 None => contain_unwind(run),
             };
-            match result {
-                Ok(Ok(handled)) => {
-                    *out = surface.into_vertices();
-                    Some(handled)
-                }
-                Ok(Err(error)) => {
-                    *out = surface.into_vertices();
-                    super::native_block_entity_draw::release_additive(
-                        super::native_block_entity_draw::count_tagged_quads(&out[start..]),
-                    );
-                    out.truncate(start);
-                    // What the renderer nested went with its geometry.
-                    super::native_block_entity_draw::forget_nested_draws_from(start);
-                    match owner {
-                        Some(owner) => log::warn!(
-                            "Sunrise: mod {}'s map_decoration_renderer for {canonical} failed ({error}); falling back to vanilla",
-                            owner.id()
-                        ),
-                        None => log::warn!(
-                            "Sunrise: map_decoration_renderer for {canonical} failed ({error}); falling back to vanilla"
-                        ),
-                    }
-                    None
-                }
-                Err(error) => {
-                    *out = surface.into_vertices();
-                    super::native_block_entity_draw::release_additive(
-                        super::native_block_entity_draw::count_tagged_quads(&out[start..]),
-                    );
-                    out.truncate(start);
-                    // What the renderer nested went with its geometry.
-                    super::native_block_entity_draw::forget_nested_draws_from(start);
-                    if owner.is_none() {
-                        log::error!(
-                            "Sunrise: map_decoration_renderer for {canonical} panicked ({error}); falling back to vanilla"
-                        );
-                    }
-                    None
-                }
-            }
+            settle_draw(surface, result, start, owner, &canonical, out)
         })
     }
 }
@@ -431,6 +429,63 @@ mod tests {
             scaled.contains(&0xFF66_6666),
             "the down face is darkest: {scaled:x?}"
         );
+    }
+
+    /// A failed or panicked renderer gives back its additive quads and nested draws, and leaves
+    /// those of the draws before it.
+    #[test]
+    fn a_failed_renderer_takes_back_its_additive_quads_and_nested_draws() {
+        use crate::game::client_side::native_block_entity_draw::{
+            AdditivePassRouted, additive_quads_during, nested_draws_mark, record_nested_draw,
+            route_additive_pass, tests::draw, tests::tagged_quad, with_nested_draws_since,
+        };
+        use sunrise_client::gfx::ADDITIVE_PASS;
+        for (result, kept) in [
+            (Ok(Ok(true)), true),
+            (Ok(Err("refused".to_owned())), false),
+            (Err("panicked".to_owned()), false),
+        ] {
+            let _pass = AdditivePassRouted::enter();
+            // An earlier draw's additive quad, recorded as nested.
+            let base = draw();
+            let mut out = tagged_quad(ADDITIVE_PASS, 0.0).to_vec();
+            draw().begin_additive_pass(1);
+            record_nested_draw(nested_draws_mark(), 0, 4);
+            let start = out.len();
+
+            let (answer, held) = additive_quads_during(|| {
+                let mut surface = decoration_surface(
+                    *base.view(),
+                    0x00F0_00F0,
+                    [0; 3],
+                    Mat4::IDENTITY,
+                    diffuse_lights(false),
+                    std::mem::take(&mut out),
+                );
+                surface.begin_additive_pass(1);
+                surface
+                    .vertices_mut()
+                    .extend(tagged_quad(ADDITIVE_PASS, 1.0));
+                record_nested_draw(nested_draws_mark(), start, start + 4);
+                settle_draw(surface, result, start, None, "minecraft:red_x", &mut out)
+            });
+            assert_eq!(answer, kept.then_some(true));
+            assert_eq!(held, usize::from(kept), "additive quads still reserved");
+            assert_eq!(out.len(), if kept { 8 } else { 4 });
+            let nested = with_nested_draws_since(0, <[(usize, usize)]>::to_vec);
+            assert_eq!(
+                nested,
+                if kept {
+                    vec![(0, 4), (4, 8)]
+                } else {
+                    vec![(0, 4)]
+                }
+            );
+            // The earlier draw's quad is still reserved, so the frame still moves it.
+            let mut additive = Vec::new();
+            route_additive_pass(&mut out, &mut additive);
+            assert_eq!(additive.len(), if kept { 8 } else { 4 });
+        }
     }
 
     #[test]

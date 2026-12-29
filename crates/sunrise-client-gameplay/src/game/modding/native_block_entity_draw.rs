@@ -3997,7 +3997,7 @@ pub mod tests {
 
     /// A quad of `layer` at height `y`, one block wide.
     #[cfg(test)]
-    fn tagged_quad(layer: u32, y: f32) -> [Vertex; 4] {
+    pub(in crate::game) fn tagged_quad(layer: u32, y: f32) -> [Vertex; 4] {
         std::array::from_fn(|i| Vertex {
             pos: [i as f32 % 2.0, y + (i / 2) as f32, 0.0],
             uv: [0.0; 2],

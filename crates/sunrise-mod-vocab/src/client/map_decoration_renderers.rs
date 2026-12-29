@@ -33,6 +33,7 @@ pub struct MapDecorationRenderState<'a> {
 
 impl<'a> MapDecorationRenderState<'a> {
     /// Construct a decoration render state for engine dispatch.
+    // hidden: only the game's map drawing builds the state it hands a renderer.
     #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
