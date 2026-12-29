@@ -843,8 +843,10 @@ impl LevelRef {
         key: &AttachmentKey<T>,
         read: impl FnOnce(&T) -> R,
     ) -> Result<R, AttachmentError> {
-        let live = key.live()?;
-        self.with_attachment_map(host, |map| live.get(map, Holder::Level, read))
+        let (checked, epoch) = key.live_with_epoch()?;
+        self.with_attachment_map(host, |map| {
+            checked.get_in_installation(map, Holder::Level, epoch, read)
+        })
     }
 
     /// Side: both.
@@ -867,8 +869,10 @@ impl LevelRef {
         key: &AttachmentKey<T>,
         read: impl FnOnce(Option<&T>) -> R,
     ) -> Result<R, AttachmentError> {
-        let live = key.live()?;
-        self.with_attachment_map(host, |map| live.get_existing(map, Holder::Level, read))
+        let (checked, epoch) = key.live_with_epoch()?;
+        self.with_attachment_map(host, |map| {
+            checked.get_existing_in_installation(map, Holder::Level, epoch, read)
+        })
     }
 
     /// Side: both.
@@ -890,8 +894,10 @@ impl LevelRef {
         host: &mut (impl HostSideMut + ?Sized),
         key: &AttachmentKey<T>,
     ) -> Result<Option<T>, AttachmentError> {
-        let live = key.live()?;
-        self.with_attachment_map(host, |map| live.remove(map, Holder::Level))
+        let (checked, epoch) = key.live_with_epoch()?;
+        self.with_attachment_map(host, |map| {
+            checked.remove_in_installation(map, Holder::Level, epoch)
+        })
     }
 
     /// Side: server.
