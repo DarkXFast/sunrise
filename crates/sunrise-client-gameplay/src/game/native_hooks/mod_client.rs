@@ -665,7 +665,7 @@ impl crate::game::ClientGame<'_> {
             .observed
             .as_ref()
             .is_some_and(|seen| seen.same_receiver(&shown));
-        (seen || state.reveal(Some(&shown))).then(|| (shown, state.identity))
+        (seen || state.reveal(Some(&shown))).then_some((shown, state.identity))
     }
     /// The open mod screen: a plain panel with its slots' frames, the mod's
     /// drawing over it, then the title and the inventory's label. False when

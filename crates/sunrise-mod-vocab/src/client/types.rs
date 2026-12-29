@@ -1005,6 +1005,7 @@ pub struct ScreenId {
 /// [`ScreenView::id`] or `ClientHost::observed_screen_id` for the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 // no wire: local client screen-instance identity, minted and compared in-process.
+#[non_exhaustive]
 pub struct ScreenInstanceId(u64);
 
 impl ScreenInstanceId {
