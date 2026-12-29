@@ -977,10 +977,11 @@ impl crate::game::ClientGame<'_> {
             item if CartKind::from_id(item).is_some()
                 && self.minecart_item_position(lp, hit.pos).is_some_and(|at| {
                     let store = self.client.replica_store.view();
-                    self.minecart_item_blocked(lp, at, |key| store.bounds(key))
+                    let bounds = self.plain_new_cart_bounds(lp, at);
+                    self.minecart_box_blocked(lp, bounds, |key| store.bounds(key))
                 }) =>
             {
-                // MinecartItem.useOn's FAIL on another cart, under `minecart_improvements`.
+                // MinecartItem.useOn's FAIL on another cart; a client never loads the item's entity data.
                 return true;
             }
             item if item.ends_with("_spawn_egg") => {

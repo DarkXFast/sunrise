@@ -1126,27 +1126,33 @@ pub trait MinecartRailGameExt<'g>: crate::game::SideGame<'g> {
         ))
     }
 
-    /// `MinecartItem.useOn` under `minecart_improvements`: a cart is in the box of the new one at `at`, which `AbstractMinecart.createMinecart` has already snapped to its rail. `cart_bounds` reads a cart's box from this side's store.
-    fn minecart_item_blocked(
-        &self,
-        lp: &crate::game::Turn<Self::TurnSide>,
-        at: Vec3,
-        cart_bounds: impl Fn(EntityKey) -> Option<Aabb>,
-    ) -> bool {
+    /// The box of a new cart with no data of its own at `at`, once `AbstractMinecart.createMinecart` has snapped it to its rail under `minecart_improvements`.
+    fn plain_new_cart_bounds(&self, lp: &crate::game::Turn<Self::TurnSide>, at: Vec3) -> Aabb {
         if !self.minecart_improvements() {
-            return false;
+            return vanilla_cart_bounds(at);
         }
         let pos = self.rail_block(lp, at, true);
         let snapped = self
             .rail(lp, None, pos[0], pos[1], pos[2])
             .map_or(at, |rail| rail.shape.snap(pos, at, Vec3::ZERO).0);
-        let bounds = vanilla_cart_bounds(snapped);
-        lp.common
-            .lv
-            .bodies
-            .carts
-            .iter()
-            .any(|(key, _)| cart_bounds(key).is_some_and(|cart| cart.intersects(bounds)))
+        vanilla_cart_bounds(snapped)
+    }
+
+    /// `MinecartItem.useOn` under `minecart_improvements`: a cart is in the new cart's box `bounds`. `cart_bounds` reads a cart's box from this side's store, none for a cart that doesn't count.
+    fn minecart_box_blocked(
+        &self,
+        lp: &crate::game::Turn<Self::TurnSide>,
+        bounds: Aabb,
+        cart_bounds: impl Fn(EntityKey) -> Option<Aabb>,
+    ) -> bool {
+        self.minecart_improvements()
+            && lp
+                .common
+                .lv
+                .bodies
+                .carts
+                .iter()
+                .any(|(key, _)| cart_bounds(key).is_some_and(|cart| cart.intersects(bounds)))
     }
 }
 impl<'g, G: crate::game::SideGame<'g>> MinecartRailGameExt<'g> for G {}

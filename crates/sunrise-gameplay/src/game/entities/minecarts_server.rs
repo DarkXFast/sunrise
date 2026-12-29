@@ -39,7 +39,9 @@ use sunrise_level::containers::BlockEntity;
 use sunrise_sim::entity_rules::EntityRules;
 use sunrise_sim::mobs::seen_grid::SeenGrid;
 use sunrise_sim::mobs::{Species, Who};
-use sunrise_sim::store::base::{BaseFlags, DEFAULT_MAX_AIR, EntityBase, SHARED_FLAG_ON_FIRE};
+use sunrise_sim::store::base::{
+    BaseFlags, DEFAULT_MAX_AIR, EntityBase, RemovalReason, SHARED_FLAG_ON_FIRE,
+};
 use sunrise_sim::store::classes_generated::EntityC;
 use sunrise_sim::store::cold::ColdBase;
 use sunrise_sim::store::column::SlotColumn;
@@ -1932,6 +1934,29 @@ impl crate::game::ServerGame<'_> {
         }
         cart_position(lp, key)
     }
+    /// `MinecartItem.useOn`'s overlap test for the configured and snapped cart `key`, which stands at `at`.
+    fn new_cart_blocked(&self, lp: &ServerTurn, key: EntityKey, at: Vec3) -> bool {
+        let Some(bounds) = (lp.common.lv.bodies.carts.get(key)).map(|cart| cart.bounds_at(at))
+        else {
+            return false;
+        };
+        let store = &lp.common.lv.store;
+        self.minecart_box_blocked(lp, bounds, |other| {
+            store
+                .base(other)
+                .filter(|base| other != key && !base.is_removed())?;
+            store.bounds(other)
+        })
+    }
+    /// Take back the new cart `key`, which no player or mod was told of: vanilla drops it before it joins the level.
+    fn withdraw_new_cart(&mut self, lp: &mut ServerTurn, key: EntityKey, id: u32) {
+        self.edit_server_with_bodies(lp, |edit, bodies| {
+            edit.remove(key, RemovalReason::Discarded);
+            bodies.remove(Family::Cart, key);
+        })
+        .expect("a new cart's level is pinned");
+        self.forget_entity(lp, id);
+    }
     /// Use a minecart item on the clicked rail.
     pub(in crate::game::server_side) fn place_minecart(
         &mut self,
@@ -1945,17 +1970,7 @@ impl crate::game::ServerGame<'_> {
         let Some(at) = self.minecart_item_position(lp, hit.pos) else {
             return false;
         };
-        // `createMinecart` takes its entity id before the overlap test.
         advance_entity_id_counter(&mut self.server.next_entity);
-        let store = &lp.common.lv.store;
-        let blocked = self.minecart_item_blocked(lp, at, |key| {
-            store.base(key).filter(|base| !base.is_removed())?;
-            store.bounds(key)
-        });
-        if blocked {
-            self.server.use_failed = true;
-            return true;
-        }
         let id = self.server.next_entity;
         let Some(entity_id) = EntityId::new(id) else {
             return false;
@@ -1968,11 +1983,6 @@ impl crate::game::ServerGame<'_> {
             DEFAULT_MAX_AIR,
         );
         let cold = ColdBase::with_random(EntityRandom::own(sunrise_level::random_source::entity()));
-        lp.common
-            .lv
-            .world
-            .modified
-            .insert((hit.pos[0] >> 4, hit.pos[2] >> 4));
         let key = self.admit_new_cart(lp, base, cold, Minecart::new(kind, at));
         self.apply_item_stack_config(
             lp,
@@ -1982,6 +1992,16 @@ impl crate::game::ServerGame<'_> {
             true,
         );
         let at = self.snap_new_cart(lp, key);
+        if self.new_cart_blocked(lp, key, at) {
+            self.withdraw_new_cart(lp, key, id);
+            self.server.use_failed = true;
+            return true;
+        }
+        lp.common
+            .lv
+            .world
+            .modified
+            .insert((hit.pos[0] >> 4, hit.pos[2] >> 4));
         self.lan_add_joined(lp, key);
         if self.server.serving.is_some() || self.common.options.dedicated.is_some() {
             self.native_vehicle_create(lp, kind.id(), [at.x, at.y, at.z]);

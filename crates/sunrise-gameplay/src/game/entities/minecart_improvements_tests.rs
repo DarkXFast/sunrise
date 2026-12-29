@@ -175,10 +175,24 @@ const BLOCKED: Placed = Placed {
 fn use_minecart(
     game: &mut ServerGame<'_>,
     lp: &mut ServerTurn,
+    at: [i32; 2],
+    creative: bool,
+    shape: &str,
+    other: Vec3,
+) -> Placed {
+    let stack = ItemStack::new("minecraft:minecart", 3);
+    use_minecart_stack(game, lp, at, creative, shape, other, stack)
+}
+
+/// [`use_minecart`] with `stack` in the hand.
+fn use_minecart_stack(
+    game: &mut ServerGame<'_>,
+    lp: &mut ServerTurn,
     [x, z]: [i32; 2],
     creative: bool,
     shape: &str,
     other: Vec3,
+    stack: ItemStack,
 ) -> Placed {
     let pos = [x, 64, z];
     set_block(game, lp, pos, "minecraft:rail", &[("shape", shape)]);
@@ -187,7 +201,7 @@ fn use_minecart(
     admit(game, lp, Minecart::new(CartKind::Chest, at), at, Vec3::ZERO);
     let carts = lp.common.lv.bodies.carts.iter().count();
     lp.common.pl.creative = creative;
-    *game.held_mut(&mut lp.common) = Some(ItemStack::new("minecraft:minecart", 3));
+    *game.held_mut(&mut lp.common) = Some(stack);
     let hit = Hit {
         pos,
         face: [0, 1, 0],
@@ -241,6 +255,43 @@ fn a_minecart_item_fails_on_a_rail_another_cart_is_on() {
                     let placed = use_minecart(game, lp, [x, z], false, shape, other);
                     assert_eq!(placed, expected, "{shape} with a cart at {other:?}");
                 }
+            }
+        });
+    });
+}
+
+/// The overlap test is on the cart the item's `minecraft:entity_data` configured: data that moves it into another cart refuses the use and leaves no entity, data that moves it clear of the one on the clicked rail places it.
+#[test]
+#[ignore = "daily"]
+fn a_minecart_items_entity_data_decides_what_the_new_cart_overlaps() {
+    with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            with_new_minecarts(game);
+            let on_rail = Vec3::new(0.5, 0.0625, 0.5);
+            let away = Vec3::new(4.5, 0.0625, 0.5);
+            for (z, other, dx, expected) in [
+                (1, away, 4.5, BLOCKED),
+                (5, on_rail, 4.5, PLACED),
+                (9, away, 0.5, PLACED),
+            ] {
+                let mut stack = ItemStack::new("minecraft:minecart", 3);
+                let data = format!(
+                    r#"{{id:"minecraft:minecart",Pos:[{}d,64.0625d,{}d]}}"#,
+                    1.0 + dx,
+                    f64::from(z) + 0.5
+                );
+                let data = sunrise_core::nbt::parse_snbt(&data).unwrap().0;
+                stack
+                    .data_mut()
+                    .set_other("minecraft:entity_data", Some(data));
+                let before = game.server.next_entity;
+                let placed =
+                    use_minecart_stack(game, lp, [1, z], false, "north_south", other, stack);
+                assert_eq!(placed, expected, "moved to {dx} with a cart at {other:?}");
+                // One id for the other cart, one for the candidate, refused or not.
+                assert_eq!(game.server.next_entity, before + 2);
+                let id = EntityId::new(before + 2).unwrap();
+                assert_eq!(lp.common.lv.store.by_id(id).is_some(), expected == PLACED);
             }
         });
     });
