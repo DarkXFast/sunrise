@@ -1,7 +1,33 @@
 use super::*;
+use std::cell::Cell;
+
+thread_local! {
+    static IN_FLUID_TOOLTIP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Held while `fluid_tooltip` listeners run; dropping it, on unwind too, lets the event fire again.
+struct FluidTooltipGuard;
+
+impl FluidTooltipGuard {
+    /// None while the event is already being dispatched on this thread.
+    fn enter() -> Option<Self> {
+        if IN_FLUID_TOOLTIP.replace(true) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+impl Drop for FluidTooltipGuard {
+    fn drop(&mut self) {
+        IN_FLUID_TOOLTIP.set(false);
+    }
+}
 
 impl crate::game::ClientGame<'_> {
-    /// `stack`'s tooltip lines: the game's own, as `fluid_tooltip` listeners left them.
+    /// `stack`'s tooltip lines: the game's own, as `fluid_tooltip` listeners left them. A query
+    /// from inside such a listener gets the game's own.
     pub fn fluid_tooltip_lines(
         &self,
         lp: &crate::game::ClientTurn,
@@ -9,7 +35,9 @@ impl crate::game::ClientGame<'_> {
     ) -> Vec<(Text, u32)> {
         let advanced = self.options_advanced_tooltips();
         let mut lines = sunrise_client::fluid_tooltip::lines(stack, advanced);
-        if mod_api::__private::listened(mod_api::HookId::FluidTooltip) {
+        if mod_api::__private::listened(mod_api::HookId::FluidTooltip)
+            && let Some(_guard) = FluidTooltipGuard::enter()
+        {
             use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEngine};
             if let Ok(mut snapshot) = lines.try_into_api() {
                 self.native_fluid_tooltip(
@@ -116,13 +144,32 @@ mod tests {
 
     #[mod_api::__subscriptions]
     impl Hooks for AppendLine {
-        fn fluid_tooltip(&self, _: &dyn ClientHost, event: &mut FluidTooltipEvent<'_>) {
+        fn fluid_tooltip(&self, host: &dyn ClientHost, event: &mut FluidTooltipEvent<'_>) {
+            let nested = event.stack.tooltip(host).expect("a live client world");
+            assert_eq!(nested.len(), 3, "a nested query gets the game's own lines");
             *self.0.lock().unwrap() =
                 Some((event.advanced, event.player.map(|player| player.uuid())));
             event
                 .lines
                 .push((mod_api::Text::literal("Tank 3"), 0xff55ffff));
         }
+    }
+
+    #[test]
+    fn a_nested_fluid_tooltip_is_not_dispatched_and_an_unwind_resets_the_guard() {
+        let outer = FluidTooltipGuard::enter().expect("the first query dispatches");
+        assert!(FluidTooltipGuard::enter().is_none());
+        assert!(
+            FluidTooltipGuard::enter().is_none(),
+            "a refused query leaves the guard set"
+        );
+        drop(outer);
+        let unwound = std::panic::catch_unwind(|| {
+            let _guard = FluidTooltipGuard::enter().expect("dropping the guard resets it");
+            panic!("listener");
+        });
+        assert!(unwound.is_err());
+        assert!(FluidTooltipGuard::enter().is_some());
     }
 
     /// A mod GUI gets the same lines and listener context as the game's fluid slot; it refuses
