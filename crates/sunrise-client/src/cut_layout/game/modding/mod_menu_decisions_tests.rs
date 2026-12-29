@@ -19,6 +19,8 @@ use {
     sunrise_gameplay::game::native_guest_turn_tests::with_guests,
 };
 
+#[path = "mod_menu_decisions_tests/block_menu_title.rs"]
+mod block_menu_title;
 #[path = "mod_menu_decisions_tests/container_layout.rs"]
 mod container_layout;
 
