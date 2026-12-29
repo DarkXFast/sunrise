@@ -1250,7 +1250,6 @@ impl GeneratorData {
             rules: BTreeMap::new(),
             settings: BTreeMap::new(),
             world_presets: BTreeMap::new(),
-            dimensions: BTreeMap::new(),
             dimension_types: BTreeMap::new(),
             warnings: Vec::new(),
             presets: BTreeMap::new(),
