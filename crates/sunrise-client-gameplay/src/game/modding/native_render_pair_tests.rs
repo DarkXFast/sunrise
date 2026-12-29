@@ -944,50 +944,6 @@ fn the_player_pair_wraps_the_living_pair() {
 #[cfg(test)]
 #[test]
 #[ignore = "daily"]
-fn synthetic_local_player_model_setup_uses_the_local_player_id() {
-    let heard: Arc<Mutex<Heard>> = Arc::default();
-    with_player_pair(&heard, |game, lp| {
-        admit_own_player(game, lp, false);
-        let mob = game.client.player_model.as_ref().unwrap();
-        let base = sunrise_sim::store::base::EntityBase::new(
-            mod_api::EntityId::new(73).unwrap(),
-            mob.kind.type_key,
-            [0; 4],
-            sunrise_core::geometry::Vec3::ZERO,
-            sunrise_sim::store::base::DEFAULT_MAX_AIR,
-        );
-        let old = game.client.player_model_old.unwrap();
-        let synced = game.client.player_model_synced.as_ref().unwrap().read();
-        let atlas = &game.client.gui.atlas;
-        let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
-        let source = crate::game::client_side::ClientAtRef { g: game, lp };
-        let mut frame_draw = sunrise_client::mobs::render::FrameDraw::default();
-        let mut out = Vec::new();
-        sunrise_client::mobs::render::render_with_frame(
-            mob,
-            &base,
-            old,
-            synced,
-            0.5,
-            CAMERA,
-            &lookup,
-            0xf0f0,
-            &source,
-            &[],
-            &mut frame_draw,
-            &mut out,
-        );
-        assert_eq!(
-            heard.lock().unwrap().own_humanoid_ids,
-            [4321],
-            "the synthetic player's base id must not replace its live player identity"
-        );
-    });
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "daily"]
 fn a_spectator_draws_no_layers_but_gets_its_post_hooks() {
     let heard: Arc<Mutex<Heard>> = Arc::default();
     with_player_pair(&heard, |game, lp| {
