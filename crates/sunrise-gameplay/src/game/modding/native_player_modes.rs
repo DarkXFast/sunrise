@@ -95,8 +95,8 @@ impl ServerGame<'_> {
     /// `ServerLevel.mayInteract(player, pos)`: whether the player may change
     /// the block at `pos` in the level in place, as the game's own block use,
     /// buckets and breaks ask (`may_interact_at` for the acting player). A
-    /// guest's spawn protection comes from `spawn_protection_for`. Loads no
-    /// chunks. None for a stale or unavailable player, and for a guest in
+    /// guest's spawn protection comes from `spawn_protection_for`; the console's
+    /// record, which has no connection, has none. Loads no chunks. None for a stale or unavailable player, and for a guest in
     /// another level than the one in place.
     pub(in crate::game) fn player_may_interact(
         &self,
@@ -107,8 +107,7 @@ impl ServerGame<'_> {
         let key = self.player_handle_view(lp, player)?.key();
         let spawn_protection = if self.player_in_turn(key) {
             lp.pl.action.spawn_protection
-        } else {
-            let guest = self.player_key_row(key)?;
+        } else if let Some(guest) = self.player_key_row(key) {
             if guest.dimension != lp.common.lv.dim().id() {
                 return None;
             }
@@ -116,6 +115,8 @@ impl ServerGame<'_> {
                 .lan
                 .as_ref()
                 .and_then(|host| self.spawn_protection_for(host, guest.uuid))
+        } else {
+            None
         };
         Some(self.may_interact_under(lp, spawn_protection, BlockPos::new(pos[0], pos[1], pos[2])))
     }
