@@ -463,7 +463,7 @@ impl Minecart {
         }
         total /= slots.len().max(1) as f32;
         // Mth.lerpDiscrete(total, 0, 15), which an over-full stack takes past 15.
-        (total * 14.0).floor() as i32 + i32::from(total > 0.0)
+        ((total * 14.0).floor() as i32).wrapping_add(i32::from(total > 0.0))
     }
 
     /// Snapshot the component codec used for saved output and failure-text admission checks.
@@ -552,7 +552,7 @@ impl Minecart {
 pub fn container_keep(signal: i32, loot_pending: bool, in_water: bool) -> f64 {
     let mut keep = 0.98_f32;
     if !loot_pending {
-        keep += (15 - signal) as f32 * 0.001_f32;
+        keep += 15_i32.wrapping_sub(signal) as f32 * 0.001_f32;
     }
     if in_water {
         keep *= 0.95_f32;
@@ -973,6 +973,19 @@ mod cart_signal_tests {
         assert_eq!(signal(16), 15);
         assert_eq!(signal(32), 29);
         assert_eq!(signal(99), 87);
+    }
+
+    /// `Mth.lerpDiscrete` and `applyNaturalSlowdown` wrap: a saturated fill gives the lowest signal.
+    #[test]
+    fn a_saturated_cart_wraps_its_signal_and_slowdown() {
+        let mut stack = ItemStack::new("minecraft:egg", i32::MAX as u32);
+        stack
+            .data_mut()
+            .set_other("minecraft:max_stack_size", Some(Tag::Int(1)));
+        let slots = [Some(stack), None, None, None, None];
+        let signal = Minecart::container_signal(&slots, &Items::empty());
+        assert_eq!(signal, i32::MIN);
+        assert_eq!(container_keep(signal, false, false), -2_147_482.75);
     }
 }
 

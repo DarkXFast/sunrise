@@ -443,7 +443,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if alternate > input {
             0
         } else if self.b.table.text(state, self.b.props.mode) == "subtract" {
-            input - alternate
+            input.wrapping_sub(alternate)
         } else {
             input
         }
