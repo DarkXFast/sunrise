@@ -406,6 +406,9 @@ impl ClientEffectBodies<ClientOccupant> for ClientEntityEffects<'_, '_> {
     }
 
     fn local_player_sync_use_item(&mut self, _at: ClientOccupant) {
+        if !self.is_local() {
+            return;
+        }
         let Value::Byte(flags) = self.entry.2 else {
             return;
         };

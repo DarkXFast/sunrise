@@ -1,4 +1,5 @@
 sunrise-client cut_layout::game::remote::item_use_tick_tests::client_tick_cancellation_skips_one_tick_and_countdown_continues lib daily resources
+sunrise-client cut_layout::game::remote::item_use_tick_tests::zero_duration_item_ticks_on_use_tick_on_both_sides_and_ender_eye_stays_in_use lib daily resources
 sunrise-client cut_layout::game::server_side::native_living_writes::tests::a_stopped_player_syncs_living_flags_to_self_client_and_observers lib daily resources
 sunrise-client cut_layout::game::server_side::native_living_writes::tests::stopping_a_guest_in_another_dimension_routes_vibration_to_their_level lib daily resources
 sunrise-gameplay game::server_side::native_living_writes::tests::a_crossbows_run_out_counter_keeps_decrementing_until_release lib daily resources

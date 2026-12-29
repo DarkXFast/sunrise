@@ -283,7 +283,6 @@ pub(crate) mod tests {
                 // (#7325).
                 let rod = sunrise_items::items::ItemStack::new("minecraft:fishing_rod", 1);
                 assert!(game.living_set_riptiding(lp, spinner, 20, 8.0, Some(&rod)));
-                game.lan_living_flags();
                 sync_guests(game, lp);
                 assert_eq!(spin_flag(&packets(&observer)), Some(true));
                 game.tick_guests(lp);
@@ -299,7 +298,6 @@ pub(crate) mod tests {
                 .unwrap();
                 // Ended by a write: the damage and the stack go with it, and the flag.
                 assert!(game.living_set_riptiding(lp, spinner, 0, 8.0, Some(&rod)));
-                game.lan_living_flags();
                 sync_guests(game, lp);
                 assert_eq!(spin_flag(&packets(&observer)), Some(false));
                 game.as_player(lp, 12, |_game, lp| {
@@ -608,6 +606,32 @@ pub(crate) mod tests {
         });
     }
 
+    /// Two admitted players whose clients already hold the starting chunk.
+    fn item_use_guests(
+        game: &mut sunrise_gameplay::game::ServerGame<'_>,
+        lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+    ) -> [std::sync::mpsc::Receiver<sunrise_sim::lan::Out>; 2] {
+        use sunrise_gameplay::game::native_guest_turn_tests::{
+            add_fixture_guest_listening, admit_fixture_guests,
+        };
+
+        let players = [12, 13];
+        let receivers = players.map(|conn| add_fixture_guest_listening(game, conn));
+        let hub = &mut game.server.lan.as_mut().unwrap().hub;
+        for conn in players {
+            hub.update_guest(conn, |guest| {
+                guest.loaded = true;
+                guest.loading = false;
+                guest.load_timeout = 0;
+                guest.dimension = lp.common.lv.dim().id().to_owned();
+                guest.sent_chunks.insert((0, 0));
+            })
+            .unwrap();
+        }
+        admit_fixture_guests(game, lp, &players);
+        receivers
+    }
+
     /// Stopping a player's item use syncs metadata index 8 to self and observers and stops the client's animation.
     #[test]
     #[ignore = "daily"]
@@ -646,13 +670,8 @@ pub(crate) mod tests {
                 with_game(|game| {
                     game.with_turn(|game, lp| {
                         guest_server(game, lp, false, owner);
-                        let (target, self_rx) = guest(game, lp, 12);
-                        let (_, observer_rx) = guest(game, lp, 13);
-                        sunrise_gameplay::game::native_guest_turn_tests::admit_fixture_guests(
-                            game,
-                            lp,
-                            &[12, 13],
-                        );
+                        let [self_rx, observer_rx] = item_use_guests(game, lp);
+                        let target = game.living(lp, game.entity(lp, 12).unwrap()).unwrap();
                         game.as_player(lp, 12, |_, lp| match hand {
                             Hand::Off => lp.common.pl.offhand = Some(ItemStack::new(item, 1)),
                             Hand::Main => {
@@ -662,12 +681,12 @@ pub(crate) mod tests {
                         })
                         .unwrap();
 
-                        sync_guests(game, lp);
+                        game.tick_lan(lp, false);
                         let _ = packets(&self_rx);
                         let _ = packets(&observer_rx);
                         assert!(game.living_start_using_item(lp, target, hand));
 
-                        sync_guests(game, lp);
+                        game.tick_lan(lp, false);
                         let self_start = index8_packets(&packets(&self_rx), 12);
                         let obs_start = index8_packets(&packets(&observer_rx), 12);
                         assert_eq!(last_flag(&self_start), Some(expected_flag));
@@ -675,7 +694,7 @@ pub(crate) mod tests {
                         assert!(game.living_stop_using_item(lp, target));
                         assert_eq!(game.living_used_item_hand(lp, target), None);
 
-                        sync_guests(game, lp);
+                        game.tick_lan(lp, false);
                         let self_stop = index8_packets(&packets(&self_rx), 12);
                         let obs_stop = index8_packets(&packets(&observer_rx), 12);
                         assert_eq!(last_flag(&self_stop), Some(0));
@@ -684,7 +703,7 @@ pub(crate) mod tests {
                         assert!(game.living_start_using_item(lp, target, hand));
                         assert!(game.living_stop_using_item(lp, target));
 
-                        sync_guests(game, lp);
+                        game.tick_lan(lp, false);
                         let self_same_tick = index8_packets(&packets(&self_rx), 12);
                         assert_eq!(last_flag(&self_same_tick), Some(0));
                         self_packets_by_case.push((hand, item, self_start, self_stop));
@@ -812,13 +831,7 @@ pub(crate) mod tests {
                 game.with_turn(|game, lp| {
                     guest_server(game, lp, false, true);
                     game.test_admit_dim(lp, Dim::Nether);
-                    let (_ow_guest, _rx12) = guest(game, lp, 12);
-                    let (_, _rx13) = guest(game, lp, 13);
-                    sunrise_gameplay::game::native_guest_turn_tests::admit_fixture_guests(
-                        game,
-                        lp,
-                        &[12, 13],
-                    );
+                    let _guests = item_use_guests(game, lp);
                     let nether_pos = [10.0, 65.0, 20.0];
                     game.as_player(lp, 13, |_, lp| {
                         let slot = lp.common.pl.selected;
@@ -837,6 +850,7 @@ pub(crate) mod tests {
                         )
                         .unwrap()
                     );
+                    game.run_level_teleports(lp);
                     let nether_guest = game.living(lp, game.entity(lp, 13).unwrap()).unwrap();
                     // Stop from Overworld both outside any turn and inside Overworld guest 12's turn.
                     for inside_outer_turn in [false, true] {
