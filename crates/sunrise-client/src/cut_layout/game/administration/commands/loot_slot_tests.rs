@@ -565,13 +565,14 @@ fn loot_replace_block_fills_a_chests_last_slot_and_then_fails() {
 fn loot_replace_block_counts_every_stack_offered_to_a_pot() {
     with_loot_game(|game| {
         game.with_turn(|game, lp| {
+            let catalog = game.res.shared_items();
             let item = |lp: &sunrise_gameplay::game::server_side::ServerTurn| {
                 sunrise_gameplay_common::game::spill_common::saved_entity(
                     &lp.common.lv.world,
                     [4, 200, 4],
                 )
                 .and_then(|tag| {
-                    sunrise_sim::save::item_from_nbt(tag.get("item")?, game.res.items())
+                    sunrise_sim::save::item_from_nbt(tag.get("item")?, &catalog)
                         .map(|s| s.item.to_string())
                 })
             };
