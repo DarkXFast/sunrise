@@ -558,7 +558,8 @@ impl BlockEntities {
         self.mod_energy = energy;
         self.server_energy = true;
     }
-    /// A client has no authoritative energy declarations.
+    /// Server worlds install their declarations at construction, even when no block has a
+    /// buffer. A client cannot distinguish an absent buffer from an unknown declaration.
     pub fn has_mod_energy_table(&self) -> bool {
         self.server_energy
     }
