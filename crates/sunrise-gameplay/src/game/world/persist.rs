@@ -2027,7 +2027,16 @@ impl crate::game::ServerGame<'_> {
         if let Some(id) = self.vehicle_by_uuid(lp, uuid) {
             return Some(id);
         }
-        let tag = raw?.get("RootVehicle")?.get("Entity")?.clone();
+        self.admit_saved_vehicle(lp, raw?.get("RootVehicle")?.get("Entity")?.clone())?;
+        lp.common.lv.persist.restored.insert(uuid);
+        self.vehicle_by_uuid(lp, uuid)
+    }
+    /// Adds the saved root `tag` with its passengers, unless the level already holds the root; None when it cannot load.
+    fn admit_saved_vehicle(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        tag: Tag,
+    ) -> Option<()> {
         let root_uuid = entity_nbt::uuid(&tag)?;
         let kind = entity_nbt::kind(&tag)?;
         if !self.common.res.mob_types().contains_key(&kind)
@@ -2049,8 +2058,7 @@ impl crate::game::ServerGame<'_> {
             lp.common.lv.world.queue_entity_nbt(key, vec![tag]);
             self.spawn_loaded_entities(lp);
         }
-        lp.common.lv.persist.restored.insert(uuid);
-        self.vehicle_by_uuid(lp, uuid)
+        Some(())
     }
     /// The UUID of the tree root a player compound's `RootVehicle.Entity` carries.
     fn saved_root_uuid(raw: Option<&Tag>) -> Option<[i32; 4]> {
@@ -2100,11 +2108,10 @@ impl crate::game::ServerGame<'_> {
         let owner = state.authority().owner_of_occurrence(&slot);
         owner == sunrise_sim::save::handoff::OccurrenceOwner::Stale
     }
-    /// `ServerPlayer.loadAndSpawnParentVehicle`: `EntityType.canSpawn` refuses the saved root, or the branch holding
-    /// the ride `attach`, so the player rides nothing and the saved tree is gone.
+    /// `ServerPlayer.loadAndSpawnParentVehicle` without its ride `attach`: the root is discarded, its other passengers stay.
     pub(in crate::game::server_side) fn saved_vehicle_refused(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
         attach: [i32; 4],
         raw: Option<&Tag>,
     ) -> bool {
@@ -2118,8 +2125,34 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let mut tree = saved.clone();
-        !self.retain_spawnable_entity_tree(&mut tree)
-            || !self.summon_tree_uuids(&tree).contains(&attach)
+        if !self.retain_spawnable_entity_tree(&mut tree) {
+            return true;
+        }
+        if self.summon_tree_uuids(&tree).contains(&attach) {
+            return false;
+        }
+        let Some(root) = Self::saved_root_uuid(raw) else {
+            return false;
+        };
+        // `ServerLevel.addWithUUID` refuses a root the level already holds, and its saved tree with it.
+        if self.vehicle_by_uuid(lp, root).is_some() {
+            return true;
+        }
+        if self.admit_saved_vehicle(lp, tree).is_none() {
+            return false;
+        }
+        log::warn!("Couldn't reattach entity to player");
+        let discarded = lp
+            .common
+            .lv
+            .store
+            .by_uuid(sunrise_sim::lan::playerdata::ints_uuid(root))
+            .and_then(|root| self.server_entity_ref(lp, root.entity_key()?))
+            .is_some_and(|root| self.entity_discard(lp, root));
+        if !discarded {
+            log::warn!("Sunrise: saved vehicle {root:?} was not there to discard");
+        }
+        true
     }
     /// K11.O §7.5: after a restore attempt the saved tree's persisted owner follows who rides it now.
     pub(in crate::game::server_side) fn settle_saved_vehicle_owner(
@@ -3478,9 +3511,12 @@ mod saved_vehicle_peaceful_tests {
 
     const RIDE: [i32; 4] = [26, 3, 0, 1];
 
+    /// Who is left of the saved tree, by UUID number, each with the number of what it rides.
+    type Left = Vec<(i32, Option<i32>)>;
+
     /// Restores the player's saved `root`, whose tree holds [`RIDE`], at `difficulty`: whether the
-    /// player rides it, and how many entities joined.
-    fn restore(difficulty: u8, root: &str) -> (bool, usize) {
+    /// player rides it, and who is left in the level.
+    fn restore(difficulty: u8, root: &str) -> (bool, Left) {
         let mut result = None;
         with_game(|game| {
             game.with_turn(|game, lp| {
@@ -3499,7 +3535,6 @@ mod saved_vehicle_peaceful_tests {
                     Tag::compound([("Attach", Tag::IntArray(RIDE.to_vec())), ("Entity", entity)]),
                 )]));
                 game.server.pending_vehicle = Some(RIDE);
-                let before = lp.common.lv.store.iter_live_bases().count();
                 game.restore_root_vehicle(lp);
                 // Ridden or lost, the file's ride is settled by the one attempt.
                 assert_eq!(game.server.pending_vehicle, None, "{root}");
@@ -3507,28 +3542,86 @@ mod saved_vehicle_peaceful_tests {
                 assert!(saved.get("RootVehicle").is_none(), "{root}");
                 let ridden = game.server_acting_vehicle_id(lp);
                 assert_eq!(ridden, game.vehicle_by_uuid(lp, RIDE), "{root}");
-                let joined = lp.common.lv.store.iter_live_bases().count() - before;
-                result = Some((ridden.is_some(), joined));
+                let store = &lp.common.lv.store;
+                let left = (1..=5)
+                    .filter(|&n| game.vehicle_by_uuid(lp, [26, 3, 0, n]).is_some())
+                    .map(|n| {
+                        let uuid = sunrise_sim::lan::playerdata::ints_uuid([26, 3, 0, n]);
+                        let vehicle = store.riding().vehicle_of(store.by_uuid(uuid).unwrap());
+                        let vehicle = vehicle.and_then(|v| store.base(v.entity_key()?));
+                        (n, vehicle.map(|base| base.uuid[3]))
+                    })
+                    .collect();
+                result = Some((ridden.is_some(), left));
             });
         });
         result.unwrap()
     }
 
+    /// A saved entity of `kind` with UUID number `n`, carrying `passengers`.
+    fn saved(kind: &str, n: i32, passengers: &[String]) -> String {
+        let passengers = passengers.join(",");
+        format!(
+            r#"{{id:"minecraft:{kind}",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,{n}],Passengers:[{passengers}]}}"#
+        )
+    }
+
+    /// The root is discarded once the ride is refused, and `Entity.setRemoved` only dismounts what sat on it.
     #[test]
     #[ignore = "daily"]
     fn a_saved_ride_that_cannot_exist_in_peaceful_is_lost() {
-        const HOSTILE: &str = r#"{id:"minecraft:zombie",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,1]}"#;
-        const HOSTILE_IN_BOAT: &str = r#"{id:"minecraft:oak_boat",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,2],
-            Passengers:[{id:"minecraft:zombie",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,1]}]}"#;
-        const PIG_WITH_HOSTILE: &str = r#"{id:"minecraft:pig",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,1],
-            Passengers:[{id:"minecraft:zombie",Pos:[4.5d,64d,4.5d],UUID:[I;26,3,0,2]}]}"#;
-        for (root, peaceful, easy) in [
-            (HOSTILE, (false, 0), (true, 1)),
-            (HOSTILE_IN_BOAT, (false, 0), (true, 2)),
-            (PIG_WITH_HOSTILE, (true, 1), (true, 2)),
-        ] {
-            assert_eq!(restore(0, root), peaceful, "Peaceful: {root}");
-            assert_eq!(restore(1, root), easy, "Easy: {root}");
+        let zombie_with_pig = |n| saved("zombie", n, &[saved("pig", 4, &[])]);
+        let cow_with_chicken = || saved("cow", 3, &[saved("chicken", 5, &[])]);
+        let cases: [(String, (bool, Left), Left); 7] = [
+            (saved("zombie", 1, &[]), (false, vec![]), vec![(1, None)]),
+            (
+                saved("oak_boat", 2, &[saved("zombie", 1, &[])]),
+                (false, vec![]),
+                vec![(1, Some(2)), (2, None)],
+            ),
+            (
+                saved("oak_boat", 2, &[zombie_with_pig(1), cow_with_chicken()]),
+                (false, vec![(3, None), (5, Some(3))]),
+                vec![
+                    (1, Some(2)),
+                    (2, None),
+                    (3, Some(2)),
+                    (4, Some(1)),
+                    (5, Some(3)),
+                ],
+            ),
+            (
+                saved(
+                    "chicken",
+                    2,
+                    &[saved("zombie", 1, &[]), saved("cow", 3, &[])],
+                ),
+                (false, vec![(3, None)]),
+                vec![(1, Some(2)), (2, None), (3, Some(2))],
+            ),
+            (
+                saved("spider", 2, &[saved("pig", 1, &[]), saved("cow", 3, &[])]),
+                (false, vec![]),
+                vec![(1, Some(2)), (2, None), (3, Some(2))],
+            ),
+            (
+                saved("pig", 1, &[zombie_with_pig(2)]),
+                (true, vec![(1, None)]),
+                vec![(1, None), (2, Some(1)), (4, Some(2))],
+            ),
+            (
+                saved(
+                    "oak_boat",
+                    2,
+                    &[saved("pig", 1, &[]), saved("zombie", 3, &[])],
+                ),
+                (true, vec![(1, Some(2)), (2, None)]),
+                vec![(1, Some(2)), (2, None), (3, Some(2))],
+            ),
+        ];
+        for (root, peaceful, easy) in cases {
+            assert_eq!(restore(0, &root), peaceful, "Peaceful: {root}");
+            assert_eq!(restore(1, &root), (true, easy), "Easy: {root}");
         }
     }
 }
