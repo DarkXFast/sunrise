@@ -3357,6 +3357,10 @@ impl<A: AuxiliaryJobs> ChunkStreamer<A> {
     }
     fn apply_save_mail(&mut self, world: &mut World, mail: Mail<A::Output>) -> SaveMail<A::Output> {
         match mail {
+            // `abort_generation` already cleared the counts and sets these results would settle.
+            Mail::Chunk(done) if self.is_aborted() && !matches!(done, Done::Saved(_)) => {
+                SaveMail::Applied
+            }
             Mail::Chunk(Done::Decorated(x, z, region, finals, writes)) => {
                 self.state
                     .receive_decorated(x, z, *region, finals, writes, world);
@@ -6506,6 +6510,44 @@ mod tests {
             1,
             "unrelated Done::Proto stays deferred"
         );
+    }
+
+    #[test]
+    fn an_aborted_streamer_saves_without_applying_cancelled_generation() {
+        let (mut world, mut streaming) = inert_streamer();
+        let decorated = |x| {
+            let region: [Proto; 9] = std::array::from_fn(|_| Box::new(()) as Proto);
+            let writes = FinalWrites::default();
+            Mail::Chunk(Done::Decorated(x, 0, Box::new(region), Vec::new(), writes))
+        };
+        let mut late = Chunk::empty(100, 0);
+        late.fresh = true;
+        streaming.state.decorating = 2;
+        streaming.state.saving = 1;
+        streaming.deferred.push(decorated(0));
+        streaming.abort_generation();
+        for mail in [
+            decorated(8),
+            Mail::Chunk(Done::Generated(late)),
+            Mail::Chunk(Done::Saved(vec![((2, 2), Box::new(()))])),
+        ] {
+            streaming.shared.done.send(mail);
+        }
+
+        let deadline = Instant::now() + Duration::from_millis(50);
+        let step = streaming.prepare_save(&mut world, true, deadline);
+        let saving_after = streaming.state.saving;
+        // Ensure Drop cannot block if assertions below fail.
+        streaming.state.saving = 0;
+
+        let SaveStep::Protos(protos) = step else {
+            panic!("a cancelled column must not be saved");
+        };
+        assert!(protos.is_empty());
+        assert_eq!(saving_after, 0);
+        assert_eq!(streaming.state.decorating, 0);
+        assert!(streaming.state.protos.contains_key(&(2, 2)));
+        assert!(streaming.state.decorated.is_empty());
     }
 }
 
