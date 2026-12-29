@@ -2243,7 +2243,8 @@ impl crate::game::ServerGame<'_> {
     }
     /// Inventory.clearOrCountMatchingItems for the player in place: `max`
     /// of the matching items go (all when negative, none and only counted
-    /// when 0). Returns how many matched.
+    /// when 0), then `InventoryMenu.slotsChanged` makes the 2x2 grid's result
+    /// again. Returns how many matched.
     pub(in crate::game) fn clear_matching(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2259,7 +2260,7 @@ impl crate::game::ServerGame<'_> {
             let mut v: Vec<Option<ItemStack>> = lp.common.pl.inventory.clone();
             v.extend(lp.common.pl.armor.iter().rev().cloned());
             v.push(lp.common.pl.offhand.clone());
-            v.extend(lp.common.pl.craft_grid.iter().cloned());
+            v.extend(lp.pl.craft2.iter().cloned());
             v.push(lp.common.pl.carried.clone());
             v
         };
@@ -2271,7 +2272,7 @@ impl crate::game::ServerGame<'_> {
         slots.extend(lp.common.pl.inventory.iter_mut());
         slots.extend(lp.common.pl.armor.iter_mut().rev());
         slots.push(&mut lp.common.pl.offhand);
-        slots.extend(lp.common.pl.craft_grid.iter_mut());
+        slots.extend(lp.pl.craft2.iter_mut());
         slots.push(&mut lp.common.pl.carried);
         for (slot, matches) in slots.into_iter().zip(matching) {
             if !matches {
@@ -2294,6 +2295,9 @@ impl crate::game::ServerGame<'_> {
                     break;
                 }
             }
+        }
+        if !counting && let Some(conn) = self.server.players.actor_conn() {
+            self.guest_craft_result(lp, conn);
         }
         removed
     }
