@@ -340,6 +340,7 @@ impl ClientGame<'_> {
                     Some(Field::Multi(Box::new(edit)))
                 }
                 Control::Text {
+                    label,
                     width,
                     initial,
                     max_length,
@@ -349,6 +350,8 @@ impl ClientGame<'_> {
                     edit.max_length = (*max_length).max(1) as usize;
                     edit.set_value(initial);
                     edit.focused = false;
+                    // Its label names it, for the narrator and for mods reading the children.
+                    edit.message = label.plain();
                     Some(Field::Line(edit))
                 }
                 _ => None,
@@ -866,18 +869,10 @@ impl ClientGame<'_> {
                 }
                 Part::Field { input, rect } => {
                     let focused = open.focus == Some(input);
-                    // The edit box is named after its input's label.
-                    let label = match &open.dialog.inputs[input].control {
-                        Control::Text { label, .. } if widgets::narrating() => label.plain(),
-                        _ => String::new(),
-                    };
                     match open.fields.get_mut(input) {
                         Some(Some(Field::Line(edit))) => {
                             [edit.x, edit.y, edit.width, edit.height] = rect;
                             edit.focused = focused;
-                            if widgets::narrating() {
-                                edit.message = label;
-                            }
                             widgets::with_native_action((3 << 32) | (input as u64), || {
                                 edit.draw(batch, atlas, None);
                             });
@@ -890,6 +885,10 @@ impl ClientGame<'_> {
                             });
                             // MultiLineEditBox.updateWidgetNarration: as an EditBox.
                             widgets::narratable(|| {
+                                let label = match &open.dialog.inputs[input].control {
+                                    Control::Text { label, .. } => label.plain(),
+                                    _ => String::new(),
+                                };
                                 widgets::Narratable::edit_box(label, edit.value(), rect)
                                     .focused(focused)
                             });

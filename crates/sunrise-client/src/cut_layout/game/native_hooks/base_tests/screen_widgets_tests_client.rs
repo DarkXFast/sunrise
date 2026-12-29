@@ -5878,7 +5878,7 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
                 let (_event_loop, _win_id) = attach_offscreen_window(game, lp);
 
                 let dialog = sunrise_command::snbt::parse_fully(
-                    r#"{type:"minecraft:notice",title:"Login",after_action:"none",inputs:[{type:"minecraft:text",key:"user",label:"User",max_length:8},{type:"minecraft:text",key:"pass",label:"Pass",max_length:4},{type:"minecraft:boolean",key:"agree",label:"Agree"},{type:"minecraft:number_range",key:"level",label:"Level",start:0.0f,end:10.0f,initial:5.0f}],action:{label:"Submit",action:{type:"minecraft:dynamic/run_command",template:"login $(user) $(pass)"}}}"#,
+                    r#"{type:"minecraft:notice",title:"Login",pause:false,after_action:"none",inputs:[{type:"minecraft:text",key:"user",label:"User",max_length:8},{type:"minecraft:text",key:"pass",label:"Pass",max_length:4},{type:"minecraft:boolean",key:"agree",label:"Agree"},{type:"minecraft:number_range",key:"level",label:"Level",start:0.0f,end:10.0f,initial:5.0f}],action:{label:"Submit",action:{type:"minecraft:dynamic/run_command",template:"login $(user) $(pass)"}}}"#,
                 )
                 .unwrap();
                 game.show_dialog(lp, &dialog);
