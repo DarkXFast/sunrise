@@ -20,21 +20,21 @@ fn client_only_creative_tab_does_not_join_the_both_side_catalog() {
         let mut alpha = PartRegistrar::new("alpha");
         let mut zeta = PartRegistrar::new("zeta");
         assert_eq!(
-            alpha.declare_creative_tab(crate::CreativeTab {
-                id: "cedar_works".into(),
-                title: "Cedar Works".into(),
-                icon: "minecraft:oak_log".into(),
-                order: crate::TabOrder::After("minecraft:building_blocks".into()),
-            }),
+            alpha.declare_creative_tab(crate::CreativeTab::new(
+                "cedar_works",
+                "Cedar Works",
+                "minecraft:oak_log",
+                crate::TabOrder::After("minecraft:building_blocks".into()),
+            )),
             Err(crate::CreativeTabRegistrationError::WrongSide)
         );
         assert!(
-            zeta.declare_creative_tab(crate::CreativeTab {
-                id: "cedar_works".into(),
-                title: "Cedar Works".into(),
-                icon: "minecraft:oak_log".into(),
-                order: crate::TabOrder::After("minecraft:building_blocks".into()),
-            })
+            zeta.declare_creative_tab(crate::CreativeTab::new(
+                "cedar_works",
+                "Cedar Works",
+                "minecraft:oak_log",
+                crate::TabOrder::After("minecraft:building_blocks".into()),
+            ))
             .is_ok()
         );
         assert!(alpha.creative_tabs.is_empty());

@@ -3,10 +3,9 @@ use super::*;
 /// A creative mode tab a mod declares, as [`Registrar::declare_creative_tab`](CreativeTabsRegistrar::declare_creative_tab)
 /// takes it.
 ///
-/// Fields are owned strings, matching the stored [`CreativeTabDeclaration`].
-/// Neighbouring declaration inputs (`declare_attribute`) take `&str`; this
-/// struct is the issue call site's shape, so literals convert with `.into()`.
+/// Build it with [`CreativeTab::new`].
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct CreativeTab {
     /// The tab's id: a bare `path` uses this mod's namespace (`cedar_works` of
     /// `example` is `example:cedar_works`); an explicit valid `namespace:path`
@@ -20,11 +19,29 @@ pub struct CreativeTab {
     pub order: TabOrder,
 }
 
+impl CreativeTab {
+    /// A tab `id` titled `title`, with `icon` on its button, placed by `order`.
+    pub fn new(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        icon: impl Into<String>,
+        order: TabOrder,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            icon: icon.into(),
+            order,
+        }
+    }
+}
+
 /// Where a declared creative tab sits relative to an anchor tab id.
 ///
 /// Ordering is relative, never an absolute index. Two tabs anchored after the
 /// same tab keep declaration order on both sides.
 #[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
+#[non_exhaustive]
 pub enum TabOrder {
     /// Insert immediately before the named tab.
     Before(String),
@@ -35,7 +52,7 @@ pub enum TabOrder {
 /// A creative mode tab a mod declared, as the game reads it when it grows the
 /// creative catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
-// exhaustive: only registration builds it; the game reads it
+#[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct CreativeTabDeclaration {
     /// The declaring mod's id, which a refusal names.
@@ -48,6 +65,25 @@ pub struct CreativeTabDeclaration {
     pub icon: String,
     /// Where the tab sits relative to an anchor tab id.
     pub order: TabOrder,
+}
+
+impl CreativeTabDeclaration {
+    /// The declaration of `tab` by mod `mod_id`.
+    pub fn new(mod_id: String, tab: CreativeTab) -> Self {
+        let CreativeTab {
+            id,
+            title,
+            icon,
+            order,
+        } = tab;
+        Self {
+            mod_id,
+            id,
+            title,
+            icon,
+            order,
+        }
+    }
 }
 
 /// The creative mode tabs mods declared.

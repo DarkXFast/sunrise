@@ -764,6 +764,7 @@ pub fn native_declared() -> std::borrow::Cow<'static, NativeDeclared> {
                 mod_api::TabOrder::After(anchor) => {
                     sunrise_mod_package::content::CreativeTabOrder::After(anchor.clone())
                 }
+                _ => unreachable!("TabOrder: unhandled variant"),
             };
             declared
                 .batches

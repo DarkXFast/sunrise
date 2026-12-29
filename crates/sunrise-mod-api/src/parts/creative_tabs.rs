@@ -33,6 +33,7 @@ impl CreativeTabsRegistrar for PartRegistrar {
             let (before, anchor_raw) = match &tab.order {
                 TabOrder::Before(anchor) => (true, anchor.as_str()),
                 TabOrder::After(anchor) => (false, anchor.as_str()),
+                _ => unreachable!("TabOrder: unhandled variant"),
             };
             let anchor = match self.declaration_id(anchor_raw) {
                 Ok(anchor) => anchor,
@@ -43,13 +44,10 @@ impl CreativeTabsRegistrar for PartRegistrar {
             } else {
                 TabOrder::After(anchor)
             };
-            self.creative_tabs.push(CreativeTabDeclaration {
-                mod_id: self.mod_id.to_owned(),
-                id,
-                title: tab.title,
-                icon,
-                order,
-            });
+            self.creative_tabs.push(CreativeTabDeclaration::new(
+                self.mod_id.to_owned(),
+                CreativeTab::new(id, tab.title.as_str(), icon, order),
+            ));
             Ok(())
         })();
         if let Err(error) = &result {
@@ -68,12 +66,7 @@ mod tests {
     use crate::CreativeTabRegistrationError;
 
     fn tab(id: &str, title: &str, icon: &str, order: TabOrder) -> CreativeTab {
-        CreativeTab {
-            id: id.into(),
-            title: title.into(),
-            icon: icon.into(),
-            order,
-        }
+        CreativeTab::new(id, title, icon, order)
     }
 
     /// Bare ids and explicit namespaces succeed and appear in declarations;
@@ -187,12 +180,12 @@ mod tests {
     fn creative_tab_registration_records_on_the_test_registrar() {
         let mut registrar = PartRegistrar::new("example");
         registrar
-            .declare_creative_tab(CreativeTab {
-                id: "example:cedar_works".into(),
-                title: "Cedar Works".into(),
-                icon: "example:cedar_log".into(),
-                order: TabOrder::After("minecraft:building_blocks".into()),
-            })
+            .declare_creative_tab(tab(
+                "example:cedar_works",
+                "Cedar Works",
+                "example:cedar_log",
+                TabOrder::After("minecraft:building_blocks".into()),
+            ))
             .unwrap();
         assert_eq!(registrar.creative_tabs.len(), 1);
         assert_eq!(registrar.creative_tabs[0].id, "example:cedar_works");

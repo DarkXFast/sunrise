@@ -966,13 +966,13 @@ like any vanilla tab. Ordering is relative (`TabOrder::After` / `Before` an
 anchor tab id). An empty declared tab is hidden, like any empty
 vanilla category tab.
 
-```rust
-registrar.declare_creative_tab(CreativeTab {
-    id: "example:cedar_works".into(),
-    title: "Cedar Works".into(),
-    icon: "example:cedar_log".into(),
-    order: TabOrder::After("minecraft:building_blocks".into()),
-})?;
+```rust,ignore
+registrar.declare_creative_tab(CreativeTab::new(
+    "example:cedar_works",
+    "Cedar Works",
+    "example:cedar_log",
+    TabOrder::After("minecraft:building_blocks".into()),
+))?;
 ```
 
 A file only makes new tabs. To edit a registered tab's contents, listen to
