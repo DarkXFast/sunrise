@@ -3794,6 +3794,13 @@ impl crate::game::ServerGame<'_> {
         }
         if result.is_ok() {
             self.update_parked_light(lp, &order);
+            // IntegratedServer.tickPaused only ticks the connections. A frozen
+            // world still runs tickChildren, including the chunk sender.
+            if running.is_some() {
+                sunrise_level::spans::time("lan_send_chunks", || {
+                    self.send_lan_chunk_batches(lp, &dimensions)
+                });
+            }
         }
         self.server.levels.0.tick_order = order;
         self.server.levels.0.tick_dimensions = dimensions;

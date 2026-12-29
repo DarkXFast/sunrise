@@ -2342,6 +2342,62 @@ impl crate::game::ServerGame<'_> {
         self.server.lan.take()
     }
 
+    /// Send queued chunk batches after the level and connection passes.
+    pub(in crate::game) fn send_lan_chunk_batches(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        dimensions: &[super::Dim],
+    ) {
+        if self
+            .server
+            .lan
+            .as_ref()
+            .is_none_or(|host| host.hub.guests.is_empty())
+        {
+            return;
+        }
+        for &dim in dimensions {
+            if !self.prepare_lan_chunk_batches(dim) {
+                continue;
+            }
+            let Some(id) = LevelId::loaded(lp, self, dim) else {
+                continue;
+            };
+            let _ = self.run_in_level(lp, id, |game, lp| {
+                if game.send_lan_chunk_batches_here(lp) {
+                    game.run_chunk_watches(lp);
+                    game.flush_attachment_sync(lp);
+                }
+            });
+        }
+    }
+
+    fn prepare_lan_chunk_batches(&mut self, dim: super::Dim) -> bool {
+        self.server
+            .lan
+            .as_mut()
+            .is_some_and(|host| host.hub.prepare_chunk_batches(dim.id()))
+    }
+
+    fn send_lan_chunk_batches_here(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+    ) -> bool {
+        let Some(host) = self.server.lan.as_mut() else {
+            return false;
+        };
+        let tickets = lp.lv.chunk_ticking.tickets.levels();
+        let mut players =
+            ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
+        host.hub.send_prepared_chunk_batches(
+            lp.lv.hub_level(),
+            &lp.common.lv.world,
+            Some(&lp.lv.streaming),
+            Some(&tickets),
+            &mut players,
+        )
+    }
+
     /// `MinecraftServer.processQueuedPackets` once per server tick before any level: poll, each connection's packets in its own level, then handshakes and configuration; joins land in the turn's level.
     pub fn tick_lan_ingress(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         let _rng = crate::rng_count::guard_consumer(crate::rng_count::Consumer::LanPackets);
@@ -3115,6 +3171,9 @@ impl crate::game::ServerGame<'_> {
             .is_some_and(|host| !host.hub.native_menu_events.is_empty())
         {
             self.run_native_menu_events(lp);
+        }
+        if !paused && !defer_connections && self.prepare_lan_chunk_batches(lp.common.lv.dim()) {
+            self.send_lan_chunk_batches_here(lp);
         }
         self.run_chunk_watches(lp);
         self.flush_passages();

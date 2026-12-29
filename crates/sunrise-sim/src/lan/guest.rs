@@ -216,8 +216,8 @@ pub struct Guest {
     pub chain: sunrise_protocol::secure_chat::Chain,
     pub last_seen: sunrise_protocol::secure_chat::LastSeenValidator,
     pub signatures: sunrise_protocol::secure_chat::SignatureCache,
-    /// The hub tick the player was placed on: chunks go out from the tick
-    /// after next, behind the first doTick's packets, as vanilla's do.
+    /// The hub tick the player was placed on, used by the scene harness to check
+    /// the placement age against the actual player and effect ticks.
     pub placed_at: u64,
     /// The hub tick the guest entered its level (a join or a level change): `player_move` does not
     /// hear the tick after it.
