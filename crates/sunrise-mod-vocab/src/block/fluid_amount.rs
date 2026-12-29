@@ -171,7 +171,14 @@ mod tests {
 
     #[test]
     fn round_trips_across_the_range() {
-        let amounts = [0, 1, 250, 1000, 1_000_000, i64::MAX / DROPLETS_PER_MILLIBUCKET];
+        let amounts = [
+            0,
+            1,
+            250,
+            1000,
+            1_000_000,
+            i64::MAX / DROPLETS_PER_MILLIBUCKET,
+        ];
         for millibuckets in amounts {
             let droplets = droplets_from_millibuckets(millibuckets).unwrap();
             assert_eq!(millibuckets_from_droplets(droplets), Some(millibuckets));
