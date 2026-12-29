@@ -243,6 +243,77 @@ pub(crate) enum Subject {
     NotApplicable { message: String },
 }
 
+/// Explains the source's portability using only the metadata already available to the command.
+fn nightly_hint(pin: &str, restriction: Result<(), String>) -> String {
+    let nightly = crate::default_nightly_tag();
+    match restriction {
+        Ok(()) => format!(
+            "Nightly rebuild: source can carry forward while the API items and declared game code it uses stay unchanged. Native binaries must be rebuilt for the target SDK. Run `cargo sunrise-mod check --build {nightly}` to check a specific build."
+        ),
+        Err(reason) => {
+            let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!(
+                "Nightly rebuild: portability beyond pinned build {pin} cannot be established ({reason}). Native binaries must be rebuilt for the target SDK."
+            )
+        }
+    }
+}
+
+fn package_rebuild_hint(path: &Path, manifest: &Manifest) -> Option<String> {
+    let native = manifest.native.as_ref()?;
+    let pin = &native.sunrise;
+    if let Some(table) = game_uses::unjudged(manifest) {
+        return Some(exact_rebuild_hint(pin, &format!("it has a {table} table")));
+    }
+
+    let validate = || {
+        let bytes = Package::entry(path, USES_FILE, MAX_USES)?
+            .ok_or_else(|| format!("package has no {USES_FILE}"))?;
+        let table = UsesTable::read(&bytes).map_err(|err| format!("{USES_FILE}: {err}"))?;
+        if table.made_for != *pin {
+            return Err(format!(
+                "{USES_FILE} records build {}, expected {pin}",
+                table.made_for
+            ));
+        }
+        if game_uses::declared(manifest)
+            && !table
+                .entries
+                .iter()
+                .any(|entry| entry.id.starts_with(game_uses::PREFIX))
+        {
+            return Err(format!(
+                "{USES_FILE} has no fingerprints for declared game code"
+            ));
+        }
+        let bytes = Package::entry(
+            path,
+            "Cargo.toml",
+            sunrise_mod_package::manifest::MAX_MANIFEST,
+        )?
+        .ok_or_else(|| "package has no Cargo.toml".to_owned())?;
+        let cargo = std::str::from_utf8(&bytes).map_err(|err| format!("Cargo.toml: {err}"))?;
+        let bundle = sunrise_native_build::Bundle {
+            manifest: manifest.clone(),
+            dir: path.to_path_buf(),
+        };
+        sunrise_native_build::api::Project::parse(&bundle, cargo).map_err(|err| err.to_string())?;
+        Ok(())
+    };
+    Some(nightly_hint(pin, validate()))
+}
+
+fn exact_rebuild_hint(pin: &str, reason: &str) -> String {
+    format!(
+        "Nightly rebuild: source is restricted to pinned build {pin} ({reason}). Native binaries must be rebuilt for the target SDK."
+    )
+}
+
+pub(crate) fn archived_rebuild_hint(path: &Path) -> Option<String> {
+    let package = Package::read(path).ok()?;
+    package_rebuild_hint(path, &package.manifest)
+}
+
 /// What the package at `path` gives `fits` to judge.
 pub(crate) fn package_subject(path: &Path) -> Result<Subject, String> {
     package_uses(path, Package::read(path)?)
@@ -844,11 +915,15 @@ fn check_mod_with_fetch(
             if show_uses {
                 print!("{}", uses_table::list(&uses));
             }
+            eprintln!("note: {}", nightly_hint(&native.sunrise, Ok(())));
         }
-        Scanned::Exact(_) => println!(
-            "{} is made for exactly one build ({}); it has no uses table.",
-            package.manifest.name, sdk.name
-        ),
+        Scanned::Exact(reason) => {
+            println!(
+                "{} is made for exactly one build ({}); it has no uses table.",
+                package.manifest.name, sdk.name
+            );
+            eprintln!("note: {}", exact_rebuild_hint(&native.sunrise, &reason));
+        }
         Scanned::Unread(why) => return Err(why),
     }
     Ok(())
@@ -932,6 +1007,48 @@ mod tests {
 
     const BUILD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const OTHER_BUILD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn package_hint_uses_pinned_metadata_and_validates_sdk_dependency_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("greeter.smod");
+        let manifest = format!(
+            "id='greeter'\nname='Greeter'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nsunrise='{BUILD}'\n"
+        );
+        let cargo = "[package]\nname='greeter'\n[dependencies.api]\npackage='sunrise-mod-api'\npath='.sunrise/sdk/api/crates/sunrise-mod-api'\n";
+        let cargo_with_target = format!(
+            "{cargo}[target.'cfg(unix)'.dependencies.target_api]\npackage='sunrise-mod-api'\npath='elsewhere'\n"
+        );
+        let uses = UsesTable {
+            schema: mod_surface::uses::USES_SCHEMA,
+            made_for: BUILD.to_owned(),
+            entries: Vec::new(),
+        }
+        .to_json();
+        let cases = [
+            (Some(cargo), Some(uses.as_str()), "source can carry forward"),
+            (
+                Some(cargo_with_target.as_str()),
+                Some(uses.as_str()),
+                "E_SDK_SOURCE: target_api",
+            ),
+            (None, Some(uses.as_str()), "package has no Cargo.toml"),
+            (Some(cargo), None, "package has no uses.json"),
+            (Some(cargo), Some("not json"), "uses.json:"),
+        ];
+        let parsed = Manifest::parse(&manifest).unwrap();
+        for (cargo, uses, expected) in cases {
+            let mut entries = vec![("src/lib.rs", b"pub fn greet() {}".as_slice())];
+            entries.extend(cargo.map(|cargo| ("Cargo.toml", cargo.as_bytes())));
+            entries.extend(uses.map(|uses| (USES_FILE, uses.as_bytes())));
+            std::fs::write(&path, Package::write_files(&manifest, &entries).unwrap()).unwrap();
+            let hint = package_rebuild_hint(&path, &parsed).unwrap();
+            assert!(hint.contains(expected), "{hint}");
+        }
+        assert!(!dir.path().join(".sunrise").exists());
+        let content = manifest.split("[native]").next().unwrap();
+        assert!(package_rebuild_hint(&path, &Manifest::parse(content).unwrap()).is_none());
+    }
 
     #[test]
     fn check_refuses_an_invalid_sdk_source_before_fetching() {
