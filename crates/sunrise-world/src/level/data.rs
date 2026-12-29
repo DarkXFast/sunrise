@@ -1725,14 +1725,17 @@ pub(super) fn scaffolding_fixture() -> (BlockRegistry, Behaviours) {
         },
     );
     let liquid_blocks = FluidBlockBindings::new(&registry).unwrap();
-    let behaviours = Behaviours {
+    let tags = Tags::default();
+    let leaf_distances = resolve_leaf_distances(&table, &props, &tags.prevents_nearby_leaf_decay);
+    let behaviours = BlockTables {
         table,
         props,
         named,
-        tags: Tags::default(),
+        tags,
         item_axes: Arc::default(),
         all_tags: FxHashMap::default(),
         facts,
+        leaf_distances,
         shapes: Vec::new(),
         shape_info: Vec::new(),
         fluid_tags: FluidTags::default(),
@@ -1742,11 +1745,8 @@ pub(super) fn scaffolding_fixture() -> (BlockRegistry, Behaviours) {
         potted_by_content: FxHashMap::default(),
         liquid_blocks,
         dynamic: FxHashMap::default(),
-        occlusion_cache: Default::default(),
-        growth: Default::default(),
-        block_maps: Default::default(),
-        fluid_interactions: Default::default(),
-    };
+    }
+    .into();
     (registry, behaviours)
 }
 
