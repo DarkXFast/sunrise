@@ -37,19 +37,7 @@ mod tests {
         use sunrise_items::equipment::OFFHAND;
         with_resident_game(|game| {
             game.with_turn(|game, lp| {
-                sunrise_gameplay::game::native_entity_refs::tests::resolve_parts(game, lp).unwrap();
-                lp.common
-                    .pl
-                    .player
-                    .set_live(sunrise_sim::motion::PlayerMotion::new(
-                        game.motion,
-                        Vec3::ZERO,
-                    ));
-                sunrise_gameplay::game::native_entity_refs::tests::bind_local_player(
-                    game, lp, 20, 123,
-                );
-                game.server_set_acting_use(lp, true);
-                let player = game.living(lp, game.entity(lp, 20).unwrap()).unwrap();
+                let player = bind_blocking_player(game, lp);
                 let shield = ItemStack::new("minecraft:shield", 1);
                 let delay = game.blocks_attacks(lp, &shield).unwrap().delay_seconds;
                 assert_eq!(delay, 0.25, "vanilla's shield");
@@ -210,24 +198,20 @@ mod tests {
         });
     }
 
-    /// A raised shield, raised once for a player at the origin facing +z.
-    fn raised_shield(
-        game: &mut sunrise_gameplay::game::ServerGame<'_>,
-        lp: &mut ServerTurn,
-    ) -> mod_api::LivingRef {
-        use sunrise_core::geometry::Vec3;
+    fn bind_blocking_player(game: &mut ServerGame<'_>, lp: &mut ServerTurn) -> mod_api::LivingRef {
         use sunrise_gameplay::game::native_entity_refs::tests::{bind_local_player, resolve_parts};
-        use sunrise_items::items::ItemStack;
         use sunrise_sim::motion::PlayerMotion;
 
         resolve_parts(game, lp).unwrap();
-        lp.common
-            .pl
-            .player
-            .set_live(PlayerMotion::new(game.motion, Vec3::ZERO));
+        game.hold_console_body(lp, Box::new(PlayerMotion::new(game.motion, Vec3::ZERO)));
         bind_local_player(game, lp, 20, 123);
         game.server_set_acting_use(lp, true);
-        let player = game.living(lp, game.entity(lp, 20).unwrap()).unwrap();
+        game.living(lp, game.entity(lp, 20).unwrap()).unwrap()
+    }
+
+    /// Raise the offhand shield for a player at the origin facing +z.
+    fn raised_shield(game: &mut ServerGame<'_>, lp: &mut ServerTurn) -> mod_api::LivingRef {
+        let player = bind_blocking_player(game, lp);
         lp.common.pl.selected = 0;
         lp.common.pl.inventory[0] = None;
         lp.common.pl.offhand = Some(ItemStack::new("minecraft:shield", 1));
