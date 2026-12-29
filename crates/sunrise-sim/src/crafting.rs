@@ -523,28 +523,26 @@ impl Special {
                 // colour (#6556). DyedSlotDemo: the targets cycle fastest,
                 // 16 stacks at most.
                 let dye_stacks = dye.display_stacks();
-                let dye_entries: Vec<(ItemStack, u32)> = dye_stacks
+                let dye_entries: Vec<(ItemStack, usize)> = dye_stacks
                     .into_iter()
                     .filter_map(|stack| {
                         // The displayed stack's effective component decides both
                         // membership and colour, not the item's default.
-                        let color = dye_of(&stack)
-                            .and_then(|i| sunrise_level::dyes::DYES.get(i))
-                            .map(|d| d.1)?;
-                        Some((stack, color))
+                        let index =
+                            dye_of(&stack).filter(|&i| i < sunrise_level::dyes::DYES.len())?;
+                        Some((stack, index))
                     })
                     .collect();
                 let targets = target.display_stacks();
                 let all: Vec<ItemStack> = (0..targets.len() * dye_entries.len())
                     .map(|i| {
-                        // The result starts with the concrete target stack that
-                        // the ingredient slot shows, including its component
-                        // patch. Targets remain the fastest-cycling dimension.
-                        let target = &targets[i % targets.len()];
-                        let mut made = result.over(target, 0);
-                        // DyeRecipe's result keeps the target item's identity.
-                        made.item = target.item.clone();
-                        made.data_mut().dyed_color = Some(dye_entries[i / targets.len()].1 as i32);
+                        // `DyedItemColor.applyDyes`: one of the target stack the slot
+                        // shows, the dye blended into the colour it already has.
+                        let mut made = targets[i % targets.len()].clone();
+                        made.count = 1;
+                        let current = made.data().and_then(|d| d.dyed_color);
+                        let dye = dye_entries[i / targets.len()].1;
+                        made.data_mut().dyed_color = Some(apply_dyes(current, &[dye]));
                         made
                     })
                     .take(16)
@@ -579,21 +577,18 @@ impl Special {
                         .map(|p| item.clone().with_potion(&format!("minecraft:{}", p.id)))
                         .collect()
                 };
+                let all = potions(result.create());
+                // The source slot shows each potion over every stack of the ingredient.
                 let source_stacks = source.display_stacks();
-                let (lingering, all) = if source.shown.is_some() {
-                    // A resolved source display already names the concrete
-                    // potion stacks to show; carry each one into its arrow.
-                    let all = source_stacks
-                        .iter()
-                        .map(|stack| result.over(stack, 0))
-                        .collect();
-                    (source_stacks, all)
-                } else {
-                    // An ordinary ingredient leaves potion contents open, so
-                    // show every potion in the vanilla order.
-                    let lingering = source_stacks.into_iter().flat_map(potions).collect();
-                    (lingering, potions(result.create()))
-                };
+                let lingering = crate::brewing::POTIONS
+                    .iter()
+                    .flat_map(|p| {
+                        let id = format!("minecraft:{}", p.id);
+                        source_stacks
+                            .iter()
+                            .map(move |stack| stack.clone().with_potion(&id))
+                    })
+                    .collect();
                 vec![BookDisplay {
                     stacks: vec![(4, lingering)],
                     ..shown(
@@ -4136,14 +4131,21 @@ mod tests {
     #[test]
     fn dye_book_preview_results_reuse_resolved_target_stacks_in_order() {
         let mut target = ingredient(&["minecraft:leather_helmet", "minecraft:leather_chestplate"]);
+        let mut dyed =
+            ItemStack::new("minecraft:leather_chestplate", 1).with_potion("minecraft:healing");
+        dyed.data_mut().dyed_color = Some(0x0000FF);
         target.shown = Some(vec![
-            ItemStack::new("minecraft:leather_helmet", 1).with_potion("minecraft:water"),
-            ItemStack::new("minecraft:leather_chestplate", 1).with_potion("minecraft:healing"),
+            ItemStack::new("minecraft:leather_helmet", 3).with_potion("minecraft:water"),
+            dyed,
         ]);
         let recipe = Special::Dye {
             target,
             dye: ingredient(&["minecraft:red_dye"]),
-            result: Template::parse(&serde_json::json!("minecraft:leather_helmet")).unwrap(),
+            result: Template::parse(
+                &serde_json::json!("minecraft:leather_helmet"),
+                &Default::default(),
+            )
+            .unwrap(),
         };
         let displays = recipe
             .book_displays(|stack| (stack.item.as_ref() == "minecraft:red_dye").then_some(14));
@@ -4187,45 +4189,47 @@ mod tests {
                 .and_then(|data| data.potion.as_deref()),
             Some("minecraft:healing")
         );
-        assert!(
-            shown
-                .variants
-                .iter()
-                .all(|stack| stack.data().and_then(|data| data.dyed_color) == Some(0xB02E26))
-        );
+        assert!(shown.variants.iter().all(|stack| stack.count == 1));
+        let color = |n: usize| shown.variants[n].data().and_then(|data| data.dyed_color);
+        assert_eq!(color(0), Some(0xB02E26));
+        let blended = apply_dyes(Some(0x0000FF), &[14]);
+        assert_ne!(blended, 0xB02E26);
+        assert_eq!(color(1), Some(blended));
     }
 
     #[test]
-    fn imbue_book_preview_results_reuse_resolved_source_stacks_in_order() {
+    fn imbue_book_preview_shows_every_potion_over_each_source_stack() {
         let mut source = ingredient(&["minecraft:lingering_potion"]);
         source.shown = Some(vec![
             ItemStack::new("minecraft:lingering_potion", 1).with_potion("minecraft:water"),
-            ItemStack::new("minecraft:lingering_potion", 1).with_potion("minecraft:healing"),
+            ItemStack::new("minecraft:splash_potion", 1),
         ]);
         let recipe = Special::Imbue {
             source,
             material: ingredient(&["minecraft:arrow"]),
-            result: Template::parse(&serde_json::json!({"id":"minecraft:tipped_arrow", "count":8}))
-                .unwrap(),
+            result: Template::parse(
+                &serde_json::json!({"id":"minecraft:tipped_arrow", "count":8}),
+                &Default::default(),
+            )
+            .unwrap(),
         };
         let displays = recipe.book_displays(|_| None);
         let shown = &displays[0];
         let source_stacks = &shown.stacks[0].1;
-        assert_eq!(source_stacks.len(), 2);
-        assert_eq!(shown.variants.len(), 2);
-        for ((input, output), potion) in source_stacks
-            .iter()
-            .zip(&shown.variants)
-            .zip(["minecraft:water", "minecraft:healing"])
-        {
-            assert_eq!(
-                input.data().and_then(|data| data.potion.as_deref()),
-                Some(potion)
-            );
-            assert_eq!(
-                output.data().and_then(|data| data.potion.as_deref()),
-                Some(potion)
-            );
+        let potion = |stack: &ItemStack| stack.data().and_then(|data| data.potion.clone());
+        let potions = &crate::brewing::POTIONS;
+        assert_eq!(source_stacks.len(), 2 * potions.len());
+        assert_eq!(shown.variants.len(), potions.len());
+        for (n, p) in potions.iter().enumerate() {
+            let id = format!("minecraft:{}", p.id);
+            let [first, second] = &source_stacks[2 * n..2 * n + 2] else {
+                panic!("two source stacks per potion");
+            };
+            assert_eq!(first.item.as_ref(), "minecraft:lingering_potion");
+            assert_eq!(second.item.as_ref(), "minecraft:splash_potion");
+            for stack in [first, second, &shown.variants[n]] {
+                assert_eq!(potion(stack).as_deref(), Some(id.as_str()));
+            }
         }
         assert_eq!(shown.result.item.as_ref(), "minecraft:tipped_arrow");
         assert_eq!(shown.result.count, 8);
