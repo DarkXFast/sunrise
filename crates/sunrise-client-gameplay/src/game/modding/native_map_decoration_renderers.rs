@@ -247,7 +247,12 @@ impl ClientGame<'_> {
                 }
                 Ok(Err(error)) => {
                     *out = surface.into_vertices();
+                    super::native_block_entity_draw::release_additive(
+                        super::native_block_entity_draw::count_tagged_quads(&out[start..]),
+                    );
                     out.truncate(start);
+                    // What the renderer nested went with its geometry.
+                    super::native_block_entity_draw::forget_nested_draws_from(start);
                     match owner {
                         Some(owner) => log::warn!(
                             "Sunrise: mod {}'s map_decoration_renderer for {canonical} failed ({error}); falling back to vanilla",
@@ -261,7 +266,12 @@ impl ClientGame<'_> {
                 }
                 Err(error) => {
                     *out = surface.into_vertices();
+                    super::native_block_entity_draw::release_additive(
+                        super::native_block_entity_draw::count_tagged_quads(&out[start..]),
+                    );
                     out.truncate(start);
+                    // What the renderer nested went with its geometry.
+                    super::native_block_entity_draw::forget_nested_draws_from(start);
                     if owner.is_none() {
                         log::error!(
                             "Sunrise: map_decoration_renderer for {canonical} panicked ({error}); falling back to vanilla"

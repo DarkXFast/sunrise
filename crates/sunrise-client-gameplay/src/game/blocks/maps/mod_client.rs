@@ -214,8 +214,7 @@ impl ClientGame<'_> {
         let decorations = map_data.map_or(&[][..], |m| &m.decorations);
         let mut count = 0;
         for d in decorations {
-            let on_frame = shown_on_frame(d.sprite);
-            if show_only_frame && !on_frame {
+            if show_only_frame && !shown_on_frame(d.sprite) {
                 continue;
             }
             let before_custom = out.len();
@@ -228,7 +227,7 @@ impl ClientGame<'_> {
                     d.y,
                     d.rot,
                     d.name.as_deref(),
-                    on_frame,
+                    show_only_frame || shown_on_frame(d.sprite),
                     count,
                     m,
                     light,
