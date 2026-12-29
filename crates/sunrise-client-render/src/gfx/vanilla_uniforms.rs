@@ -50,7 +50,7 @@ mod tests {
             fog_color,
             fog,
         );
-        let data: &[f32] = bytemuck::cast_slice(&bytes);
+        let data: Vec<f32> = bytemuck::pod_collect_to_vec(&bytes);
 
         assert_eq!(&bytes[..48], &globals);
         assert_eq!(&data[64..80], &projection_values);
