@@ -19,8 +19,8 @@ pub trait Hooks {
     /// Typed and mod particle providers do not read the colour or scale fields, so those
     /// edits do not reach them; a lifetime edit still replaces the created particle's
     /// lifetime. Types that spawn through an emitter or starter instead of creating the
-    /// particle directly keep their own lifetime. Move the particle by writing `pos`, or
-    /// change `velocity`. Return [`Flow::Cancel`](mod_api::Flow::Cancel) to drop it before
+    /// particle directly, and a resource pack's GPU particles, keep their own lifetime.
+    /// Move the particle by writing `pos`, or change `velocity`. Return [`Flow::Cancel`](mod_api::Flow::Cancel) to drop it before
     /// it is created; a cancelled particle's edits are discarded. Later listeners see
     /// earlier listeners' writes. `override_limiter` and `always_show` are vanilla's flags
     /// for this request; they are not writable. The hook runs before the 32-block camera

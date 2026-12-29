@@ -20,6 +20,7 @@ pub enum PositionSource {
 /// The narrow edit a `client_particle_add` listener writes: only the fields a
 /// provider may read as colour or scale, plus the created particle's lifetime,
 /// each taken independently of the others.
+// no wire: a listener's in-process edit, never sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ParticleOptionsEdit {
