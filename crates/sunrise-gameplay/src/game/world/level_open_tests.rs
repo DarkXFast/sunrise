@@ -214,6 +214,14 @@ fn a_world_whose_dimension_is_already_parked_is_refused_before_startup_changes_a
 fn a_world_whose_data_packs_fail_to_load_opens_in_safe_mode_and_keeps_its_packs() {
     use sunrise_gameplay_common::game::function_pack_stack::PacksRefused;
 
+    // The world it opens publishes its levels for the whole process.
+    if sunrise_gameplay_common::game::test_fixtures::run_fresh_cases(
+        "game::server_side::levels::level_open_tests::a_world_whose_data_packs_fail_to_load_opens_in_safe_mode_and_keeps_its_packs",
+        "SUNRISE_SAFE_MODE_OPEN_CHILD",
+        &["open"],
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let world = dir.path();
     for (path, text) in [
