@@ -603,7 +603,9 @@ impl crate::game::ServerGame<'_> {
                     }
                     self.retire_worldgen_parts_if_closed();
                 }
-                return Err(error.diagnostic().into());
+                return Err(Box::new(function_pack_stack::PacksRefused(
+                    error.diagnostic().to_string(),
+                )));
             }
         };
         let world_loading::PreparedTerrain {

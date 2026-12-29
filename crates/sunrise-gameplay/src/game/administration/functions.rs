@@ -123,6 +123,8 @@ pub fn pack_stack(
 enum PackSelection<'a> {
     /// The saved one, of a world being opened.
     Opening,
+    /// Safe mode's, of a world being opened: the saved one is not asked.
+    Safe,
     /// The saved one, or this live one when it cannot be read.
     Running(&'a SavedSelection),
     /// This one, which a command just asked for.
@@ -157,6 +159,7 @@ fn world_pack_stack(
         log::warn!("Sunrise: {error}");
     }
     let (mut saved, selection_error) = match (SavedSelection::read(world_dir), selection) {
+        (saved, PackSelection::Safe) => (SavedSelection::default(), saved.err()),
         (Ok(_), PackSelection::Changed(selection)) => (selection.clone(), None),
         (Ok(saved), _) => (saved, None),
         (Err(error), PackSelection::Opening) => (SavedSelection::default(), Some(error)),
@@ -168,10 +171,13 @@ fn world_pack_stack(
         log::warn!("Sunrise: {error}");
     }
     let vanilla_disabled = match selection {
-        PackSelection::Opening => saved.vanilla_disabled(),
+        PackSelection::Opening | PackSelection::Safe => saved.vanilla_disabled(),
         PackSelection::Running(live) | PackSelection::Changed(live) => live.vanilla_disabled(),
     };
-    let enabled = datapack::select_enabled(&saved, &packs, enabled_features);
+    let enabled = match selection {
+        PackSelection::Safe => datapack::safe_mode_selection(&packs, enabled_features),
+        _ => datapack::select_enabled(&saved, &packs, enabled_features),
+    };
     saved.prune_missing(&packs, world_dir, resources, &errors);
     // A pack that is there but was not selected misses its feature flags: it is saved as disabled.
     saved
@@ -380,6 +386,7 @@ impl crate::game::ServerGame<'_> {
         // An opening world's state is the server's only once its level is known to fit.
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
+        let safe_mode = opening.as_deref().is_some_and(|world| world.safe_mode);
         let running = (!opening_world).then(|| {
             self.server
                 .fns
@@ -392,9 +399,11 @@ impl crate::game::ServerGame<'_> {
                 &resources,
                 data,
                 &changes,
-                running
-                    .as_ref()
-                    .map_or(PackSelection::Opening, PackSelection::Running),
+                match &running {
+                    Some(live) => PackSelection::Running(live),
+                    None if safe_mode => PackSelection::Safe,
+                    None => PackSelection::Opening,
+                },
                 enabled_features,
                 &additional,
             )
@@ -549,7 +558,11 @@ impl crate::game::ServerGame<'_> {
             .root()
             .is_ok_and(|root| root.exists(&rel_path("datapacks.json")))
         {
-            self.save_datapack_settings();
+            if safe_mode {
+                self.save_safe_mode_settings();
+            } else {
+                self.save_datapack_settings();
+            }
         }
         Ok((stack, terrain))
     }
@@ -628,6 +641,17 @@ impl crate::game::ServerGame<'_> {
         self.server.fns.0.store = store;
         self.sync_function_registries();
     }
+    /// Safe mode's selection replaces the saved one, and nothing is saved as disabled: the packs
+    /// it left out are new to the next open and to `/reload`, which turn them on again.
+    fn save_safe_mode_settings(&self) {
+        let saved = SavedSelection {
+            enabled: self.server.fns.0.enabled.clone(),
+            disabled: Vec::new(),
+        };
+        if let Err(error) = self.write_selection(&saved) {
+            log::warn!("Sunrise: the data pack selection is not saved: {error}");
+        }
+    }
     pub fn save_datapack_settings(&self) {
         if let Err(error) = self.write_datapack_settings() {
             log::warn!("Sunrise: the data pack selection is not saved: {error}");
@@ -635,18 +659,17 @@ impl crate::game::ServerGame<'_> {
     }
     /// Writes `datapacks.json`, unless the last load could not read the one on disk.
     fn write_datapack_settings(&self) -> Result<(), String> {
+        let vanilla_disabled = self.server.cmds.0.vanilla_disabled;
+        self.write_selection(&self.server.fns.0.selection(vanilla_disabled))
+    }
+    fn write_selection(&self, selection: &SavedSelection) -> Result<(), String> {
         if let Some(error) = &self.server.fns.0.selection_error {
             return Err(error.to_string());
         }
         let Ok(root) = self.server.session.root() else {
             return Ok(());
         };
-        let json = self
-            .server
-            .fns
-            .0
-            .selection(self.server.cmds.0.vanilla_disabled)
-            .to_json();
+        let json = selection.to_json();
         root.write_bytes_atomic(&rel_path("datapacks.json"), json.as_bytes())
             .map_err(|error| error.to_string())
     }

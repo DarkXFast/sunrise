@@ -1676,6 +1676,20 @@ pub fn select_enabled(
             enabled.push(p.id.clone());
         }
     }
+    force_feature_packs(packs, enabled_features, &mut enabled);
+    selected_ids(packs.iter(), &enabled)
+}
+
+/// Safe mode's selection beside `vanilla`: the feature packs the world's flags force on and the
+/// packs that cannot be turned off. What the world's own settings say is not asked.
+pub fn safe_mode_selection(packs: &[DataPack], enabled_features: &[String]) -> Vec<String> {
+    let mut enabled = Vec::new();
+    force_feature_packs(packs, enabled_features, &mut enabled);
+    selected_ids(packs.iter(), &enabled)
+}
+
+/// Adds the feature packs whose flags the world has on.
+fn force_feature_packs(packs: &[DataPack], enabled_features: &[String], enabled: &mut Vec<String>) {
     for p in packs {
         if p.is_feature()
             && !p.features().is_empty()
@@ -1685,7 +1699,6 @@ pub fn select_enabled(
             enabled.push(p.id.clone());
         }
     }
-    selected_ids(packs.iter(), &enabled)
 }
 
 /// Rebuild a data-pack selection, preserving its order and inserting required packs.
@@ -2471,6 +2484,35 @@ mod tests {
         assert!(selection.position == crate::pack_meta::Position::Top);
         assert!(!selection.required && !selection.fixed);
         std::fs::remove_dir_all(resources).unwrap();
+    }
+
+    #[test]
+    fn safe_mode_keeps_vanilla_and_the_feature_packs_the_world_asks_for() {
+        let root = tempfile::tempdir().unwrap();
+        for (path, meta) in [
+            (
+                "resources/data/minecraft/datapacks/asked",
+                r#"{"pack":{"description":""},"features":{"enabled":["minecraft:trade_rebalance"]}}"#,
+            ),
+            (
+                "resources/data/minecraft/datapacks/other",
+                r#"{"pack":{"description":""},"features":{"enabled":["minecraft:minecart_improvements"]}}"#,
+            ),
+            ("world/datapacks/own", r#"{"pack":{"description":""}}"#),
+        ] {
+            let pack = root.path().join(path);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("pack.mcmeta"), meta).unwrap();
+        }
+        let packs =
+            discover_with_features(&root.path().join("world"), &root.path().join("resources"))
+                .unwrap();
+        assert_eq!(packs.len(), 3);
+        assert!(safe_mode_selection(&packs, &[]).is_empty());
+        assert_eq!(
+            safe_mode_selection(&packs, &["minecraft:trade_rebalance".to_owned()]),
+            ["asked"]
+        );
     }
 
     #[test]
