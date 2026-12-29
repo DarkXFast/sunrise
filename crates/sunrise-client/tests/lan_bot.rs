@@ -299,6 +299,22 @@ impl Server {
                         self.hub.ack(conn, p.sequence);
                     }
                 }
+                // As the game applies it: the key state always, the stance once loaded.
+                HostEvent::Input {
+                    conn,
+                    flags,
+                    loaded,
+                } => {
+                    let player = self.hub.update_guest(conn, |g| {
+                        g.input = flags;
+                        g.player
+                    });
+                    if loaded
+                        && let Some(mut body) = player.and_then(|key| self.slab.body_parts(key))
+                    {
+                        body.set_sneaking(flags & 32 != 0);
+                    }
+                }
                 _ => {}
             }
         }
