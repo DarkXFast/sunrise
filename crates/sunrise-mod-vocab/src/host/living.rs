@@ -583,7 +583,7 @@ pub trait LivingBackendMut {
         amount: i32,
     ) -> Option<ItemStack>;
     /// Side: server.
-    /// `BlocksAttacks.hurtBlockingItem` for a player's raised blocking item: awards `ITEM_USED` (unless creative) and applies positive durability wear (`shield_damage` when `>= 0`; below `0`, recomputes vanilla's `ItemDamageFunction` of `blocked`; values `<= 0` wear no durability and never repair), clearing active use and breaking equipment on destruction.
+    /// `BlocksAttacks.hurtBlockingItem` for a player's raised blocking item: awards `ITEM_USED` (in creative too) and, outside creative, applies positive durability wear (`shield_damage` when `>= 0`; below `0`, recomputes vanilla's `ItemDamageFunction` of `blocked`; values `<= 0` wear no durability and never repair), clearing active use and breaking equipment on destruction.
     ///
     /// Deals no damage, plays no sound, and disables nothing.
     /// Matching vanilla 26.3 (`user instanceof Player`), returns `false` without modifying equipment for non-player living entities, when no blocking item is raised past its block delay, for a stale handle, inside a transaction, or on a client.

@@ -1,6 +1,7 @@
 ids = [
     "handle:LivingRef::resolve_blocked_damage",
     "handle:LivingRef::hurt_blocking_item",
+    "handle:BlockedHit::new",
     "type:BlockedHit",
     "type:BlockedHit.blocked",
     "type:BlockedHit.damage",

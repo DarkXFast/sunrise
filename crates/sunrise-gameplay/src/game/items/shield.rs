@@ -215,7 +215,8 @@ impl ServerGame<'_> {
         stack: &ItemStack,
         item_damage: i32,
     ) -> Option<ItemStack> {
-        if self.common.is_logical_server() && !lp.common.pl.creative {
+        // Vanilla counts the use in creative too; only the wear below is skipped there.
+        if self.common.is_logical_server() {
             self.award_stat(lp, "used", &stack.item, 1);
         }
         // Component wear can apply even when no damage was blocked.

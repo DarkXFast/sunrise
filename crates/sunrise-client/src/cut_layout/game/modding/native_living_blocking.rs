@@ -414,6 +414,13 @@ mod tests {
             assert_eq!(lp.common.pl.offhand.as_ref().unwrap().damage, 22);
             assert_eq!(lp.common.pl.stats.get("used", "minecraft:shield"), 3);
 
+            // Creative counts the use and wears nothing.
+            lp.common.pl.creative = true;
+            assert!(player.hurt_blocking_item(&mut ServerAt { g: game, lp }, 10.0, 11));
+            lp.common.pl.creative = false;
+            assert_eq!(lp.common.pl.offhand.as_ref().unwrap().damage, 22);
+            assert_eq!(lp.common.pl.stats.get("used", "minecraft:shield"), 4);
+
             // The hit's own `applyItemBlocking` wears the same amount and returns `false` on a full block.
             let kind = game
                 .res

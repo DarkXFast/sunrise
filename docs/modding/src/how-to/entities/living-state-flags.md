@@ -44,8 +44,8 @@ damage, and `shield_damage` is the non-negative durability `hurtBlockingItem` wo
 The read fires no `living_shield_block`, keeps durability unchanged, and hurts nobody.
 
 `hurt_blocking_item(host, blocked, shield_damage)` applies vanilla's player-only
-`BlocksAttacks.hurtBlockingItem`: the player's raised item counts a use (`ITEM_USED`, unless
-creative) and loses positive durability (`shield_damage` when `>= 0`; below `0`, recomputes
+`BlocksAttacks.hurtBlockingItem`: the player's raised item counts a use (`ITEM_USED`, in
+creative too) and, outside creative, loses positive durability (`shield_damage` when `>= 0`; below `0`, recomputes
 `ItemDamageFunction::apply(blocked)`), clearing active use and breaking it on destruction; for
 non-player living entities it leaves equipment untouched and returns `false`. A mod whose own
 resource pays for the damage it delivers resolves the hit first, charges for what `damage` says it

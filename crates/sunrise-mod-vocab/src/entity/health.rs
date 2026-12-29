@@ -433,6 +433,17 @@ pub struct BlockedHit {
     pub shield_damage: i32,
 }
 
+impl BlockedHit {
+    /// A blocking outcome from its parts.
+    pub const fn new(blocked: f32, damage: f32, shield_damage: i32) -> Self {
+        Self {
+            blocked,
+            damage,
+            shield_damage,
+        }
+    }
+}
+
 /// Which living entity of a hit a [`LivingView`] reads.
 // hidden: the engine keys its reads by it; listeners hold a LivingView.
 // no wire: an engine-local selector of a hit-scoped borrow.
