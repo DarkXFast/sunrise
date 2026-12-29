@@ -602,7 +602,9 @@ mod tests {
             fake.block_tags(key("test:first")),
             Some(vec![identifier("test:auto"), identifier("test:later")])
         );
-        let errors = fake.resolve_blocks(["test:first", "test:late"]).unwrap_err();
+        let errors = fake
+            .resolve_blocks(["test:first", "test:late"])
+            .unwrap_err();
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("test:late"), "{errors:?}");
         assert!(fake.resolve_blocks(["not an id"]).is_err());
