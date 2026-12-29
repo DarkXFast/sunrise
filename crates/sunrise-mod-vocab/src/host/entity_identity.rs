@@ -106,7 +106,8 @@ pub trait EntityIdentityBackend {
     /// The entity's UUID if it already has one, without minting one: a goal
     /// reads its mob's known UUID through this, since the goal host is a read
     /// view and `entity_uuid` on the mutable backend is out of reach there.
-    /// None for a stale handle or an entity with no UUID known yet.
+    /// None for a stale handle or an entity with no UUID known yet. Inside a goal, of the
+    /// players only the one the mob's tick sees resolves; any other player answers None.
     #[goal_view]
     fn entity_known_uuid(&self, entity: EntityRef) -> Option<u128>;
 }
