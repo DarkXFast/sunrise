@@ -1417,14 +1417,14 @@ pub mod tests {
                     };
 
                     // 1. Takeover before the second accepted slot:
-                    // Press LMB with carried stack over slot 9 -> 1 accepted slot -> cancel -> release does not commit.
+                    // Press LMB with carried stack over slot 9 -> no accepted slot yet -> cancel -> release does not commit.
                     let stone = ItemStack::new("minecraft:stone", 10);
                     lp.common.pl.carried = Some(stone.clone());
                     move_to_slot(game, lp, 9);
                     assert!(game.inventory_press(lp, false));
                     assert_eq!(
                         MenusClientBackend::menu_quick_craft_slot_count(&game.at_ref(lp), menu),
-                        Some(1)
+                        Some(0)
                     );
                     assert!(!MenusClientBackendMut::menu_cancel_quick_craft(
                         &mut game.at(lp),
@@ -1453,18 +1453,23 @@ pub mod tests {
                     assert!(game.inventory_press(lp, false));
                     assert_eq!(
                         MenusClientBackend::menu_quick_craft_slot_count(&game.at_ref(lp), menu),
-                        Some(1)
+                        Some(0)
                     );
                     assert!(!game.inventory_mouse_release(lp, false));
                     assert_eq!(lp.common.pl.carried, None);
                     assert_eq!(lp.common.pl.inventory[10], Some(stone.clone()));
 
                     // 3. Ordinary splitting after the second accepted slot:
-                    // Carry 10 stone, press on slot 11 (1 slot), drag to slot 12 (2 slots), release -> 5 each.
+                    // Carry 10 stone, press on slot 11, move in it (1 slot), drag to slot 12 (2 slots), release -> 5 each.
                     lp.common.pl.inventory[10] = None;
                     lp.common.pl.carried = Some(stone);
                     move_to_slot(game, lp, 11);
                     assert!(game.inventory_press(lp, false));
+                    assert_eq!(
+                        MenusClientBackend::menu_quick_craft_slot_count(&game.at_ref(lp), menu),
+                        Some(0)
+                    );
+                    assert!(game.inventory_drag_move(lp));
                     assert_eq!(
                         MenusClientBackend::menu_quick_craft_slot_count(&game.at_ref(lp), menu),
                         Some(1)
@@ -1514,7 +1519,8 @@ pub mod tests {
             assert_eq!(game.inventory_target(lp), (Some(slot), false));
         }
 
-        /// Presses on the first slot, crosses the rest and releases on the last.
+        /// Presses on the first slot, moves in it and across the rest and releases on the last.
+        /// With one slot the pointer doesn't move.
         fn drag(
             &self,
             game: &mut crate::game::ClientGame<'_>,
@@ -1524,9 +1530,11 @@ pub mod tests {
         ) {
             self.hover(game, lp, slots[0]);
             assert!(game.inventory_press(lp, right));
-            for &slot in &slots[1..] {
-                self.hover(game, lp, slot);
-                assert!(game.inventory_drag_move(lp));
+            if slots.len() > 1 {
+                for &slot in slots {
+                    self.hover(game, lp, slot);
+                    assert!(game.inventory_drag_move(lp));
+                }
             }
             game.inventory_mouse_release(lp, right);
         }
@@ -1594,7 +1602,106 @@ pub mod tests {
                     lp.common.pl.carried = diamonds(1);
                     pointer.hover(game, lp, slots[0]);
                     assert!(game.inventory_pick_press(lp));
+                    assert_eq!(game.client.inv_drag, Some((2, Vec::new())));
+                    assert!(game.inventory_drag_move(lp));
                     assert_eq!(game.client.inv_drag, Some((2, vec![slots[0]])));
+                });
+            },
+        );
+    }
+
+    /// `AbstractContainerScreen.mouseClicked` starts a drag with no slots and `mouseDragged` adds
+    /// them: one item goes to the first slot the pointer moves in, or to the clicked slot when it
+    /// never moves.
+    #[cfg(test)]
+    #[test]
+    #[ignore = "daily"]
+    fn a_press_adds_no_slot_to_its_drag() {
+        sunrise_gameplay_common::game::in_own_process(
+            "game::client_side::native_menu_refs::tests::a_press_adds_no_slot_to_its_drag",
+            || {
+                with_panel_here(0, |game, lp, _| {
+                    let _window = offscreen_window(game, lp);
+                    game.client.screen = super::super::Screen::Inventory;
+                    let pointer = Pointer {
+                        batch: window_batch(game),
+                    };
+                    let (a, b) = (9, 10);
+                    let one = || Some(ItemStack::new("minecraft:stone", 1));
+                    for right in [false, true] {
+                        for (moves, expected) in [
+                            (&[][..], [one(), None]),
+                            (&[b][..], [None, one()]),
+                            (&[a, b][..], [one(), None]),
+                        ] {
+                            lp.common.pl.inventory.fill(None);
+                            lp.common.pl.carried = one();
+                            game.client.last_inv_click = None;
+                            pointer.hover(game, lp, a);
+                            assert!(game.inventory_press(lp, right));
+                            assert_eq!(game.client.inv_drag, Some((i32::from(right), Vec::new())));
+                            for &slot in moves {
+                                pointer.hover(game, lp, slot);
+                                assert!(game.inventory_drag_move(lp));
+                            }
+                            assert!(!game.inventory_mouse_release(lp, right));
+                            assert_eq!(
+                                lp.common.pl.inventory[a..=b],
+                                expected,
+                                "right button: {right}, moves: {moves:?}"
+                            );
+                            assert_eq!(lp.common.pl.carried, None);
+                        }
+                    }
+                    // Another button's press leaves the running drag its slots.
+                    lp.common.pl.inventory.fill(None);
+                    lp.common.pl.carried = one();
+                    pointer.hover(game, lp, a);
+                    assert!(game.inventory_press(lp, false));
+                    assert!(game.inventory_drag_move(lp));
+                    assert!(game.inventory_press(lp, true));
+                    assert_eq!(game.client.inv_drag, Some((0, vec![a])));
+                    assert!(game.inventory_mouse_release(lp, true));
+                    assert_eq!(lp.common.pl.carried, one());
+
+                    lp.common.pl.creative = true;
+                    game.reset_inventory_clicks();
+                    pointer.hover(game, lp, a);
+                    assert!(game.inventory_pick_press(lp));
+                    pointer.hover(game, lp, b);
+                    assert!(game.inventory_drag_move(lp));
+                    assert_eq!(game.client.inv_drag, Some((2, vec![b])));
+                });
+            },
+        );
+    }
+
+    /// Each `AbstractContainerScreen` starts with its own `lastQuickMoved` and `lastClickSlot`,
+    /// also when a server opens one menu over another.
+    #[cfg(test)]
+    #[test]
+    #[ignore = "daily"]
+    fn a_new_container_screen_forgets_the_last_quick_move() {
+        use sunrise_gameplay_common::game::inventory_slots::MOD_MENU_SLOT_BASE;
+        sunrise_gameplay_common::game::in_own_process(
+            "game::client_side::native_menu_refs::tests::a_new_container_screen_forgets_the_last_quick_move",
+            || {
+                with_panel_here(1, |game, lp, _| {
+                    let _window = offscreen_window(game, lp);
+                    open_panel(game, lp);
+                    let pointer = Pointer {
+                        batch: window_batch(game),
+                    };
+                    let sand = Some(ItemStack::new("minecraft:sand", 5));
+                    *game.slot_mut(lp, MOD_MENU_SLOT_BASE) = sand.clone();
+                    lp.common.pl.carried = Some(ItemStack::new("minecraft:stick", 1));
+                    game.client.modifiers = winit::keyboard::ModifiersState::SHIFT;
+                    pointer.click(game, lp, MOD_MENU_SLOT_BASE);
+                    assert_eq!(game.client.last_quick_moved, sand);
+                    assert!(game.client.last_inv_click.is_some());
+                    open_panel(game, lp);
+                    assert_eq!(game.client.last_quick_moved, None);
+                    assert!(game.client.last_inv_click.is_none());
                 });
             },
         );
@@ -1624,7 +1731,7 @@ pub mod tests {
                     lp.common.pl.carried = stone(8);
                     pointer.hover(game, lp, 0);
                     assert!(game.inventory_press(lp, false));
-                    for slot in [Creative::DISPLAY, Creative::DISPLAY + 1, 1] {
+                    for slot in [0, Creative::DISPLAY, Creative::DISPLAY + 1, 1] {
                         pointer.hover(game, lp, slot);
                         assert!(game.inventory_drag_move(lp));
                     }

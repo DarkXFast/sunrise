@@ -940,11 +940,13 @@ impl crate::game::ClientGame<'_> {
         }
         true
     }
-    /// A screen closed or lost its pointer: discard the unfinished click gesture.
+    /// A screen opened, closed or lost its pointer: discard the click state its
+    /// `AbstractContainerScreen` held.
     pub(in crate::game) fn reset_inventory_clicks(&mut self) {
         self.client.inv_clicks.cancel_drag();
         self.client.inv_drag = None;
         self.client.last_inv_click = None;
+        self.client.last_quick_moved = None;
     }
     /// Run one client anvil click with live `anvil_update` dispatch at every `createResult`.
     pub(in crate::game::client_side) fn run_client_anvil_click(

@@ -269,26 +269,31 @@ impl crate::game::ClientGame<'_> {
             right,
             std::time::Instant::now(),
         );
-        let shift = self.has_shift_down();
         let target = Target::of(slot, outside);
+        let was_crafting = self.client.inv_clicks.quick_crafting().is_some();
         let input = self.client.inv_clicks.press(
             &target,
             Self::screen_button(right),
             lp.common.pl.carried.is_none(),
-            shift,
+            self.has_shift_down(),
             false,
         );
         self.client.inv_clicks.set_double_click(double);
+        if was_crafting {
+            // The other button's drag keeps its slots; this button's release cancels it.
+            return true;
+        }
+        if self.client.inv_clicks.quick_crafting().is_some() && (outside || slot != Some(200)) {
+            // Only `mouseDragged` adds slots: a release before any is a click where it ends.
+            self.client.inv_drag = Some((i32::from(right), Vec::new()));
+            return true;
+        }
         if outside {
-            // slotId -999: an empty hand throws nothing; a carried stack
-            // starts a drag whose release drops it.
-            match input {
-                Some(input) => self.throw_click(lp, right, input),
-                None if self.client.inv_clicks.quick_crafting().is_some() => {
-                    self.client.inv_drag = Some((i32::from(right), Vec::new()));
-                }
-                None => return false,
-            }
+            // slotId -999: an empty hand throws nothing.
+            let Some(input) = input else {
+                return false;
+            };
+            self.throw_click(lp, right, input);
             return true;
         }
         if let Some(slot) = slot
@@ -296,38 +301,12 @@ impl crate::game::ClientGame<'_> {
         {
             self.remember_quick_moved(lp, slot);
         }
-        if let Some(slot) = slot
-            && slot != 200
-        {
-            // An item tab's display slots take no drags.
-            let display = self.is_creative_display(slot);
-            if lp.common.pl.carried.is_some() {
-                let ty = i32::from(right);
-                // `mouseClicked` starts a quick craft drag whenever the hand holds a stack,
-                // Shift or not: `mouseDragged` fills the slots the cursor crosses, so a
-                // Shift held over the drag spreads the same way (#4166). The drag starts
-                // empty on a Shift press: a release with nothing spread is `mouseReleased`'s
-                // click on the hovered slot (Pickup, or QuickMove under Shift).
-                if !shift && !display && self.quick_craft_accepts(lp, slot, ty, 0) {
-                    self.client.inv_drag = Some((ty, vec![slot]));
-                } else {
-                    self.client.inv_drag = Some((ty, Vec::new()));
-                }
-                return true;
-            }
-        }
         if self.creative_tab_open() {
-            // CreativeModeInventoryScreen goes through the same mouseClicked:
-            // a click now, or a drag that its release ends.
-            match input {
-                Some(input) => {
-                    self.click_open_inventory(lp, slot, i32::from(right), input);
-                }
-                None if self.client.inv_clicks.quick_crafting().is_some() => {
-                    self.client.inv_drag = Some((i32::from(right), Vec::new()));
-                }
-                None => return false,
-            }
+            // CreativeModeInventoryScreen goes through the same mouseClicked.
+            let Some(input) = input else {
+                return false;
+            };
+            self.click_open_inventory(lp, slot, i32::from(right), input);
             return true;
         }
         // Remote clients route inventory clicks through click_inventory -> remote_click.
@@ -674,13 +653,7 @@ impl crate::game::ClientGame<'_> {
                 self.click_open_inventory(lp, Some(slot), 2, input);
             }
             (None, _) if !was_crafting && self.client.inv_clicks.quick_crafting().is_some() => {
-                // Item tab display slots take no drags.
-                let first = slot.filter(|&s| {
-                    s != 200
-                        && !self.is_creative_display(s)
-                        && self.quick_craft_accepts(lp, s, 2, 0)
-                });
-                self.client.inv_drag = Some((2, first.into_iter().collect()));
+                self.client.inv_drag = Some((2, Vec::new()));
             }
             _ => return false,
         }
