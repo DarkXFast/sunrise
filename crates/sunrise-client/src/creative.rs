@@ -625,11 +625,10 @@ impl Creative {
     pub fn pages(&self) -> u32 {
         self.tabs.iter().map(|t| t.page + 1).max().unwrap_or(1)
     }
-    /// Whether the screen has page arrows (Fabric's `hasAdditionalPages`): more tabs than the ten
-    /// of a page and those every page shows, four with operator blocks.
+    /// Whether the screen has page arrows: whenever there is another page to turn to, however few
+    /// tabs a pack left on the first one.
     pub fn has_page_arrows(&self) -> bool {
-        let operator = self.tabs.iter().any(|t| t.id == "minecraft:op_blocks");
-        self.tabs.len() > if operator { 14 } else { 13 }
+        self.pages() > 1
     }
     /// The tabs every page shows: the right-hand ones, saved
     /// hotbars, search, operator blocks and the inventory.
@@ -1876,6 +1875,12 @@ mod tests {
         let mut c = paged(11, false);
         c.tabs.pop();
         assert!(!c.has_page_arrows());
+        // A pack that empties a first-page tab leaves the second page, and the way to it.
+        let mut c = paged(11, false);
+        c.tabs.retain(|t| t.id != "test:0");
+        assert_eq!((c.tabs.len(), c.pages()), (13, 2));
+        assert!(c.has_page_arrows());
+        assert!(c.turn_page(1));
     }
 
     #[test]
