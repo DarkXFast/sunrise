@@ -8,7 +8,7 @@ use sunrise_sim::store::{
     base::{BaseFlags, EntityBase, RemovalReason, SHARED_FLAG_ON_FIRE},
     classes_generated::{EntityC, ExperienceOrbC, ItemEntityC},
     cold::ColdBase,
-    entity_store::{ExperienceOrbBody, FamilyBody},
+    entity_store::{ExperienceOrbBody, FamilyBody, ServerEdit},
     family::Family,
     key::EntityKey,
     occupant::ServerOccupant,
@@ -73,6 +73,24 @@ fn orbs_in(lp: &crate::game::server_side::ServerTurn, area: Aabb) -> Vec<EntityK
         },
     );
     keys
+}
+
+/// Sets a dropped item's shared fire flag and `noGravity` slot.
+fn write_item_slots(edit: &mut ServerEdit<'_>, key: EntityKey, (fire, no_gravity): (bool, bool)) {
+    let Some(mut synced) = edit.synced(ServerOccupant::Entity(key)) else {
+        return;
+    };
+    if let Some(mut view) = synced.view::<EntityC>() {
+        let on_fire = SHARED_FLAG_ON_FIRE as i8;
+        let flags = view.get(EntityC::DATA_SHARED_FLAGS_ID);
+        let flags = if fire {
+            flags | on_fire
+        } else {
+            flags & !on_fire
+        };
+        view.set(EntityC::DATA_SHARED_FLAGS_ID, flags);
+        view.set(EntityC::DATA_NO_GRAVITY, no_gravity);
+    }
 }
 
 fn mergeable(item: &ItemEntity, age: i32, max_stack: u32) -> bool {
@@ -189,9 +207,9 @@ impl crate::game::ServerGame<'_> {
             item.bounds_at(state.pos),
         );
         let stack_item = item.stack.item.clone();
+        let shared = (item.synced_fire, item.no_gravity);
         lp.common.lv.bodies.items.insert(key, item);
-        self.commit_body_state(lp, key, &state);
-        self.sync_item_slots(lp, key, false);
+        self.commit_body_state(lp, key, &state, Some(shared));
         for splash in entered {
             if let sunrise_sim::entities::ItemSplash::Sound { at, volume, pitch } = splash {
                 self.server_play_sound("minecraft:entity.generic.splash", at, volume, pitch);
@@ -337,21 +355,7 @@ impl crate::game::ServerGame<'_> {
         if let Some(stack) = stack {
             self.assign_item_stack(lp, key, &stack);
         }
-        let mut edit = self.edit_server(lp);
-        let Some(mut synced) = edit.synced(ServerOccupant::Entity(key)) else {
-            return;
-        };
-        if let Some(mut view) = synced.view::<EntityC>() {
-            let on_fire = SHARED_FLAG_ON_FIRE as i8;
-            let flags = view.get(EntityC::DATA_SHARED_FLAGS_ID);
-            let flags = if fire {
-                flags | on_fire
-            } else {
-                flags & !on_fire
-            };
-            view.set(EntityC::DATA_SHARED_FLAGS_ID, flags);
-            view.set(EntityC::DATA_NO_GRAVITY, no_gravity);
-        }
+        write_item_slots(&mut self.edit_server(lp), key, (fire, no_gravity));
     }
 
     /// `ItemEntity.setItem`: the synced `DATA_ITEM` takes `stack` as a distinct value.
@@ -371,24 +375,30 @@ impl crate::game::ServerGame<'_> {
         }
     }
 
-    /// Writes a turn's position, velocity, fall, fire, tick count, ground flag and `noPhysics` back through the store.
+    /// Writes a turn's position, velocity, fall, fire, tick count, ground flag and `noPhysics` back through the store, and an item's fire flag and gravity (`shared`) into its slots.
     fn commit_body_state(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
         state: &BodyState,
+        shared: Option<(bool, bool)>,
     ) {
         let mut edit = self.edit_server(lp);
-        let _ = edit.set_position(ServerOccupant::Entity(key), state.pos);
+        if creatures_server::borrowed_tick::needs_move(&edit, key, state.pos) {
+            let _ = edit.set_position(ServerOccupant::Entity(key), state.pos);
+        }
         if let Some((mut actor, _)) = edit.turn_view(key) {
-            *actor.tick_count_mut() = state.ticks;
-            actor.set_velocity(state.vel);
-            actor.set_fall_distance(state.fall);
-            actor.set_fire_ticks(state.fire);
-            actor.set_on_ground(state.on_ground);
-            actor
-                .flags_mut()
-                .set(BaseFlags::NO_PHYSICS, state.no_physics);
+            actor.write_body_turn(
+                state.vel,
+                state.fall,
+                state.fire,
+                state.ticks,
+                state.on_ground,
+                state.no_physics,
+            );
+        }
+        if let Some(shared) = shared {
+            write_item_slots(&mut edit, key, shared);
         }
     }
 
@@ -700,7 +710,7 @@ impl crate::game::ServerGame<'_> {
             state.on_ground = orb.ground.on_ground;
             tick
         };
-        self.commit_body_state(lp, key, &state);
+        self.commit_body_state(lp, key, &state, None);
         if server {
             self.orb_fall(lp, key, tick.step, tick.movement.effect);
         }
@@ -869,7 +879,7 @@ impl crate::game::ServerGame<'_> {
         );
         state.on_ground = orb.ground.on_ground;
         let (previous, bounds) = (orb.previous, orb.bounds_at(state.pos));
-        self.commit_body_state(lp, key, &state);
+        self.commit_body_state(lp, key, &state, None);
         if server {
             self.sync_orb_fire(lp, key);
             if !tick.burnt_out {
