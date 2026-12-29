@@ -2358,19 +2358,18 @@ pub(crate) fn zombification_tick(
             // `Piglin.finishConversion` runs `PiglinAi.cancelAdmiring` first:
             // the item the piglin is admiring leaves the off hand and lands
             // where it stands, so the zombified piglin never carries it.
-            if m.species() == Species::Piglin {
-                if m.extra.piglin.admiring()
-                    && let Some(item) = m.extra.take_slot_id(sunrise_items::equipment::OFFHAND)
-                {
-                    let position = base.position();
-                    events.push(MobEvent::DropItem {
-                        mob: base.id.get(),
-                        item,
-                        count: 1,
-                        at: [position.x, position.y, position.z],
-                    });
-                    m.extra.piglin.held_admire.erase();
-                }
+            if m.species() == Species::Piglin
+                && m.extra.piglin.admiring()
+                && let Some(item) = m.extra.take_slot_id(sunrise_items::equipment::OFFHAND)
+            {
+                let position = base.position();
+                events.push(MobEvent::DropItem {
+                    mob: base.id.get(),
+                    item,
+                    count: 1,
+                    at: [position.x, position.y, position.z],
+                });
+                m.extra.piglin.held_admire.erase();
             }
             // `Hoglin.finishConversion` is `ConversionParams.single(this, true,
             // false)`, `AbstractPiglin.finishConversion` `(this, true, true)`;
