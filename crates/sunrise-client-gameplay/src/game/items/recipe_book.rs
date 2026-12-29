@@ -106,6 +106,8 @@ pub struct RecipeUi {
     pub(in crate::game) search_drag: bool,
     pub(in crate::game) view: View,
     pub(in crate::game) view_key: u64,
+    /// The page whose buttons were last initialized (`RecipeBookPage.updateButtonsForPage`).
+    pub(in crate::game) shown_page: usize,
     /// Squeeze animations of new recipes: ticks left per button index and tab.
     pub(in crate::game) button_anim: Vec<(usize, f32)>,
     pub(in crate::game) tab_anim: Vec<(Tab, f32)>,
@@ -690,10 +692,13 @@ impl crate::game::ClientGame<'_> {
             .map(|s| s.value.clone())
             .hash(&mut h);
         book_type.index().hash(&mut h);
-        self.client.recipe_ui.0.page.hash(&mut h);
         let key = h.finish();
         if key == self.client.recipe_ui.0.view_key && !self.client.recipe_ui.0.view.tabs.is_empty()
         {
+            if self.client.recipe_ui.0.page != self.client.recipe_ui.0.shown_page {
+                self.clamp_shown_page();
+                self.start_new_button_animations(lp);
+            }
             return;
         }
         let ui = std::mem::take(&mut self.client.recipe_ui.0);
@@ -701,11 +706,16 @@ impl crate::game::ClientGame<'_> {
         self.client.recipe_ui.0 = ui;
         self.client.recipe_ui.0.view = view;
         self.client.recipe_ui.0.view_key = key;
-        let pages = self.client.recipe_ui.0.view.buttons.len().div_ceil(20);
-        if self.client.recipe_ui.0.page >= pages.max(1) {
-            self.client.recipe_ui.0.page = 0;
-        }
+        self.clamp_shown_page();
         self.start_new_recipe_animations(lp, book_type);
+    }
+    /// Return to the first page when the current one is past the view's end, and record it as shown.
+    fn clamp_shown_page(&mut self) {
+        let ui = &mut self.client.recipe_ui.0;
+        if ui.page >= ui.view.buttons.len().div_ceil(20).max(1) {
+            ui.page = 0;
+        }
+        ui.shown_page = ui.page;
     }
     /// `RecipeBookTabButton.startAnimation` and `RecipeButton.init`: tabs
     /// holding a recipe still to be displayed squeeze, and the buttons of the
@@ -759,6 +769,20 @@ impl crate::game::ClientGame<'_> {
             }
         }
         self.client.recipe_ui.0.tab_anim = tabs;
+        self.client.recipe_ui.0.book = Some(book);
+        self.start_new_button_animations(lp);
+    }
+    /// `RecipeButton.init` for the shown page: its new recipes' buttons squeeze once and
+    /// their highlights are cleared and acknowledged.
+    fn start_new_button_animations(&mut self, lp: &mut crate::game::ClientTurn) {
+        if self.common.level.recipe_book.to_be_displayed.is_empty()
+            && self.client.recipe_ui.0.client.highlight.is_empty()
+        {
+            return;
+        }
+        let Some(book) = self.client.recipe_ui.0.book.take() else {
+            return;
+        };
         let first = self.client.recipe_ui.0.page * 20;
         let mut buttons = Vec::new();
         let mut cleared = Vec::new();
@@ -3148,6 +3172,33 @@ pub(in crate::game) mod tests {
                     peer.recv().is_err(),
                     "the acknowledged displays are not resent"
                 );
+
+                // Turning the page initializes its buttons without rebuilding the view
+                // or restarting the tabs' squeeze.
+                game.refresh_book_view(lp, BookType::Crafting);
+                let button = |n: usize| Button {
+                    entries: vec![(highlighted[n].0, false)],
+                };
+                {
+                    let ui = &mut game.client.recipe_ui.0;
+                    ui.view.buttons = (0..21).map(|n| button(n / 20)).collect();
+                    ui.tab_anim.clear();
+                    ui.client.highlight.extend([highlighted[1].1]);
+                }
+                game.refresh_book_view(lp, BookType::Crafting);
+                assert!(peer.recv().is_err(), "the highlight is on the next page");
+                game.client.recipe_ui.0.page = 1;
+                game.refresh_book_view(lp, BookType::Crafting);
+                let (id, bytes) = peer.recv().unwrap();
+                assert!(matches!(
+                    Serverbound::decode(id, &bytes).unwrap(),
+                    Serverbound::RecipeBookSeenRecipe(packet) if packet.recipe == highlighted[1].1
+                ));
+                let ui = &game.client.recipe_ui.0;
+                assert_eq!((ui.page, ui.shown_page), (1, 1));
+                assert_eq!(ui.view.buttons.len(), 21, "the view is not rebuilt");
+                assert_eq!(ui.button_anim, [(20, 15.0)]);
+                assert!(ui.tab_anim.is_empty());
             });
         });
     }
