@@ -265,6 +265,7 @@ fn death_loot_reads_the_direct_damagers_score() {
     with_game(|game| {
         game.with_turn(|game, lp| {
             game.build_registries();
+            game.set_allow_commands(true);
             install_loot(
                 game,
                 &[(
