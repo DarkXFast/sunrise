@@ -4,7 +4,7 @@
 //!
 //! `extra.flag` is `DATA_STANDING_ID`, `extra.counter` the warning sound's
 //! delay. `anim.v[STAND]` is `clientSideStandAnimation`.
-use sunrise_core::{geometry::Vec3, random::RandomSource};
+use sunrise_core::geometry::Vec3;
 
 use super::{
     EntityBase, Mob, MobSyncedRef, MobWorld, Species, Who,

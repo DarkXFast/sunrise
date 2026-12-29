@@ -2546,6 +2546,10 @@ fn ai_step(
     if m.species() == Species::Blaze {
         super::nether::blaze_ai_step(base);
     }
+    // Enderman.aiStep: its anger starts over before the goals draw.
+    if m.species() == Species::Enderman {
+        super::enderman::ai_step(m, base, synced.read(), w, events);
+    }
     // AbstractHorse.aiStep: the tail swishes now and then (moveTail).
     if super::equine::is_equine(m.species()) {
         super::equine::tail_tick(m);
@@ -3342,7 +3346,6 @@ fn species_ai_step(
         return AiStage::DolphinHop;
     }
     match m.species() {
-        Species::Enderman => super::enderman::ai_step(m, base, synced.read(), w, events),
         // Endermite.aiStep: `counter` is the life; an endermite not required to persist is discarded at 2400.
         Species::Endermite => super::hostile::endermite_lifetime(m, synced),
         Species::Wolf => super::tame::ai_step(m, base, synced, w, events),
