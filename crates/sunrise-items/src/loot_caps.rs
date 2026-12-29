@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use sunrise_core::equipment_slot::EquipmentSlot;
 use sunrise_core::identifier::Identifier;
-use sunrise_core::nbt::{Compound, Tag};
+use sunrise_core::nbt::{Compound, JavaString, Tag};
 use sunrise_game_data::tags::TagGeneration;
 use sunrise_world::loot::access::{
     LootEntityFacts, LootError, LootItems, LootRegistries, LootRootModifier, LootSequences,
@@ -33,6 +33,30 @@ const CONTAINER_SLOTS: i32 = 256;
 /// The candidate for a resident stack, for callers outside this crate that hold an `ItemStack`.
 pub fn stack_candidate(stack: ItemStack) -> LootCandidate {
     LootCandidate::from_stack(stack)
+}
+
+/// Rebuild an engine stack from a registered slot copy, keeping damage and the component patch.
+pub fn stack_from_slot_copy(
+    copy: &sunrise_world::loot::access::RegisteredSlotCopy,
+) -> Result<ItemStack, LootError> {
+    let count = u32::try_from(copy.count).map_err(|_| {
+        LootError::Registered(format!(
+            "slot source count {} is not a stack count",
+            copy.count
+        ))
+    })?;
+    let mut stack = ItemStack::new(copy.item.as_str(), count);
+    stack.damage = u32::try_from(copy.damage.max(0)).unwrap_or(0);
+    if let Some(patch) = &copy.components {
+        let (decoded_damage, extra) = crate::item_data::decode_components_compound(patch);
+        stack.extra = extra;
+        let named_damage = patch.contains_key(&JavaString::from("minecraft:damage"))
+            || patch.contains_key(&JavaString::from("!minecraft:damage"));
+        if named_damage {
+            stack.damage = decoded_damage;
+        }
+    }
+    Ok(stack)
 }
 
 /// A root modifier's live output list, owned so a `&mut dyn LootListAccess` can downcast to it.
@@ -624,6 +648,14 @@ impl<'a> LootItems for ItemCaps<'a> {
             }
             _ => components,
         })
+    }
+
+    /// A fresh candidate carrying everything the view reads.
+    fn from_slot_copy(
+        &self,
+        copy: &sunrise_world::loot::access::RegisteredSlotCopy,
+    ) -> Result<LootCandidate, LootError> {
+        Ok(LootCandidate::from_stack(stack_from_slot_copy(copy)?))
     }
 
     /// A fresh candidate carrying everything the view reads.

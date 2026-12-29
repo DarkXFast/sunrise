@@ -11,6 +11,18 @@ pub(in crate::game) fn id(raw: &str) -> String {
         format!("minecraft:{raw}")
     }
 }
+/// Canonical slot-source type id, falling back to the raw string when unparseable.
+pub(in crate::game) fn source_type_id(source: &Value) -> String {
+    let raw = source.get("type").and_then(Value::as_str).unwrap_or("");
+    sunrise_game_data::identifier::parse_identifier(raw).unwrap_or_else(|| raw.to_owned())
+}
+/// Vanilla kind name after canonicalizing the type id.
+pub(in crate::game) fn source_kind(source: &Value) -> String {
+    let id = source_type_id(source);
+    id.strip_prefix("minecraft:")
+        .unwrap_or(id.as_str())
+        .to_owned()
+}
 /// `LimitSlotSource`'s limit is `Codec.INT`: any number's `Number.intValue()`,
 /// so a pack's `2.5` and a command's `2.5d` both select two slots.
 pub(in crate::game) fn limit(source: &Value) -> usize {
@@ -66,11 +78,8 @@ pub(in crate::game) fn expand(store: &DataStore, source: &Value) -> Result<Value
                 .map(Value::Array);
         }
         let mut value = source.clone();
-        let kind = source["type"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("minecraft:");
-        match kind {
+        let kind = source_kind(source);
+        match kind.as_str() {
             "group" => {
                 let terms = &source["terms"];
                 // GroupSlotSource's terms are a holder set: a `#tag`, a list,

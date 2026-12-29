@@ -257,9 +257,7 @@ impl crate::game::ServerGame<'_> {
             };
             let mut found = Vec::new();
             for o in &sources {
-                for s in self.command_slots(lp, o, &source_slots)? {
-                    found.push(self.slot_get(lp, &s));
-                }
+                found.extend(self.command_slot_stacks(lp, o, &source_slots)?);
             }
             if found.is_empty() {
                 return Err(match &sources[..] {
