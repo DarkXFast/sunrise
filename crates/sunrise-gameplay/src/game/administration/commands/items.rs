@@ -358,15 +358,10 @@ impl crate::game::ServerGame<'_> {
         let [x, y, z] = self.source_position(lp);
         let target;
         let container = match owner {
-            Owner::Block(position) => SlotSourceContainer::Block {
-                position: *position,
-            },
+            Owner::Block(position) => SlotSourceContainer::block(*position),
             Owner::Entity(entity) => {
                 target = self.slot_container_entity(lp, *entity)?;
-                SlotSourceContainer::Entity {
-                    kind: &target.0,
-                    position: target.1,
-                }
+                SlotSourceContainer::entity(&target.0, target.1)
             }
         };
         match sunrise_gameplay_common::game::loot_types::resolve_registered_slot_source(

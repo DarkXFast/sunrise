@@ -39,10 +39,10 @@ impl ModSlotSource for Probe {
         let container = context
             .container()
             .map(|container| match container {
-                SlotSourceContainer::Entity { kind, position } => {
+                SlotSourceContainer::Entity { kind, position, .. } => {
                     Ok(Container::Entity(kind.to_owned(), position))
                 }
-                SlotSourceContainer::Block { position } => Ok(Container::Block(position)),
+                SlotSourceContainer::Block { position, .. } => Ok(Container::Block(position)),
                 other => Err(format!("unexpected container {other:?}")),
             })
             .transpose()?;

@@ -1213,6 +1213,7 @@ mod slot_source_bridge_tests {
                 return Ok(match context.container() {
                     Some(SlotSourceContainer::Block {
                         position: [4, 5, 6],
+                        ..
                     }) if context.params().is_none()
                         && context.entity() == Some("test:machine")
                         && context.position() == Some((1.0, 2.0, 3.0)) =>
@@ -1721,9 +1722,7 @@ mod slot_source_bridge_tests {
         });
     }
 
-    const TARGET: SlotSourceContainer<'static> = SlotSourceContainer::Block {
-        position: [4, 5, 6],
-    };
+    const TARGET: SlotSourceContainer<'static> = SlotSourceContainer::block([4, 5, 6]);
 
     #[test]
     fn a_command_target_is_the_container_and_a_loot_roll_has_none() {

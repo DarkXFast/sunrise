@@ -102,6 +102,7 @@ pub trait ModSlotSource: Send + Sync + 'static {
 #[non_exhaustive]
 pub enum SlotSourceContainer<'a> {
     /// A targeted entity.
+    #[non_exhaustive]
     Entity {
         /// Entity type id.
         kind: &'a str,
@@ -109,10 +110,22 @@ pub enum SlotSourceContainer<'a> {
         position: (f64, f64, f64),
     },
     /// A targeted container block, in the command's level.
+    #[non_exhaustive]
     Block {
         /// Block position.
         position: [i32; 3],
     },
+}
+
+impl<'a> SlotSourceContainer<'a> {
+    /// A targeted entity: its type id and position.
+    pub const fn entity(kind: &'a str, position: (f64, f64, f64)) -> Self {
+        Self::Entity { kind, position }
+    }
+    /// A targeted container block.
+    pub const fn block(position: [i32; 3]) -> Self {
+        Self::Block { position }
+    }
 }
 
 /// Facts a bound slot source may read while resolving.
