@@ -94,7 +94,7 @@ fn a_save_writes_the_value_as_it_is_and_a_load_starts_a_new_one() {
         set_in_place(&stack, 2);
         let saved = item_to_nbt(&chest, &items);
         let alone = item_to_nbt(&stack, &items);
-        let loaded = item_from_nbt(&saved).unwrap();
+        let loaded = item_from_nbt(&saved, &items).unwrap();
         assert_eq!(loaded, chest);
         set_in_place(&stack, 3);
         assert_eq!(

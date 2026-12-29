@@ -11,6 +11,7 @@ use sunrise_gameplay_common::game::{
     transactions::OpenTransactions,
 };
 use sunrise_gameplay_common::hoppers::HopperState;
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_items::items::Items;
 use sunrise_level::{
     block_entities::BlockEntityLoan, chunk_map::ChunkMap, fast_hash::FxHashMap,
@@ -162,7 +163,9 @@ impl ResidentBlockEntity for ServerBlockEntityData<'_> {
             return false;
         }
         let unchanged = if is_items && !self.entity().items.is_empty() {
-            sunrise_sim::save::block_entity_encode::mod_items(self.entity(), self.items) == value
+            encoding_live(|| {
+                sunrise_sim::save::block_entity_encode::mod_items(self.entity(), self.items)
+            }) == value
         } else {
             self.entity().nbt.get(&key) == value.as_ref()
         };

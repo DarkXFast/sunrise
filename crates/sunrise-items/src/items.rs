@@ -1118,6 +1118,11 @@ impl Items {
         &self.encoder_cache
     }
 
+    /// [`Self::encoder_cache`], for an encoding that outlives this borrow.
+    pub fn shared_encoder_cache(&self) -> Arc<crate::item_data::encoder_cache::EncoderCache> {
+        Arc::clone(&self.encoder_cache)
+    }
+
     /// Save through `other`'s cache: a world's tables and the base ones serve the same saves.
     pub fn share_encoder_cache(&mut self, other: &Self) {
         self.encoder_cache = Arc::clone(&other.encoder_cache);

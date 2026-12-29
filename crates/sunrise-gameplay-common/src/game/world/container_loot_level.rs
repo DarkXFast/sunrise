@@ -13,6 +13,7 @@ use sunrise_core::position::BlockPos;
 use sunrise_core::random::{LegacyRandom, LevelRandom, SeededLootRandom};
 use sunrise_game_data::tags::TagGeneration;
 use sunrise_items::LootCandidate;
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_items::items::{BlockLootRoll, ItemStack};
 use sunrise_items::loot_caps::{ItemCaps, ItemRegistries, SequencePool};
 use sunrise_items::random_sequences::RandomSequences;
@@ -1120,10 +1121,8 @@ impl super::GameLevel<'_> {
         }
         let [stack] = slots;
         if let (Some(stack), Tag::Compound(map)) = (stack, tag) {
-            map.insert(
-                "item".into(),
-                sunrise_sim::save::item_to_nbt(&stack, self.items),
-            );
+            let item = encoding_live(|| sunrise_sim::save::item_to_nbt(&stack, self.items));
+            map.insert("item".into(), item);
         }
     }
 

@@ -51,7 +51,7 @@ fn set_energy(stack: &ItemStack, energy: i32) {
 
 /// The energy that a save of `stack` writes, as the stack loaded from it reads it.
 fn saved(stack: &ItemStack, items: &Items) -> i32 {
-    let loaded = item_from_nbt(&item_to_nbt(stack, items)).unwrap();
+    let loaded = item_from_nbt(&item_to_nbt(stack, items), items).unwrap();
     let value = loaded.data().unwrap().value(ENGINE).unwrap().into_owned();
     Engine.decode(&value).unwrap().1
 }
@@ -154,7 +154,7 @@ fn a_stack_inside_another_writes_its_cached_form() {
         let mut chest = ItemStack::new("minecraft:chest", 1);
         chest.data_mut().container.push((3, stack.clone()));
         let energy = |chest: &ItemStack| {
-            let loaded = item_from_nbt(&item_to_nbt(chest, items)).unwrap();
+            let loaded = item_from_nbt(&item_to_nbt(chest, items), items).unwrap();
             let nested = &loaded.data().unwrap().container[0];
             assert_eq!(nested.0, 3);
             let value = nested.1.data().unwrap().value(ENGINE).unwrap().into_owned();
@@ -165,7 +165,7 @@ fn a_stack_inside_another_writes_its_cached_form() {
         assert_eq!(energy(&chest), (1, 10));
         let mut bundle = ItemStack::new("minecraft:bundle", 1);
         bundle.data_mut().bundle_contents.push(stack.clone());
-        let loaded = item_from_nbt(&item_to_nbt(&bundle, items)).unwrap();
+        let loaded = item_from_nbt(&item_to_nbt(&bundle, items), items).unwrap();
         let inside = &loaded.data().unwrap().bundle_contents[0];
         assert_eq!(inside, &engine(1, 10), "the stack's own entry");
 
@@ -225,7 +225,7 @@ fn set_count(stack: &ItemStack, count: i32) {
 
 /// The count that a save of `stack` writes, as the stack loaded from it reads it.
 fn saved_count(stack: &ItemStack, items: &Items) -> i32 {
-    let loaded = item_from_nbt(&item_to_nbt(stack, items)).unwrap();
+    let loaded = item_from_nbt(&item_to_nbt(stack, items), items).unwrap();
     let value = loaded.data().unwrap().value(STEW).unwrap().into_owned();
     Stew.decode(&value).unwrap()
 }
@@ -357,7 +357,7 @@ fn bundle_of(stack: &ItemStack) -> ItemStack {
 
 /// The stack inside `holder`, a chest or a bundle, as the holder loaded from its save has it.
 fn saved_inside(holder: &ItemStack, items: &Items) -> ItemStack {
-    let loaded = item_from_nbt(&item_to_nbt(holder, items)).unwrap();
+    let loaded = item_from_nbt(&item_to_nbt(holder, items), items).unwrap();
     let data = loaded.data().unwrap();
     let inside = data.container.first().map(|(_, stack)| stack);
     inside.or(data.bundle_contents.first()).unwrap().clone()
@@ -569,7 +569,7 @@ fn a_value_inside_a_held_stack_is_compared_as_it_is_now() {
             chest
         };
         let count = |chest: &ItemStack| {
-            let loaded = item_from_nbt(&item_to_nbt(chest, items)).unwrap();
+            let loaded = item_from_nbt(&item_to_nbt(chest, items), items).unwrap();
             let nested = &loaded.data().unwrap().container[0].1;
             let value = nested.data().unwrap().value(STEW).unwrap().into_owned();
             Stew.decode(&value).unwrap()
@@ -636,4 +636,59 @@ fn other_components_save_as_they_do_without_the_cache() {
         assert_eq!(item_to_nbt(&stack, items), plain, "from the cache");
         assert_ne!(items.encoder_cache().len(), 0);
     });
+}
+
+/// The one stack in a mod's bundle after it was inserted, saved with another energy before.
+fn through_a_pouch(mut stack: ItemStack, items: &Items) -> ItemStack {
+    use crate::bundle::{BundleSpec, CustomBundleContents};
+    let mut pouch = ItemStack::new("runes:pouch", 1);
+    let contents = |pouch: &ItemStack| {
+        let spec = BundleSpec::custom("runes:pouch_contents", 1);
+        CustomBundleContents::of(items, pouch, spec).unwrap()
+    };
+    let mut filled = contents(&pouch);
+    assert_eq!(filled.try_insert(items, &mut stack, true), 1);
+    filled.store(items, &mut pouch);
+    let mut emptied = contents(&pouch);
+    let taken = emptied.extract_front(items, 1).unwrap();
+    emptied.store(items, &mut pouch);
+    assert!(contents(&pouch).items().is_empty());
+    taken
+}
+
+#[test]
+fn a_mods_bundle_holds_its_stacks_as_they_are() {
+    with_engines(by_serial(), |_| {
+        let items = &crate::bundle::custom_bundle_tests::test_catalog("encoder-cache");
+        let stack = engine(1, 10);
+        assert_eq!(saved(&stack, items), 10);
+        set_energy(&stack, 30);
+        assert_eq!(energy_of(&through_a_pouch(stack, items)), 30);
+        assert_eq!(energy_of(&through_a_pouch(engine(1, 99), items)), 99);
+        assert_eq!(energy_of(&through_a_pouch(engine(2, 5), items)), 5);
+        assert_eq!(items.encoder_cache().len(), 1, "only the save");
+    });
+}
+
+/// A stack in a text is encoded each time the text is written, and never before.
+#[test]
+fn a_shown_stack_is_encoded_when_its_text_is_written() {
+    with_engines(by_serial(), |items| {
+        let stack = engine(1, 10);
+        let live = encoding_live(|| encode_components(&stack, items)).unwrap();
+        let write = encode_components_when_written(&stack, items, &live).unwrap();
+        let written = || write().unwrap().get(ENGINE).and_then(|v| Engine.decode(v));
+        set_energy(&stack, 20);
+        assert_eq!(items.encoder_cache().len(), 0);
+        assert_eq!(encoding_live(written), Some((1, 20)));
+        assert_eq!(items.encoder_cache().len(), 0);
+        assert_eq!(written(), Some((1, 20)));
+        set_energy(&stack, 30);
+        assert_eq!(written(), Some((1, 20)));
+        assert_eq!(saved(&stack, items), 20, "a save finds the written form");
+        assert_eq!(encoding_live(written), Some((1, 30)));
+    });
+    let stack = engine(1, 10);
+    let live = encode_components(&stack, &Items::default()).unwrap();
+    assert!(encode_components_when_written(&stack, &Items::default(), &live).is_none());
 }

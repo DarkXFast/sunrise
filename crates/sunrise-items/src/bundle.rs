@@ -7,7 +7,7 @@
 //! overflow is [`ExcessiveWeight`], the `ArithmeticException` that
 //! `BundleContents.computeContentWeight` turns into
 //! `DataResult.error("Excessive total bundle weight")`.
-use crate::item_data::{BundleSelected, StackData};
+use crate::item_data::{BundleSelected, StackData, encoder_cache::encoding_live};
 use crate::items::{ItemStack, Items};
 use crate::properties::ItemBar;
 use std::borrow::Cow;
@@ -1007,12 +1007,14 @@ impl CustomBundleContents {
             return;
         }
         let info = items.get(&bundle.item);
-        let tag = Tag::List(
-            self.items
-                .iter()
-                .map(|s| crate::item_nbt::item_to_nbt(s, items))
-                .collect(),
-        );
+        let tag = encoding_live(|| {
+            let stacks = self.items.iter();
+            Tag::List(
+                stacks
+                    .map(|s| crate::item_nbt::item_to_nbt(s, items))
+                    .collect(),
+            )
+        });
         let default_matches = info
             .and_then(|i| i.custom_components.get(&self.component))
             .is_some_and(|default| default == &tag);
@@ -1362,12 +1364,12 @@ mod tooltip_tests {
 }
 
 #[cfg(test)]
-mod custom_bundle_tests {
+pub(crate) mod custom_bundle_tests {
     use super::*;
     use std::fs;
     use sunrise_world::loot::PackOverlay;
 
-    fn test_catalog(name: &str) -> Items {
+    pub(crate) fn test_catalog(name: &str) -> Items {
         let root = std::env::temp_dir().join(format!(
             "sunrise-custom-bundle-{name}-{}",
             std::process::id()
@@ -1404,7 +1406,7 @@ mod custom_bundle_tests {
         let holding = || {
             let mut bundle = ItemStack::new("minecraft:bundle", 1);
             bundle.data_mut().bundle_contents = vec![pearls(true)];
-            bundle.data_mut().container = vec![(0, pearls(true))];
+            bundle.data_mut().container = vec![(0, pearls(true))].into();
             bundle
         };
         let mut contents = Contents::of(&items, &holding()).unwrap();

@@ -450,8 +450,8 @@ impl ComponentHashes {
                     ("id", Tag::String((&*stack.item).into())),
                     ("components", Tag::compound([(id, encoded)])),
                 ]);
-                let rehashed =
-                    crate::item_nbt::item_from_nbt(&form).and_then(|form| rehash(&form, id));
+                let rehashed = crate::item_nbt::item_from_nbt_as_written(&form)
+                    .and_then(|form| rehash(&form, id));
                 let Some(rehashed) = rehashed else {
                     return false;
                 };

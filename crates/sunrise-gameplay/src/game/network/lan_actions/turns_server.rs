@@ -582,7 +582,7 @@ impl crate::game::ServerGame<'_> {
                 host.hub.send_to(
                     conn,
                     &C::SystemChat(play::SystemChat {
-                        content: sunrise_sim::lan::data::component_nbt(&line.component()),
+                        content: sunrise_sim::lan::data::component_nbt(&line.written_component()),
                         overlay: false,
                     }),
                 );

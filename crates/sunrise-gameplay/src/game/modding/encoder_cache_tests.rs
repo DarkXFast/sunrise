@@ -3,7 +3,11 @@ use crate::game::native_entity_refs::tests::with_uncached_game;
 use crate::game::native_guest_turn_tests::{add_fixture_guest_listening, open_fixture_hub};
 use crate::game::server_side::{ServerAt, ServerAtRef, ServerTurn};
 use mod_api::{EncodingKey, ItemStack, Tag};
-use sunrise_gameplay_common::game::{commands_common::Target, resident_memory::resolve_entity_key};
+use sunrise_gameplay_common::game::{
+    chat_common::ChatCommonGameExt1 as _,
+    commands_common::{CommandsCommonGameExt1 as _, Target},
+    resident_memory::resolve_entity_key,
+};
 use sunrise_items::item_data::encoder_cache::with_cached_encodings_for_tests;
 
 const GUEST: u32 = 14;
@@ -67,13 +71,28 @@ fn with_an_engine(
         &dyn Fn(&mut ServerAt<'_, '_>, i32),
     ),
 ) {
+    with_an_engine_and_packets(cached, |game, lp, item, set_energy, _| {
+        test(game, lp, item, set_energy);
+    });
+}
+
+fn with_an_engine_and_packets(
+    cached: &[(&str, EncodingKey)],
+    test: impl FnOnce(
+        &mut crate::game::ServerGame<'_>,
+        &mut ServerTurn,
+        u32,
+        &dyn Fn(&mut ServerAt<'_, '_>, i32),
+        &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>,
+    ),
+) {
     mod_api::testing::with_shared_components(&[ENGINE], || {
         with_cached_encodings_for_tests(cached, || {
             let _publication = sunrise_sim::datapack_net::isolate_server_publication();
             // Uncached: fixtures that share resources share their encoder cache.
             with_uncached_game(|game| {
                 game.with_turn(open_fixture_hub);
-                let _packets = add_fixture_guest_listening(game, GUEST);
+                let packets = add_fixture_guest_listening(game, GUEST);
                 game.with_turn(|game, lp| {
                     open_world(game, lp);
                     let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
@@ -100,9 +119,10 @@ fn with_an_engine(
                     player
                         .set_inventory_slot(&mut ServerAt { g: game, lp }, 9, Some(other))
                         .unwrap();
-                    test(game, lp, item, &|host, energy| {
+                    let set_energy = |host: &mut ServerAt<'_, '_>, energy| {
                         engine.mutate(host, &Engine, |now| *now = energy).unwrap();
-                    });
+                    };
+                    test(game, lp, item, &set_energy, &packets);
                 });
             });
         });
@@ -138,8 +158,7 @@ fn stage(
 #[test]
 #[ignore = "daily"]
 fn saves_and_data_reads_reuse_the_first_encoding_until_another_world_opens() {
-    let by_serial = EncodingKey::fields(["serial"]);
-    with_an_engine(&[(ENGINE, by_serial)], |game, lp, item, set_energy| {
+    with_an_engine(&by_serial(), |game, lp, item, set_energy| {
         set_energy(&mut ServerAt { g: game, lp }, 20);
         assert_eq!(read(game, lp, item), (20, 20, 20));
         set_energy(&mut ServerAt { g: game, lp }, 30);
@@ -161,6 +180,185 @@ fn saves_and_data_reads_of_a_component_that_did_not_opt_in_write_its_value() {
         assert_eq!(read(game, lp, item), (20, 20, 99));
         assert_eq!(game.common.res.items().encoder_cache().len(), 0);
     });
+}
+
+fn by_serial() -> [(&'static str, EncodingKey); 1] {
+    [(ENGINE, EncodingKey::fields(["serial"]))]
+}
+
+fn energy_of(stack: &sunrise_items::items::ItemStack) -> i32 {
+    let value = stack.data().unwrap().value(ENGINE).unwrap().into_owned();
+    mod_api::Component::decode(&Engine, &value).unwrap()
+}
+
+/// A decorated pot's slot is a live stack in Java: what was saved as 10 and is 30 comes out as 30, and another stack of its serial as itself.
+#[test]
+#[ignore = "daily"]
+fn a_decorated_pot_holds_its_stack_as_it_is() {
+    with_an_engine(&by_serial(), |game, lp, item, set_energy| {
+        assert_eq!(read(game, lp, item), (10, 10, 10));
+        let entries = game.common.res.items().encoder_cache().len();
+        set_energy(&mut ServerAt { g: game, lp }, 30);
+        let key = resolve_entity_key(&lp.common.lv.store, item).unwrap();
+        let engine = lp.common.lv.bodies.items.get(key).unwrap().stack.clone();
+        let mut other = engine.clone();
+        let own = mod_api::Component::encode(&Engine, 99);
+        other.data_mut().set_other(ENGINE, Some(own));
+
+        let at = [4, 65, 4];
+        let pot = (game.pack.assets.registry).default_state("minecraft:decorated_pot");
+        let pot = pot.unwrap();
+        lp.common.lv.world.set(at[0], at[1], at[2], pot).unwrap();
+        let pos = (at[0], at[1], at[2]);
+        for (stack, energy) in [(&engine, 30), (&other, 99)] {
+            let used = game.as_player(lp, GUEST, |game, lp| {
+                lp.common.pl.inventory[lp.common.pl.selected] = Some(stack.clone());
+                let branch = sunrise_world::level::UseBranch::ItemOn;
+                game.use_decorated_pot(lp, at, pot, Some(stack), branch)
+            });
+            assert_eq!(used, Some(Some(mod_api::InteractionResult::Success)));
+            let by_hand = game.pot_take_one(lp, pos).unwrap();
+            assert_eq!(energy_of(&by_hand), energy, "by hand");
+            game.pot_put_back(lp, pos, stack.clone());
+            let by_hopper = game.pot_take_one(lp, pos).unwrap();
+            assert_eq!(energy_of(&by_hopper), energy, "by a hopper");
+            assert!(game.pot_take_one(lp, pos).is_none());
+        }
+        assert_eq!(game.common.res.items().encoder_cache().len(), entries);
+    });
+}
+
+/// A box broken in Creative and a box picked with its data hold its stacks, not a save of them.
+#[test]
+#[ignore = "daily"]
+fn a_boxs_item_holds_its_stacks_as_they_are() {
+    use sunrise_gameplay_common::game::block_items::BlockItemsGameExt1 as _;
+    use sunrise_items::items::ItemStack;
+    with_an_engine(&by_serial(), |game, lp, item, set_energy| {
+        assert_eq!(read(game, lp, item), (10, 10, 10));
+        set_energy(&mut ServerAt { g: game, lp }, 30);
+        let key = resolve_entity_key(&lp.common.lv.store, item).unwrap();
+        let engine = lp.common.lv.bodies.items.get(key).unwrap().stack.clone();
+
+        let at = [4, 65, 4];
+        let shulker = (game.pack.assets.registry).default_state("minecraft:shulker_box");
+        let shulker = shulker.unwrap();
+        lp.common
+            .lv
+            .world
+            .set(at[0], at[1], at[2], shulker)
+            .unwrap();
+        let mut slots = vec![None; 27];
+        slots[0] = Some(engine);
+        let entity = sunrise_level::containers::BlockEntity::Chest(slots);
+        let pos = (at[0], at[1], at[2]);
+        lp.common.lv.world.block_entities.insert(pos, entity);
+        let held = |stack: &ItemStack| {
+            let all = sunrise_items::item_data::component_snapshot(stack).unwrap();
+            let Some(Tag::List(slots)) = all.get("minecraft:container") else {
+                panic!("no container: {all:?}");
+            };
+            energy(slots[0].get("item").unwrap())
+        };
+
+        let picked = game.picked_stack(lp, at, true).unwrap();
+        assert_eq!(held(&picked), 30, "picked");
+        assert_eq!(read(game, lp, item), (10, 10, 10), "saved as before");
+        game.drop_creative_shulker(lp, at);
+        let dropped = (lp.common.lv.bodies.items.iter())
+            .map(|(_, item)| &item.stack)
+            .find(|stack| *stack.item == *"minecraft:shulker_box")
+            .expect("the box drops");
+        assert_eq!(held(dropped), 30, "dropped");
+    });
+}
+
+/// The chat lines sent since the last call, as SNBT.
+fn chat(rx: &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>) -> Vec<String> {
+    use sunrise_protocol::ids::play::clientbound::SYSTEM_CHAT;
+    rx.try_iter()
+        .flat_map(|out| match out {
+            sunrise_sim::lan::Out::Packet(body) => vec![body],
+            sunrise_sim::lan::Out::Packets(bodies) => bodies,
+            _ => Vec::new(),
+        })
+        .filter_map(|body| {
+            let mut reader = sunrise_protocol::buf::Reader::new(&body);
+            let line = reader.varint().unwrap() == SYSTEM_CHAT;
+            line.then(|| sunrise_world::snbt_text::to_snbt(&reader.nbt().unwrap()))
+        })
+        .collect()
+}
+
+/// `/item replace` and `/give` name the stack in their feedback. `HoverEvent.ShowItem` encodes it once the line is sent, so a line that nobody receives leaves the value to the save after it.
+#[test]
+#[ignore = "daily"]
+fn a_stack_named_in_feedback_is_encoded_once_the_line_is_sent() {
+    let engine = r#"minecraft:stone[test:engine={serial:1,energy:10}]"#;
+    let replace = format!("item replace entity @s hotbar.0 with {engine}");
+    let give = format!("give @s {engine}");
+    for command in [replace, give] {
+        for (sent, saved) in [(true, 10), (false, 30)] {
+            with_an_engine_and_packets(&by_serial(), |game, lp, _, _, packets| {
+                let rules = &mut game.common.ui.rules;
+                let on = sunrise_game_data::gamerules::Value::Bool(sent);
+                assert!(rules.set("send_command_feedback", on));
+                game.build_registries();
+                let known = &mut game.common.ui.registries;
+                known.persistent_components.push(ENGINE.to_owned());
+                let types = known
+                    .by_registry
+                    .entry("minecraft:data_component_type".into());
+                types.or_default().ids.push(ENGINE.to_owned());
+                let hotbar = |game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn| {
+                    let slot = |_: &mut _, lp: &mut ServerTurn| lp.common.pl.inventory[0].clone();
+                    game.as_player(lp, GUEST, slot).unwrap()
+                };
+                game.as_player(lp, GUEST, |_, lp| lp.common.pl.inventory[9] = None);
+                let run = |game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn| {
+                    chat(packets);
+                    let told = game.run_guest_command_told(
+                        lp,
+                        sunrise_gameplay_common::game::lan_actions::GuestCommand {
+                            conn: GUEST,
+                            command: command.clone(),
+                            permission: 4,
+                            integrated: false,
+                            quiet: false,
+                        },
+                    );
+                    let (ok, lines) = told.unwrap();
+                    assert!(ok, "{command}: {lines:?}");
+                    chat(packets)
+                };
+                let entries = |game: &crate::game::ServerGame<'_>| {
+                    game.common.res.items().encoder_cache().len()
+                };
+
+                let lines = run(game, lp);
+                assert_eq!(lines.len(), usize::from(sent), "{lines:?}");
+                let shown = lines.iter().all(|line| line.contains("energy:10"));
+                assert!(shown, "{lines:?}");
+                assert_eq!(entries(game), usize::from(sent), "{command}");
+                let stack = hotbar(game, lp).unwrap();
+                let shared = stack.data().unwrap().shared().get(ENGINE).unwrap().clone();
+                let host = &mut ServerAt { g: game, lp };
+                shared.mutate(host, &Engine, |now| *now = 30).unwrap();
+
+                let shown = game.stack_display_name(&stack);
+                game.server.admin_feedback.push((shown, None));
+                game.send_admin_feedback();
+                assert_eq!(entries(game), usize::from(sent), "no operator hears it");
+
+                let guest = game.command_target_nbt(lp, Target::Guest(GUEST)).unwrap();
+                let Some(Tag::List(inventory)) = guest.get("Inventory") else {
+                    panic!("no inventory: {guest:?}");
+                };
+                assert_eq!(energy(&inventory[0]), saved, "{command}, sent: {sent}");
+                assert_eq!(energy_of(&stack), 30);
+            });
+        }
+    }
 }
 
 const STEW: &str = "test:stew";
@@ -214,10 +412,11 @@ fn drop_stew(
 /// The stew counts of the dropped stones, in the order they dropped, as loading their saved chunk reads them.
 fn reloaded_counts(game: &mut crate::game::ServerGame<'_>, lp: &mut ServerTurn) -> Vec<i32> {
     let saved = game.entity_chunks(lp, &std::iter::once((0, 0)).collect(), false);
+    let items = game.common.res.items();
     saved[0]
         .1
         .iter()
-        .filter_map(|entity| sunrise_items::item_nbt::item_from_nbt(entity.get("Item")?))
+        .filter_map(|entity| sunrise_items::item_nbt::item_from_nbt(entity.get("Item")?, items))
         .map(|stack| {
             let value = stack.data().unwrap().value(STEW).unwrap().into_owned();
             mod_api::Component::decode(&Stew, &value).unwrap()

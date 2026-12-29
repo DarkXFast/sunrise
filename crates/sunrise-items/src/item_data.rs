@@ -2711,11 +2711,16 @@ pub fn effective_components_named(
         let value = prototype?.get_str(name)?;
         Some(((&**name).into(), value.clone()))
     });
-    let patch = encode_persistent_components(stack, true, &|id| {
-        names
-            .iter()
-            .any(|name| **name == *id || name.strip_prefix("minecraft:") == Some(id))
-    });
+    let patch = encode_persistent_components(
+        stack,
+        true,
+        &|id| {
+            names
+                .iter()
+                .any(|name| **name == *id || name.strip_prefix("minecraft:") == Some(id))
+        },
+        &raw_template_tag,
+    );
     sunrise_world::loot::copy::components_with_patch(Some(&own.collect()), patch.as_ref())
 }
 
@@ -2774,6 +2779,37 @@ pub fn component_patch_filter<'a>(
 /// Nested templates retain their raw patches, including redundant entries and removals.
 /// Components registered with `ComponentType::cached_encoding` go through the encoder cache.
 pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
+    let keep = component_patch_filter(stack, items);
+    encode_kept_components(stack, items.encoder_cache(), |id| {
+        match id.0.strip_prefix(&[u16::from(b'!')]) {
+            Some(removed) => keep(&JavaString(removed.to_vec()), true),
+            None => keep(id, false),
+        }
+    })
+}
+
+/// [`encode_components`] of a stack that a text shows, for when the text is written; None where that is always `live`, its components now.
+pub fn encode_components_when_written(
+    stack: &ItemStack,
+    items: &crate::items::Items,
+    live: &Tag,
+) -> Option<impl Fn() -> Option<Tag> + Send + Sync + use<>> {
+    let Tag::Compound(live) = live else {
+        return None;
+    };
+    EncoderCache::takes_part().then(|| {
+        let ids: Vec<JavaString> = live.keys().cloned().collect();
+        let (stack, cache) = (stack.clone(), items.shared_encoder_cache());
+        move || encode_kept_components(&stack, &cache, |id| ids.contains(id))
+    })
+}
+
+/// The patch of `stack` with the components, or `!` removals, that `keep` answers for.
+fn encode_kept_components(
+    stack: &ItemStack,
+    cache: &EncoderCache,
+    keep: impl Fn(&JavaString) -> bool,
+) -> Option<Tag> {
     let cached = EncoderCache::takes_part();
     let mut components = if cached {
         keyed_patch(stack, Reads::Equals)?
@@ -2781,20 +2817,13 @@ pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Opti
         component_snapshot(stack)?
     };
     if let Tag::Compound(entries) = &mut components {
-        let keep = component_patch_filter(stack, items);
-        entries.retain(|id, _| {
-            if let Some(removed) = id.0.strip_prefix(&[u16::from(b'!')]) {
-                keep(&JavaString(removed.to_vec()), true)
-            } else {
-                keep(id, false)
-            }
-        });
+        entries.retain(|id, _| keep(id));
         if entries.is_empty() {
             return None;
         }
     }
     if cached {
-        items.encoder_cache().encode_patch(stack, &mut components);
+        cache.encode_patch(stack, &mut components);
     }
     Some(components)
 }

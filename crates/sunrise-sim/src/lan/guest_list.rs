@@ -483,6 +483,36 @@ mod tests {
     }
 
     #[test]
+    fn a_respawn_forgets_the_component_hashes_kept_of_the_old_body() {
+        let mut list = GuestList::default();
+        list.push(guest(1), &mut ThreadSlab);
+        let mut stack = sunrise_items::items::ItemStack::new("minecraft:stone", 1);
+        let named = sunrise_core::nbt::Tag::String("named".into());
+        stack.data_mut().custom_name = Some(named);
+        let compared = |list: &mut GuestList, mut hash: i32| {
+            let items = sunrise_items::items::Items::default();
+            let hashes = [("minecraft:custom_name", &mut hash)];
+            let known = list.update(0, |g| {
+                (g.component_hashes).kept(&stack, &items, hashes, |_, _| None)
+            });
+            assert!(known);
+            hash
+        };
+        assert_eq!(compared(&mut list, 7), 7);
+        assert_eq!(compared(&mut list, 8), 7);
+        let position = [0.0, 64.0, 0.0];
+        let pose = BodyPose {
+            position,
+            previous_position: position,
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        list.retain_body(0, pose);
+        list.adopt_body(0);
+        assert_eq!(compared(&mut list, 8), 8);
+    }
+
+    #[test]
     fn an_exact_body_handle_resolves_the_same_in_every_lifecycle_state() {
         let mut list = GuestList::default();
         list.push(guest(1), &mut ThreadSlab);

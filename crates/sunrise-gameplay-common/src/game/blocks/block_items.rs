@@ -7,7 +7,13 @@ use crate::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 use crate::game::tables::GameItems as _;
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 use sunrise_game_data::block_entity_nbt;
-use sunrise_items::{item_data, items::ItemStack};
+use sunrise_items::{
+    item_data::{
+        self,
+        encoder_cache::{EncoderCache, encoding_live},
+    },
+    items::ItemStack,
+};
 use sunrise_level::containers::BlockEntity;
 use sunrise_sim::{block_entity_item, save};
 use sunrise_world::{
@@ -245,7 +251,8 @@ pub fn load_custom_name(
 }
 
 pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
-    /// The block entity at `key` as vanilla saves it, with its custom name and lock.
+    /// The block entity at `key` as vanilla saves it, with its custom name and lock. Unless
+    /// `for_save`, its stacks are written as they are now.
     fn saved_block_entity(
         &self,
         lp: &crate::game::Turn<Self::TurnSide>,
@@ -261,7 +268,9 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let mut tag = if for_save {
             self.side_encode_live_block_entity(lp, key, entity, block)
         } else {
-            save::block_entity_encode::encode(key, entity, block, self.res.items())
+            encoding_live(|| {
+                save::block_entity_encode::encode(key, entity, block, self.res.items())
+            })
         };
         if let Tag::Compound(map) = &mut tag {
             if let Some(name) = lp.common.lv.world.block_names.get(&key) {
@@ -304,22 +313,26 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         pos: [i32; 3],
         stack: &mut ItemStack,
     ) {
-        if let Some(saved) = self.saved_block_entity(lp, (pos[0], pos[1], pos[2]), true) {
+        let key = (pos[0], pos[1], pos[2]);
+        // `collectComponents` hands the stacks over; only `saveCustomOnly` encodes them.
+        if let Some(live) = encoding_live(|| self.saved_block_entity(lp, key, true)) {
             let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
             let block = &self.res.facts().get(state).name;
             let defaults = self.res.items().component_defaults.get(stack.item.as_ref());
-            let collected = mod_collected(&saved, state, Some(lp.common.lv.dim().key()));
-            apply_patch(
-                stack,
-                block_entity_item::pick_block_with_hooks(
-                    &saved,
-                    block,
-                    defaults,
-                    collected.as_ref(),
-                ),
-                collected.as_ref(),
-                self.res.items(),
-            );
+            let collected = mod_collected(&live, state, Some(lp.common.lv.dim().key()));
+            let pick = |tag: &Tag| {
+                block_entity_item::pick_block_with_hooks(tag, block, defaults, collected.as_ref())
+            };
+            let mut patch = pick(&live);
+            if EncoderCache::takes_part()
+                && let Some(saved) = self.saved_block_entity(lp, key, true)
+            {
+                let data = JavaString::from(block_entity_item::BLOCK_ENTITY_DATA);
+                if let Some(saved) = pick(&saved).remove(&data) {
+                    patch.insert(data, saved);
+                }
+            }
+            apply_patch(stack, patch, collected.as_ref(), self.res.items());
         }
     }
 
