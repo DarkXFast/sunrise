@@ -53,13 +53,14 @@ impl crate::game::ServerGame<'_> {
         ctx: &Context,
     ) -> R<i32> {
         let keep_empty = ctx.literals.iter().any(|literal| literal == "replace");
+        let tool_is_named = ctx.get("tool").is_some() || ctx.has("mainhand") || ctx.has("offhand");
         // The drops.
         let (drops, table): (Vec<ItemStack>, Option<String>) = match id {
             "loot.loot" | "loot.fish" => {
+                let fishing = id == "loot.fish";
                 let Some(Arg::Resource(table)) = ctx.get("loot_table").cloned() else {
                     return Ok(0);
                 };
-                let fishing = id == "loot.fish";
                 let inline = table.starts_with('{');
                 let named;
                 let bound;
@@ -88,17 +89,10 @@ impl crate::game::ServerGame<'_> {
                         .ok_or_else(|| err("argument.resource_or_id.failed_to_parse", &[&table]))?;
                     (&*named, table_id)
                 };
-                // LootCommand's omitted fishing tool is EMPTY, not mainhand.
-                let held = match fishing {
-                    true if inline
-                        && !(ctx.get("tool").is_some()
-                            || ctx.has("mainhand")
-                            || ctx.has("offhand")) =>
-                    {
-                        None
-                    }
-                    true => self.tool_stack(lp, ctx)?,
-                    false => None,
+                let held = if fishing && tool_is_named {
+                    self.tool_stack(lp, ctx)?
+                } else {
+                    None
                 };
                 let origin = if fishing && ctx.get("pos").is_some() {
                     self.block_pos_arg(lp, ctx, "pos")?
@@ -211,7 +205,11 @@ impl crate::game::ServerGame<'_> {
                         &[block_name],
                     )));
                 };
-                let tool = self.tool_stack(lp, ctx)?;
+                let tool = if tool_is_named {
+                    self.tool_stack(lp, ctx)?
+                } else {
+                    None
+                };
                 let key = (p[0], p[1], p[2]);
                 let recorded = if !lp.common.lv.world.block_entities.contains_key(&key)
                     && let Some(saved) = self.block_entity_nbt(lp, p)
@@ -518,7 +516,10 @@ impl crate::game::ServerGame<'_> {
             .command_source
             .as_ref()
             .and_then(|s| s.entity)
-            .unwrap_or(Target::Player);
+            .ok_or_else(|| err("permissions.requires.entity", &[]))?;
+        if !entity.is_living() {
+            return Err(err("commands.drop.no_held_items", &[]));
+        }
         let slot = if ctx.has("offhand") {
             "weapon.offhand"
         } else {
