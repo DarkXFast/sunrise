@@ -1918,7 +1918,7 @@ impl crate::game::ServerGame<'_> {
         self.sync_cart_slots(lp, key);
         key
     }
-    /// Use a minecart item on the clicked rail.
+    /// `MinecartItem.useOn`: false only for a stack that places no cart, as its FAIL ends the click too.
     pub(in crate::game::server_side) fn place_minecart(
         &mut self,
         lp: &mut ServerTurn,
@@ -1929,7 +1929,8 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let Some(at) = self.minecart_item_position(lp, hit.pos) else {
-            return false;
+            self.server.use_failed = true;
+            return true;
         };
         advance_entity_id_counter(&mut self.server.next_entity);
         let Some(entity_id) = EntityId::new(self.server.next_entity) else {
@@ -1967,7 +1968,7 @@ impl crate::game::ServerGame<'_> {
             self.consume_held(lp);
         }
         self.award_stat(lp, "used", &stack.item, 1);
-        self.swing_arm(lp);
+        self.swing_arm_predicted(lp);
         true
     }
     /// `AbstractMinecart.push` from each player walking into a cart (`LivingEntity.pushEntities`), then from each mob.

@@ -13,12 +13,20 @@ use sunrise_gameplay_common::game::{
 };
 use sunrise_items::items::ItemStack;
 #[cfg(feature = "client")]
-use sunrise_protocol::packets::play::Serverbound;
+use sunrise_protocol::packets::play::{Clientbound, RemoveEntities, Serverbound};
 use sunrise_sim::store::key::EntityKey;
 
-/// Three carts: `sorter` overrides everything a subclass can, `relay` only its drop, and
-/// `loose` leaves its item to the mod's code.
-const FILES: [(&str, &str); 6] = [
+/// Four carts: `sorter` overrides everything a subclass can, `relay` only its drop, `loose`
+/// leaves its item to the mod's code, and `crate`'s item names a block too.
+const FILES: [(&str, &str); 8] = [
+    (
+        "item/crate_cart.json",
+        r#"{"template":"minecraft:stick","block":"minecraft:gold_block"}"#,
+    ),
+    (
+        "entity_type/crate.json",
+        r#"{"template":"minecraft:hopper_minecart","item":"ruby:crate_cart"}"#,
+    ),
     ("item/sorter_cart.json", r#"{"template":"minecraft:stick"}"#),
     ("item/relay_cart.json", r#"{"template":"minecraft:stick"}"#),
     ("item/loose_cart.json", r#"{"template":"minecraft:stick"}"#),
@@ -177,56 +185,108 @@ fn click(
     (sent, lp.common.pl.swings_started != swings, left)
 }
 
-/// `Minecraft.startUseItem` ends the click at `MinecartItem.useOn`'s SUCCESS (a rail) or FAIL.
+/// How often guest 12 was told to swing its own arm since the last call.
+#[cfg(feature = "client")]
+fn self_swings(receiver: &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>) -> usize {
+    crate::game::server_side::commands::misc::random_command_tests::packets(receiver)
+        .iter()
+        .filter(|body| {
+            let mut reader = sunrise_protocol::buf::Reader::new(body);
+            let id = reader.varint().unwrap();
+            matches!(
+                Clientbound::decode(id, reader.rest()),
+                Ok(Clientbound::SwingAnimation(swing)) if swing.id == 12
+            )
+        })
+        .count()
+}
+
+/// `Minecraft.startUseItem` ends the click at `MinecartItem.useOn`'s SUCCESS (a rail) or FAIL, on the client and on the server.
 #[cfg(feature = "client")]
 #[test]
 #[ignore = "daily"]
 fn a_click_with_a_cart_never_reaches_the_off_hand() {
     use crate::game::remote::{
         interaction_event_tests::{hit, setup_interaction_guest},
-        tests::connect_menu_test,
+        tests::{
+            client_admission_tests::{add_entity, deliver},
+            connect_menu_test,
+        },
     };
     use std::sync::Arc;
     use sunrise_client_gameplay::game::client_side::native_entity_refs::tests::with_game_role_client;
     use sunrise_core::game_mode::GameMode;
     use sunrise_gameplay_common::game::{
-        execution_role::ExecutionRole, pick_ray::PickRayGameExt1 as _,
+        execution_role::ExecutionRole,
+        minecarts::{CartKind, Minecart, cart_key},
+        pick_ray::PickRayGameExt1 as _,
     };
     use sunrise_level::chunk::Chunk;
-    use sunrise_sim::motion::PlayerMotion;
+    use sunrise_sim::{motion::PlayerMotion, store::cold::ColdBase};
 
-    /// The item, the block clicked, the cart it places there, and whether the click ends there.
-    const CLICKS: [(&str, &str, Option<&str>, bool); 8] = [
-        (
-            "minecraft:minecart",
-            "minecraft:rail",
-            Some("minecraft:minecart"),
-            true,
-        ),
-        (
+    struct Click {
+        item: &'static str,
+        block: &'static str,
+        /// Under `minecart_improvements`, with a cart on the block already.
+        taken: bool,
+        /// The cart it places there.
+        cart: Option<&'static str>,
+        ends: bool,
+    }
+    const fn on(item: &'static str, block: &'static str, cart: Option<&'static str>) -> Click {
+        Click {
+            item,
+            block,
+            taken: false,
+            cart,
+            ends: true,
+        }
+    }
+    const RAIL: &str = "minecraft:rail";
+    const STONE: &str = "minecraft:stone";
+    const CLICKS: [Click; 13] = [
+        on("minecraft:minecart", RAIL, Some("minecraft:minecart")),
+        on(
             "minecraft:chest_minecart",
             "minecraft:powered_rail",
             Some("minecraft:chest_minecart"),
-            true,
         ),
-        (
-            "ruby:relay_cart",
-            "minecraft:rail",
-            Some("ruby:relay"),
-            true,
-        ),
-        (
-            "ruby:sorter_cart",
-            "minecraft:rail",
-            Some("ruby:sorter"),
-            true,
-        ),
-        ("minecraft:minecart", "minecraft:stone", None, true),
-        ("ruby:relay_cart", "minecraft:stone", None, true),
+        on("ruby:relay_cart", RAIL, Some("ruby:relay")),
+        on("ruby:sorter_cart", RAIL, Some("ruby:sorter")),
+        on("ruby:crate_cart", RAIL, Some("ruby:crate")),
+        on("minecraft:minecart", STONE, None),
+        on("ruby:relay_cart", STONE, None),
+        on("ruby:crate_cart", STONE, None),
         // No `MinecartItem`: the click goes on to the off hand.
-        ("ruby:loose_cart", "minecraft:rail", None, false),
-        ("minecraft:stick", "minecraft:rail", None, false),
+        Click {
+            ends: false,
+            ..on("ruby:loose_cart", RAIL, None)
+        },
+        Click {
+            ends: false,
+            ..on("minecraft:stick", RAIL, None)
+        },
+        Click {
+            taken: true,
+            ..on("minecraft:minecart", RAIL, None)
+        },
+        Click {
+            taken: true,
+            ..on("ruby:relay_cart", RAIL, None)
+        },
+        // A bare placement has no overlap test.
+        Click {
+            taken: true,
+            ..on("ruby:sorter_cart", RAIL, Some("ruby:sorter"))
+        },
     ];
+    let features = |taken: bool| {
+        let new_carts = taken.then_some("minecraft:minecart_improvements");
+        std::iter::once("minecraft:vanilla")
+            .chain(new_carts)
+            .map(str::to_owned)
+            .collect::<Arc<[String]>>()
+    };
     in_own_process("a_click_with_a_cart_never_reaches_the_off_hand", || {
         crate::game::creatures::mod_arrow_tests::with_ruby_root(&FILES, |root| {
             let mut clicks = Vec::new();
@@ -241,11 +301,24 @@ fn a_click_with_a_cart_never_reaches_the_off_hand() {
                     let world = &mut lp.common.lv.world;
                     world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
                     game.set_test_forced_hit(Some(hit()));
-                    for (item, block, cart, ends) in CLICKS {
+                    for Click {
+                        item,
+                        block,
+                        taken,
+                        cart,
+                        ends,
+                    } in CLICKS
+                    {
+                        game.client.remote.as_mut().unwrap().features = features(taken);
+                        if taken {
+                            let there = [0.5, 64.1, 0.5];
+                            let there = add_entity(game, 90, 90, "minecraft:minecart", there);
+                            deliver(game, lp, there);
+                        }
                         let state = game.pack.assets.registry.default_state(block).unwrap();
                         lp.common.lv.world.set(0, 64, 0, state).unwrap();
                         let (sent, swung, left) = click(game, lp, &mut peer, item);
-                        let case = format!("{item} on {block}");
+                        let case = format!("{item} on {block}, taken: {taken}");
                         let off_hand = sent.iter().any(|packet| match packet {
                             Serverbound::UseItemOn(on) => on.hand == 1,
                             Serverbound::UseItem(item) => item.hand == 1,
@@ -258,13 +331,18 @@ fn a_click_with_a_cart_never_reaches_the_off_hand() {
                             assert!(matches!(sent[..], [Serverbound::UseItemOn(_)]), "{case}");
                         }
                         clicks.push(sent);
+                        if taken {
+                            let ids = vec![90];
+                            let gone = Clientbound::RemoveEntities(RemoveEntities { ids });
+                            deliver(game, lp, gone);
+                        }
                     }
                 });
             });
             sunrise_gameplay::game::native_entity_refs::tests::with_game_at(
                 root.to_owned(),
                 |game| {
-                    let _receiver = game.with_turn(|game, lp| {
+                    let receiver = game.with_turn(|game, lp| {
                         game.options.dedicated = Some(Vec::new());
                         game.set_allow_commands(true);
                         let mut chunk = Chunk::empty(0, 0);
@@ -274,7 +352,24 @@ fn a_click_with_a_cart_never_reaches_the_off_hand() {
                     });
                     game.with_turn(|game, lp| {
                         let key = game.server.lan.as_ref().unwrap().hub.guests[0].player;
-                        for ((item, block, cart, ends), sent) in CLICKS.into_iter().zip(clicks) {
+                        let air = lp.common.lv.world.block(0, 65, 0);
+                        for (click, sent) in CLICKS.into_iter().zip(clicks) {
+                            let Click {
+                                item,
+                                block,
+                                taken,
+                                cart,
+                                ends,
+                            } = click;
+                            game.level.enabled_features = features(taken).into();
+                            if taken {
+                                let at = Vec3::new(0.5, 64.1, 0.5);
+                                let cart = CartKind::Rideable;
+                                let base = super::base_at(500, cart_key(cart), at, Vec3::ZERO);
+                                let cart = Minecart::new(cart, at);
+                                game.admit_new_cart(lp, base, ColdBase::new(), cart);
+                            }
+                            let there = carts(lp);
                             let state = game.pack.assets.registry.default_state(block).unwrap();
                             lp.common.lv.world.set(0, 64, 0, state).unwrap();
                             let record = game.server.players.get_mut(key).unwrap();
@@ -282,13 +377,21 @@ fn a_click_with_a_cart_never_reaches_the_off_hand() {
                             let selected = record.common.selected;
                             record.common.inventory[selected] = Some(ItemStack::new(item, 2));
                             record.common.offhand = Some(ItemStack::new("minecraft:snowball", 16));
+                            self_swings(&receiver);
                             for packet in sent {
                                 game.lan_guest_packet(lp, 12, packet);
                             }
-                            let case = format!("{item} on {block}");
-                            let placed: Vec<_> =
-                                carts(lp).iter().map(|_| only_cart(lp).2).collect();
+                            let case = format!("{item} on {block}, taken: {taken}");
+                            let placed: Vec<_> = carts(lp)
+                                .into_iter()
+                                .filter(|cart| !there.contains(cart))
+                                .map(|(_, key)| lp.common.lv.bodies.carts.get(key).unwrap().id())
+                                .collect();
                             assert_eq!(placed, Vec::from_iter(cart), "{case}");
+                            assert_eq!(lp.common.lv.world.block(0, 65, 0), air, "{case}");
+                            if ends {
+                                assert_eq!(self_swings(&receiver), 0, "{case}: a second swing");
+                            }
                             let record = game.server.players.get_mut(key).unwrap();
                             let count = |stack: &Option<ItemStack>| {
                                 stack.as_ref().map_or(0, |stack| stack.count)
