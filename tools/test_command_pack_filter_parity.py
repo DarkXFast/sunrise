@@ -48,6 +48,7 @@ PACKS = {
     'classes':([{'path': r'^recipe/[\w]+?\bjson\b|^recipe/[\w]*?ick[.]\S+$'}],RECIPES),
     'parts-of-two':([{'namespace': '^foo$', 'path': '^recipe/stick[.]json$'}, {'namespace': '^minecraft$', 'path': '^none$'}],RECIPES),
     'no-namespace':([{'namespace': '^foo$', 'path': '^recipe/stick[.]json$'}],RECIPES),
+    'null-namespace':([{'namespace': None, 'path': '^recipe/stick[.]json$'}],RECIPES),
     'broken':([{'path': '['}],RECIPES),
     'one-broken':([{'path': '^recipe/stick[.]json$'}, {'namespace': '(a'}],RECIPES),
     'not-text':([{'path': '^recipe/stick[.]json$'}, {'namespace': 3}],RECIPES),

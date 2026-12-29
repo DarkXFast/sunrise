@@ -822,7 +822,8 @@ fn read_filter(section: &serde_json::Value) -> Decoded<Filter> {
         .and_then(serde_json::Value::as_array)
         .ok_or("no list `block`")?;
     let pattern = |entry: &serde_json::Map<String, serde_json::Value>, key: &str| {
-        let Some(value) = entry.get(key) else {
+        // A `null` counts as left out.
+        let Some(value) = entry.get(key).filter(|value| !value.is_null()) else {
             return Ok(None);
         };
         let source = value
@@ -1467,6 +1468,10 @@ mod tests {
         assert!(!two.matches("minecraft", "tags/a.json"));
         assert!(!filter(serde_json::json!([])).unwrap().matches("a", "b"));
         assert!(filter(serde_json::json!([{}])).unwrap().matches("a", "b"));
+        let null = filter(serde_json::json!([{"namespace": null, "path": "^b$"}])).unwrap();
+        assert!(null.matches("a", "b") && !null.matches("a", "c"));
+        let null = filter(serde_json::json!([{"namespace": "^a$", "path": null}])).unwrap();
+        assert!(null.matches("a", "b") && !null.matches("b", "b"));
     }
 
     #[test]
