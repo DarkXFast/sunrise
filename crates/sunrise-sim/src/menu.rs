@@ -1660,6 +1660,13 @@ impl Menu {
         self.state.containers[slot.container][slot.index] = stack;
     }
 
+    /// Loads a stack the client's menu already holds: what the menu derives from the slot
+    /// follows, but no insertion limit applies, since nothing is written to the slot.
+    pub fn sync_slot(&mut self, env: &Env, i: usize, mut stack: Option<ItemStack>) {
+        tidy(&mut stack);
+        self.store(env, i, stack);
+    }
+
     /// Sets a slot as a test fixture does (`Slot.set`).
     pub fn set_slot(&mut self, env: &Env, i: usize, stack: Option<ItemStack>) {
         self.touch();
@@ -2035,6 +2042,13 @@ impl Menu {
         {
             self.state.data[slot.index] = 0;
         }
+        self.store(env, s, stack);
+    }
+
+    /// Stores a slot's stack as it is and updates what the menu derives from it.
+    fn store(&mut self, env: &Env, s: usize, stack: Option<ItemStack>) {
+        self.touch();
+        let slot = self.state.slots[s];
         self.state.containers[slot.container][slot.index] = stack;
         if slot.container == GRID {
             self.recompute(env);

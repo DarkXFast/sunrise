@@ -1233,6 +1233,28 @@ pub mod tests {
         });
     }
 
+    /// `AbstractContainerMenu.doClick` writes only the slots of the click: the client's prediction
+    /// keeps another slot's stack over its stack size, as the server does.
+    #[cfg(test)]
+    #[test]
+    #[ignore = "daily"]
+    fn a_predicted_click_keeps_an_over_stacked_slot_it_does_not_write() {
+        use sunrise_gameplay_common::game::inventory_slots::MOD_MENU_SLOT_BASE;
+
+        with_panel_here(2, |game, lp, _| {
+            open_panel(game, lp);
+            let (pile, clicked) = (MOD_MENU_SLOT_BASE, MOD_MENU_SLOT_BASE + 1);
+            let stone = Some(ItemStack::new("minecraft:stone", 80));
+            let dirt = Some(ItemStack::new("minecraft:dirt", 2));
+            *game.slot_mut(lp, pile) = stone.clone();
+            *game.slot_mut(lp, clicked) = dirt.clone();
+            assert!(game.menu_ops(lp, &[(Some(clicked), 0, Input::Pickup)]));
+            assert_eq!(lp.common.pl.carried, dirt);
+            assert_eq!(*game.slot_mut(lp, clicked), None);
+            assert_eq!(*game.slot_mut(lp, pile), stone);
+        });
+    }
+
     #[cfg(test)]
     #[test]
     fn client_click_actions_encode_vanilla_ops() {

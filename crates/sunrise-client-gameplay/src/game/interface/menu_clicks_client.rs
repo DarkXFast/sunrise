@@ -137,7 +137,7 @@ impl crate::game::ClientGame<'_> {
                 ..self.menu_env(lp, &at)
             };
             for (i, stack) in before.iter().enumerate() {
-                menu.set_slot(&env, i, stack.clone());
+                menu.sync_slot(&env, i, stack.clone());
             }
             for (i, stack) in lp.common.pl.armor.iter().enumerate() {
                 menu.set_player_item(39 - i, stack.clone());
@@ -684,7 +684,7 @@ impl crate::game::ClientGame<'_> {
                 .and_then(|(_, ui)| ui.anvil_sent.clone());
         }
         for (i, stack) in before.iter().enumerate() {
-            menu.set_slot(&env, i, stack.clone());
+            menu.sync_slot(&env, i, stack.clone());
         }
         // A number-key swap uses the backing inventory, not the displayed slots.
         // Keep all 36 slots available, including room for a swap's overflow.
@@ -717,7 +717,7 @@ impl crate::game::ClientGame<'_> {
             // The menu's state between clicks: what set_slot recomputed is replaced.
             menu.data[0] = selected;
             menu.loom_patterns = patterns;
-            menu.set_slot(&env, 3, before[3].clone());
+            menu.load_slot(3, before[3].clone());
         }
         if kind == Kind::Stonecutter
             && let Some((selected, state)) = stone
@@ -725,7 +725,7 @@ impl crate::game::ClientGame<'_> {
             // The same: the list and selection between clicks, then the result.
             menu.data[0] = selected;
             menu.stone = state;
-            menu.set_slot(&env, 1, before[1].clone());
+            menu.load_slot(1, before[1].clone());
         }
         if anvil_open && let Some(s) = lp.common.pl.station.as_ref() {
             // The same: the cost, material cost and rename flag between clicks, as
