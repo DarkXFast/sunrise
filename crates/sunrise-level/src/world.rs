@@ -1573,12 +1573,12 @@ impl World {
         ) {
             return false;
         }
-        let components = |tag: &Tag| match tag.get("components") {
-            Some(Tag::Compound(map)) if !map.is_empty() => Some(Tag::Compound(map.clone())),
+        let given = match tag.get("components") {
+            Some(Tag::Compound(map)) => read_components(map),
             _ => None,
         };
-        let given = components(tag);
-        let changed = given != self.block_source(key).and_then(components);
+        let kept = self.block_source(key).and_then(|tag| tag.get("components"));
+        let changed = kept != given.as_ref();
         if changed {
             self.keep_block_field(key, tag, "components", given);
         }
@@ -1620,8 +1620,12 @@ impl World {
                 // A container set at runtime has no source yet: the tag the
                 // command gave is the one it was set with, `id` and position
                 // included (the save checks the id before merging).
-                None if value.is_some() => extras.block_entity_sources.push((key, tag.clone())),
-                None => {}
+                None => {
+                    if let (Some(value), Tag::Compound(map)) = (value, &mut tag) {
+                        map.insert(field.into(), value);
+                        extras.block_entity_sources.push((key, tag));
+                    }
+                }
             }
         });
     }
@@ -1763,8 +1767,47 @@ impl Default for HealthRules {
     }
 }
 
+/// `components` as a block entity reads them: each under its full id and as its codec writes it,
+/// without the ones that no codec takes. `None` when none is left.
+fn read_components(components: &sunrise_core::nbt::Compound) -> Option<sunrise_core::nbt::Tag> {
+    let mut read = sunrise_core::nbt::Compound::new();
+    for (key, value) in components {
+        let mut id = key.to_string_lossy();
+        if !id.contains(':') {
+            id.insert_str(0, "minecraft:");
+        }
+        let value = if sunrise_protocol::item::custom::id(&id).is_some() {
+            Some(value.clone())
+        } else {
+            sunrise_world::component_value::source::recoded_component_tag(&id, value).ok()
+        };
+        if let Some(value) = value {
+            read.insert(id.as_str().into(), value);
+        }
+    }
+    (!read.is_empty()).then_some(sunrise_core::nbt::Tag::Compound(read))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_block_entity_drops_the_components_no_codec_takes() {
+        let read = |text: &str| {
+            let (tag, _) = sunrise_core::nbt::parse_snbt(text).unwrap();
+            let sunrise_core::nbt::Tag::Compound(map) = tag else {
+                panic!("{text}");
+            };
+            super::read_components(&map)
+        };
+        let written = |text: &str| Some(sunrise_core::nbt::parse_snbt(text).unwrap().0);
+        assert_eq!(
+            read("{max_stack_size:7b,\"minecraft:rarity\":\"none\",\"minecraft:nothing\":1}"),
+            written("{\"minecraft:max_stack_size\":7}")
+        );
+        assert_eq!(read("{\"!minecraft:rarity\":{}}"), None);
+        assert_eq!(read("{}"), None);
+    }
+
     use super::{DirtySections, Weather, WeatherParams, World};
     use crate::chunk::{Chunk, MIN_Y, SECTIONS};
     use std::sync::Arc;
