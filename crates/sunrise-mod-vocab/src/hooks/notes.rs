@@ -395,7 +395,7 @@ For mods that run where the world is simulated: a dedicated server, a LAN host, 
   player's state is swapped in, so `host.players().acting_player`, `PlayerRef::tell` and the item helpers reach them.
 - **`right_click_block(click, use_block, use_item, cancellation_result, canceled)`** : NeoForge's `PlayerInteractEvent.RightClickBlock`, a player's right click on a
   block, once per hand where `useItemOn` starts, on the clicking client and on the server (`click.side`). `click`
-  (`BlockClick`) names the level, block, hit, hand, held stack and the player's UUID and entity id. `use_block`
+  (`BlockClick`) names the level, block, hit, hand, held stack, the player's UUID and entity id, and `click.sneaking` (`Player.isShiftKeyDown` at the click). `use_block`
   and `use_item` (`TriState`) force the block's use or the item's `useOn` off, or on (the block even while
   sneaking with something in either hand, the item even with an empty hand or while it cools down).   Default skips sneak with either hand full (both-stacks bypass remains open in #2934) and requires a held item off cooldown; forced empty use reaches `ItemAfterBlock` with no stack or Part.
   Adventure restrictions still apply. Cancelling skips both and answers `cancellation_result` (`InteractionResult`, default `Pass`, which goes on to the item's own use and the other
@@ -1542,7 +1542,7 @@ one, where vanilla gives the `by` one.
   cauldron's, through the [`FLUIDS` capability](../concepts/capabilities/block-fluids.md). Mods porting droplet-measured fluid logic convert with `droplets_from_millibuckets`, `millibuckets_from_droplets`, and `buckets_from_droplets` (81 droplets per millibucket, 81,000 per bucket); conversion is exact or refused with `None`, never rounded, and negative amounts refuse in every direction.
 
 - A content effect's own behaviour belongs to its [`MobEffectPart`](../how-to/entities/effect-ticks.md), not global listeners:
-  `MobEffectPart::on_effect_added` (`MobEffect.onEffectAdded`, version 2) runs after `LivingEntity.addEffect` inserts an instance of that effect the entity did not already have (never on reapplications, `forceAddEffect`, load or sync), and `should_apply_effect_tick_this_tick` / `apply_effect_tick` own its tick cadence and action.
+  `MobEffectPart::on_effect_added` (`MobEffect.onEffectAdded`, version 2) runs after `LivingEntity.addEffect` inserts an instance of that effect the entity did not already have (never on reapplications, `forceAddEffect`, load or sync), and `should_apply_effect_tick_this_tick` / `apply_effect_tick` (version 5, vanilla's `MobEffect.applyEffectTick`, with a writable `ServerHost` and, for a mob, the mob handed back so its writes land where vanilla's do) own its tick cadence and action.
   The four global `MobEffectEvent` hooks cover every effect, vanilla's included, and all name their entity as a `LivingRef` (the player's own included): `mob_effect_applicable`
   (NeoForge's `MobEffectEvent.Applicable`, vanilla's `canBeAffected`) answers whether an effect can land — the first
   mod to answer `Allow` or `Deny` overrides the vanilla tag check, and an unanswered hook falls
@@ -1781,7 +1781,7 @@ game `Host`, handle constructors or transactions. Declarations still go on each 
   stack, display, owner_yaw, seed)` draws an item stack under `draw`'s pose as a campfire's or a shelf's
   (`ItemModelResolver.updateForTopItem` and `ItemStackRenderState.submit`, in the model's `display` transform; with `owner_yaw`, the block
   entity is the item's owner, as a shelf is, so a compass on it points from there). The client's copy of a block entity has
-  no item slots: send the stacks you draw in `block_entity_update_tag` and read them from `entity.nbt()`.
+  no item slots: send the stacks you draw in `block_entity_update_tag` (`stack.to_nbt(host)` works there: the host answers the load-owned item table) and read them from `entity.nbt()`.
   `BlockState::property(metadata, "facing")` reads an owned state's property without a world lookup.
   Host callbacks supply `host.block_states()` as metadata; tint workers receive their explicit
   immutable metadata resource and never need a game host.
