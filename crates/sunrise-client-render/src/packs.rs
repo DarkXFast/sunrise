@@ -2478,7 +2478,10 @@ mod tests {
         };
         assert_eq!(winner(&[]), None);
         let art = layer("programmer_art", "art");
-        assert_eq!(winner(&[art.clone()]).as_deref(), Some("programmer_art"));
+        assert_eq!(
+            winner(std::slice::from_ref(&art)).as_deref(),
+            Some("programmer_art")
+        );
         // A user's folder of that name is another pack.
         let user = layer("file/programmer_art", "named/programmer_art");
         assert_eq!(
