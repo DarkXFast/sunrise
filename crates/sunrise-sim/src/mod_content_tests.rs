@@ -784,6 +784,8 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
         ]
         .map(str::to_owned)
         .into(),
+        order: None,
+        declared_by: None,
     };
     let plan = Plan {
         blocks: Vec::new(),
@@ -833,6 +835,265 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
             "minecraft:knowledge_book"
         ],
     );
+}
+
+fn declared_tab(
+    id: &str,
+    title: &str,
+    icon: &str,
+    order: sunrise_mod_package::content::CreativeTabOrder,
+) -> sunrise_mod_package::content::CreativeTab {
+    sunrise_mod_package::content::CreativeTab {
+        id: id.into(),
+        title: title.into(),
+        icon: icon.into(),
+        items: Vec::new(),
+        order: Some(order),
+        declared_by: Some(id.split(':').next().unwrap_or("example").into()),
+    }
+}
+
+fn tab_plan<'a>(
+    tabs: Vec<&'a sunrise_mod_package::content::CreativeTab>,
+    vanilla_items: &[&str],
+) -> Plan<'a> {
+    Plan {
+        blocks: Vec::new(),
+        items: Vec::new(),
+        item_registration_order: Vec::new(),
+        vanilla_items: vanilla_items.iter().map(|id| (*id).to_owned()).collect(),
+        effects: Vec::new(),
+        fluids: Vec::new(),
+        entity_types: Vec::new(),
+        block_entity_types: Vec::new(),
+        block_entity_factories: BTreeMap::new(),
+        menu_types: Vec::new(),
+        states: 0,
+        defaults: BTreeMap::new(),
+        sounds: BTreeMap::new(),
+        tabs,
+    }
+}
+
+fn vanilla_tab_doc() -> J {
+    serde_json::from_str(
+        r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[
+            {"id":"minecraft:building_blocks","title":"Building Blocks","type":"CATEGORY","row":"TOP","column":0,"page":0,"build":[]},
+            {"id":"minecraft:colored_blocks","title":"Colored Blocks","type":"CATEGORY","row":"TOP","column":1,"page":0,"build":[]},
+            {"id":"minecraft:hotbar","title":"Hotbar","type":"HOTBAR","row":"TOP","column":5,"page":0,"build":[]},
+            {"id":"minecraft:search","title":"Search","type":"SEARCH","row":"TOP","column":6,"page":0,"build":[]},
+            {"id":"minecraft:op_blocks","title":"Operator Utilities","type":"CATEGORY","row":"BOTTOM","column":5,"page":0,"build":[]},
+            {"id":"minecraft:inventory","title":"Inventory","type":"INVENTORY","row":"BOTTOM","column":6,"page":0,"build":[]}
+        ]}"#,
+    )
+    .unwrap()
+}
+
+fn tab_ids(doc: &J) -> Vec<String> {
+    let Some(J::Arr(tabs)) = doc.get("tabs") else {
+        panic!("no tabs");
+    };
+    tabs.iter()
+        .map(|tab| tab.get("id").and_then(J::as_str).unwrap_or("").to_owned())
+        .collect()
+}
+
+/// Cedar Works after Building Blocks lands immediately after it, with the
+/// declared title and icon and an empty build. Two tabs after the same anchor
+/// keep declaration order. Before works, and an anchor may name a declared tab.
+#[test]
+fn declared_creative_tabs_join_in_relative_order() {
+    use sunrise_mod_package::content::CreativeTabOrder::{After, Before};
+    let cedar = declared_tab(
+        "example:cedar_works",
+        "Cedar Works",
+        "minecraft:oak_log",
+        After("minecraft:building_blocks".into()),
+    );
+    let plan = tab_plan(vec![&cedar], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    plan.creative_tabs(&mut doc).unwrap();
+    assert_eq!(
+        tab_ids(&doc),
+        [
+            "minecraft:building_blocks",
+            "example:cedar_works",
+            "minecraft:colored_blocks",
+            "minecraft:hotbar",
+            "minecraft:search",
+            "minecraft:op_blocks",
+            "minecraft:inventory"
+        ]
+    );
+    let Some(J::Arr(tabs)) = doc.get("tabs") else {
+        panic!("no tabs");
+    };
+    let cedar_row = &tabs[1];
+    assert_eq!(
+        cedar_row.get("title").and_then(J::as_str),
+        Some("Cedar Works")
+    );
+    assert_eq!(
+        cedar_row.get("icon").and_then(J::as_str),
+        Some("{count:1,id:\"minecraft:oak_log\"}")
+    );
+    assert!(matches!(cedar_row.get("build"), Some(J::Arr(build)) if build.is_empty()));
+    assert_eq!(cedar_row.get("row").and_then(J::as_str), Some("TOP"));
+    assert_eq!(cedar_row.get("column").and_then(J::as_u32), Some(1));
+    assert_eq!(cedar_row.get("page").and_then(J::as_u32), Some(0));
+    let colored = &tabs[2];
+    assert_eq!(
+        colored.get("id").and_then(J::as_str),
+        Some("minecraft:colored_blocks")
+    );
+    assert_eq!(colored.get("column").and_then(J::as_u32), Some(2));
+    let hotbar = tabs
+        .iter()
+        .find(|tab| tab.get("id").and_then(J::as_str) == Some("minecraft:hotbar"))
+        .unwrap();
+    assert_eq!(hotbar.get("column").and_then(J::as_u32), Some(5));
+    let op = tabs
+        .iter()
+        .find(|tab| tab.get("id").and_then(J::as_str) == Some("minecraft:op_blocks"))
+        .unwrap();
+    assert_eq!(op.get("row").and_then(J::as_str), Some("BOTTOM"));
+    assert_eq!(op.get("column").and_then(J::as_u32), Some(5));
+
+    let first = declared_tab(
+        "example:first",
+        "First",
+        "minecraft:oak_log",
+        After("minecraft:building_blocks".into()),
+    );
+    let second = declared_tab(
+        "example:second",
+        "Second",
+        "minecraft:oak_log",
+        After("minecraft:building_blocks".into()),
+    );
+    let plan = tab_plan(vec![&first, &second], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    plan.creative_tabs(&mut doc).unwrap();
+    assert_eq!(
+        &tab_ids(&doc)[..4],
+        [
+            "minecraft:building_blocks",
+            "example:first",
+            "example:second",
+            "minecraft:colored_blocks"
+        ]
+    );
+
+    let before = declared_tab(
+        "example:before",
+        "Before",
+        "minecraft:oak_log",
+        Before("minecraft:building_blocks".into()),
+    );
+    let plan = tab_plan(vec![&before], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    plan.creative_tabs(&mut doc).unwrap();
+    assert_eq!(tab_ids(&doc)[0], "example:before");
+    assert_eq!(tab_ids(&doc)[1], "minecraft:building_blocks");
+
+    let anchor = declared_tab(
+        "example:anchor",
+        "Anchor",
+        "minecraft:oak_log",
+        After("minecraft:building_blocks".into()),
+    );
+    let follower = declared_tab(
+        "example:follower",
+        "Follower",
+        "minecraft:oak_log",
+        After("example:anchor".into()),
+    );
+    let plan = tab_plan(vec![&follower, &anchor], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    plan.creative_tabs(&mut doc).unwrap();
+    assert_eq!(
+        &tab_ids(&doc)[..4],
+        [
+            "minecraft:building_blocks",
+            "example:anchor",
+            "example:follower",
+            "minecraft:colored_blocks"
+        ]
+    );
+}
+
+/// Duplicate against a file tab, unknown icon, and unknown anchor refuse,
+/// naming the mod. A refused declared tab refuses the load.
+#[test]
+fn declared_creative_tab_join_refusals_name_the_mod() {
+    use sunrise_mod_package::content::CreativeTabOrder::After;
+    let file = sunrise_mod_package::content::CreativeTab {
+        id: "gems:gems".into(),
+        title: "Gems".into(),
+        icon: "minecraft:oak_log".into(),
+        items: Vec::new(),
+        order: None,
+        declared_by: None,
+    };
+    let duplicate = declared_tab(
+        "gems:gems",
+        "Again",
+        "minecraft:oak_log",
+        After("minecraft:building_blocks".into()),
+    );
+    let plan = tab_plan(vec![&file, &duplicate], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    let error = plan.creative_tabs(&mut doc).unwrap_err().to_string();
+    assert!(error.contains("mod gems"), "{error}");
+    assert!(error.contains("duplicate"), "{error}");
+
+    let unknown_icon = declared_tab(
+        "example:cedar_works",
+        "Cedar Works",
+        "example:missing",
+        After("minecraft:building_blocks".into()),
+    );
+    let plan = tab_plan(vec![&unknown_icon], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    let error = plan.creative_tabs(&mut doc).unwrap_err().to_string();
+    assert!(error.contains("mod example"), "{error}");
+    assert!(error.contains("unknown icon"), "{error}");
+
+    let unknown_anchor = declared_tab(
+        "example:cedar_works",
+        "Cedar Works",
+        "minecraft:oak_log",
+        After("minecraft:no_such_tab".into()),
+    );
+    let plan = tab_plan(vec![&unknown_anchor], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    let error = plan.creative_tabs(&mut doc).unwrap_err().to_string();
+    assert!(error.contains("mod example"), "{error}");
+    assert!(error.contains("unknown anchor"), "{error}");
+}
+
+/// File tabs still take page 1's first top slot when no declared tab is present.
+#[test]
+fn file_creative_tabs_keep_their_page_one_slot() {
+    let tab = sunrise_mod_package::content::CreativeTab {
+        id: "gems:gems".into(),
+        title: "Gems".into(),
+        icon: "minecraft:oak_log".into(),
+        items: Vec::new(),
+        order: None,
+        declared_by: None,
+    };
+    let plan = tab_plan(vec![&tab], &["minecraft:oak_log"]);
+    let mut doc = vanilla_tab_doc();
+    plan.creative_tabs(&mut doc).unwrap();
+    let Some(J::Arr(tabs)) = doc.get("tabs") else {
+        panic!("no tabs");
+    };
+    let file = tabs.last().unwrap();
+    assert_eq!(file.get("id").and_then(J::as_str), Some("gems:gems"));
+    assert_eq!(file.get("page").and_then(J::as_u32), Some(1));
+    assert_eq!(file.get("row").and_then(J::as_str), Some("TOP"));
+    assert_eq!(file.get("column").and_then(J::as_u32), Some(0));
 }
 
 /// A block item's patch goes over its template block's item, and a type no

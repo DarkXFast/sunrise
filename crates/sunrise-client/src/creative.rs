@@ -379,7 +379,12 @@ impl Creative {
                 search.clone_from(&tab.items);
             }
             self.apply_pack(&mut tab);
-            if self.contents.is_none() || recipe.kind != Kind::Category || !tab.items.is_empty() {
+            // Vanilla empty category tabs (Operator Utilities under Normal)
+            // stay hidden. A mod tab, including an empty declared tab, still shows.
+            let empty_vanilla_category = recipe.kind == Kind::Category
+                && tab.items.is_empty()
+                && recipe.id.starts_with("minecraft:");
+            if self.contents.is_none() || !empty_vanilla_category {
                 tabs.push(tab);
             }
         }
@@ -2685,6 +2690,59 @@ mod tests {
         assert_eq!(at(&c, 0), Some(2));
         assert_eq!(at(&c, 1), None);
         assert_eq!(at(&c, 3), Some(3));
+    }
+
+    /// A declared tab after Building Blocks keeps its title, icon and slot;
+    /// an empty declared tab stays visible while empty Operator Utilities
+    /// stays hidden under Normal.
+    #[test]
+    fn declared_creative_tab_headers_and_empty_visibility() {
+        let stack = |id: &str| format!("{{count:1,id:\"{id}\"}}");
+        let mut c = fixture(serde_json::json!([
+            {"id": "minecraft:building_blocks", "type": "CATEGORY", "row": "TOP", "column": 0, "page": 0,
+             "title": "Building Blocks", "icon": stack("oak_log"), "build": [row(stack("minecraft:oak_log"))]},
+            {"id": "example:cedar_works", "type": "CATEGORY", "row": "TOP", "column": 1, "page": 0,
+             "title": "Cedar Works", "icon": stack("minecraft:oak_log"), "build": []},
+            {"id": "minecraft:op_blocks", "type": "CATEGORY", "row": "BOTTOM", "column": 5, "page": 0,
+             "title": "Operator Utilities", "icon": stack("minecraft:command_block"), "build": []},
+            {"id": "minecraft:search", "type": "SEARCH", "row": "TOP", "column": 6, "page": 0,
+             "title": "Search Items", "icon": stack("minecraft:compass"), "build": [], "search_metadata": []},
+            {"id": "gems:gems", "type": "CATEGORY", "row": "TOP", "column": 0, "page": 1,
+             "title": "Gems", "icon": stack("minecraft:diamond"), "build": [row(stack("minecraft:diamond"))]}
+        ]));
+        let ids: Vec<&str> = c.tabs.iter().map(|tab| tab.id.as_str()).collect();
+        assert!(ids.contains(&"example:cedar_works"), "{ids:?}");
+        assert!(!ids.contains(&"minecraft:op_blocks"), "{ids:?}");
+        let cedar = c
+            .tabs
+            .iter()
+            .find(|tab| tab.id == "example:cedar_works")
+            .unwrap();
+        assert_eq!(
+            (
+                cedar.title.as_str(),
+                cedar.icon.as_str(),
+                cedar.page,
+                cedar.top,
+                cedar.column
+            ),
+            ("Cedar Works", "minecraft:oak_log", 0, true, 1)
+        );
+        let file = c.headers.iter().find(|tab| tab.id == "gems:gems").unwrap();
+        assert_eq!((file.page, file.top, file.column), (1, true, 0));
+        publish_with(&mut c, false, &Names::default(), |tab, _| {
+            if tab == "example:cedar_works" {
+                vec![ItemStack::new("minecraft:oak_log", 1)]
+            } else {
+                Vec::new()
+            }
+        });
+        let cedar = c
+            .tabs
+            .iter()
+            .find(|tab| tab.id == "example:cedar_works")
+            .unwrap();
+        assert_eq!(cedar.items[0].item.as_ref(), "minecraft:oak_log");
     }
 }
 

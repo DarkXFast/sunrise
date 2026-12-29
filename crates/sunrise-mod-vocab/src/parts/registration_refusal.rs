@@ -84,6 +84,8 @@ pub enum DeclarationKind {
     Item,
     /// A native mob effect declaration.
     MobEffect,
+    /// A native creative tab declaration.
+    CreativeTab,
 }
 
 /// A loading message as a translation key and its arguments, resolved against the
