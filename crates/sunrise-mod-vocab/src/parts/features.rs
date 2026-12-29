@@ -53,8 +53,8 @@ impl dyn Registrar + '_ {
     /// and runs by `ty`'s code in the placement chain beside vanilla's
     /// modifiers. A bare name uses this mod's namespace; an explicit valid
     /// `namespace:path` keeps its namespace. A malformed name, a duplicate
-    /// id, and a built-in placement modifier type id refuse registration
-    /// at startup, naming the mod.
+    /// id, and any `minecraft:` id refuse registration at startup, naming the
+    /// mod.
     pub fn register_placement_modifier_type<T: crate::PlacementModifierType>(
         &mut self,
         name: &str,
@@ -69,8 +69,8 @@ impl dyn Registrar + '_ {
     /// `BlockStateProvider` is accepted (feature configs, placed features, and
     /// `worldgen/block_state_provider` entries). A bare name uses this mod's
     /// namespace; an explicit valid `namespace:path` keeps its namespace. A
-    /// malformed name, a duplicate ID, or a built-in `minecraft:` provider type
-    /// refuses registration at startup and names the mod.
+    /// malformed name, a duplicate ID, or any `minecraft:` ID refuses
+    /// registration at startup and names the mod.
     pub fn register_block_state_provider_type<T: crate::BlockStateProviderType>(
         &mut self,
         name: &str,

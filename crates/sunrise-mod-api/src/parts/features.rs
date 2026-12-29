@@ -137,7 +137,7 @@ pub mod tests {
     }
 
     /// Explicit namespaces succeed. A placement modifier type registered twice, without a name,
-    /// or with a built-in key is refused at startup, naming the mod.
+    /// or in the `minecraft:` namespace is refused at startup, naming the mod.
     #[test]
     pub(crate) fn duplicate_and_invalid_placement_modifier_types_refuse_registration() {
         #[derive(Debug)]
@@ -170,7 +170,6 @@ pub mod tests {
             fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
                 r.register_placement_modifier_type("below_sea", BelowSea);
                 r.register_placement_modifier_type("other:below_sea", BelowSea);
-                r.register_placement_modifier_type("minecraft:custom_below_sea", BelowSea);
             }
         }
         let data = mod_vocab::__private::RegistrationData::new(
@@ -194,11 +193,7 @@ pub mod tests {
             let types = crate::__private::placement_modifier_type_declarations();
             assert_eq!(
                 types.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
-                [
-                    "test:below_sea",
-                    "other:below_sea",
-                    "minecraft:custom_below_sea"
-                ]
+                ["test:below_sea", "other:below_sea"]
             );
 
             struct Invalid;
@@ -209,6 +204,7 @@ pub mod tests {
                     r.register_placement_modifier_type("below_sea", BelowSea);
                     r.register_placement_modifier_type("", BelowSea);
                     r.register_placement_modifier_type("minecraft:count", BelowSea);
+                    r.register_placement_modifier_type("minecraft:custom_below_sea", BelowSea);
                 }
             }
             let errors = install_parts(
@@ -217,7 +213,7 @@ pub mod tests {
                 |_| false,
             )
             .unwrap_err();
-            assert_eq!(errors.len(), 3, "{errors:?}");
+            assert_eq!(errors.len(), 4, "{errors:?}");
             assert!(
                 errors[0].contains("test registered placement modifier type test:below_sea twice")
             );
@@ -226,6 +222,10 @@ pub mod tests {
                 errors[2]
                     .contains("test registered built-in placement modifier type minecraft:count")
             );
+            // Not only vanilla's own types: the whole namespace is refused.
+            assert!(errors[3].contains(
+                "test registered built-in placement modifier type minecraft:custom_below_sea"
+            ));
         });
     }
 
@@ -652,7 +652,7 @@ impl FeaturesRegistrar for PartRegistrar {
             ));
             return;
         }
-        if self.has_builtin_entry("minecraft:worldgen/placement_modifier_type", &id) {
+        if id.starts_with("minecraft:") {
             self.refused.push(format!(
                 "{} registered built-in placement modifier type {id}",
                 self.mod_id
