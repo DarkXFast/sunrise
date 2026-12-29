@@ -29,7 +29,6 @@ use sunrise_world::{
     environment_attributes::AmbientParticle,
     particle_options::ParticleOptions as PersistentOptions,
     registry::{BlockRegistry, BlockStateId},
-    worldgen::tags::TagDefinitions,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,7 +347,11 @@ pub struct AnimateTables {
     dripstone: Vec<u8>,
 }
 impl AnimateTables {
-    pub fn load(root: &Path, registry: &BlockRegistry) -> crate::Result<Self> {
+    pub fn load(
+        root: &Path,
+        registry: &BlockRegistry,
+        block_tags: &BTreeMap<String, Vec<String>>,
+    ) -> crate::Result<Self> {
         let kinds = (0..registry.len() as u32)
             .map(|id| {
                 registry.state(BlockStateId(id)).map_or(Animate::None, |s| {
@@ -356,16 +359,8 @@ impl AnimateTables {
                 })
             })
             .collect();
-        let bundle: BTreeMap<String, String> =
-            serde_json::from_slice(&std::fs::read(root.join("block-tags.json"))?)?;
-        let mut definitions = TagDefinitions::with_conventions("block")?;
-        for (name, text) in bundle {
-            definitions.apply_json(&name, "vanilla", &text)?;
-        }
-        let built =
-            definitions.bind(|name, _| registry.default_state(name).map(|_| name.to_owned()));
         let by_state = |tag: &str| -> Vec<bool> {
-            let names = built.tags.get(tag);
+            let names = block_tags.get(tag);
             (0..registry.len() as u32)
                 .map(|id| {
                     registry
@@ -2654,7 +2649,7 @@ mod tests {
         ))
         .unwrap();
         let collision = crate::collisions::load(&root, registry).unwrap();
-        let tables = AnimateTables::load(&root, registry).unwrap();
+        let tables = AnimateTables::load(&root, registry, &assets.block_tags).unwrap();
         let portal = |axis: &str| {
             registry
                 .resolve(&StateSpec {

@@ -40,7 +40,11 @@ impl PackResourcesClientExt for PackResources {
         light: Arc<LightTables>,
         item_data: &sunrise_world::item_defaults::ItemData,
     ) -> Result<(PackResources, ClientPackResources)> {
-        let visibility = models::load_visibility(root.prepared(), assets.registry)?;
+        let visibility = models::load_visibility_with_tags(
+            root.prepared(),
+            assets.registry,
+            &assets.block_tags,
+        )?;
         api_values::resolve_block_definitions_for_role(
             assets.registry,
             sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
@@ -242,12 +246,13 @@ pub(in crate::game) fn load_animate_tables(
     root: &Path,
     registry: &sunrise_world::registry::BlockRegistry,
     biomes: &Biomes,
+    block_tags: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<(
     sunrise_client::animate_tick::AnimateTables,
     sunrise_client::fog::FogTables,
 )> {
     let _step = startup::step("rest.animate_fog");
-    let animate = sunrise_client::animate_tick::AnimateTables::load(root, registry)?;
+    let animate = sunrise_client::animate_tick::AnimateTables::load(root, registry, block_tags)?;
     Ok((animate, sunrise_client::fog::FogTables::load(root, biomes)))
 }
 
