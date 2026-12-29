@@ -1155,7 +1155,7 @@ fn a_client_reads_a_villagers_profession_and_level() {
                             values: vec![(
                                 19,
                                 serializer::VILLAGER_DATA,
-                                Value::Ids(vec![0, 10, 3]),
+                                Value::Ids(vec![0, 9, 3]),
                             )],
                         }),
                     )
