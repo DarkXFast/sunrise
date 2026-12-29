@@ -1636,6 +1636,11 @@ impl crate::game::ServerGame<'_> {
             &name,
             self.common.res.items(),
         );
+        if let (BlockEntity::Mod(entity), Tag::Compound(c)) = (&new, &mut tag)
+            && !entity.lockable()
+        {
+            c.remove_str("lock");
+        }
         // The lock is outside the model: a tag that only changes it still
         // changes the block entity.
         let lock_changed =

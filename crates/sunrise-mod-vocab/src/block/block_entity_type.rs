@@ -391,6 +391,7 @@ pub struct BlockEntityTypeBuilder<'a> {
     pub(crate) implicit_components: Vec<(String, String)>,
     pub(crate) implicit_hooks: crate::parts::BlockEntityImplicitHooks,
     pub(crate) menu_title: Option<Arc<dyn BlockEntityMenuTitle>>,
+    pub(crate) lockable: bool,
 }
 
 impl BlockEntityTypeBuilder<'_> {
@@ -455,6 +456,16 @@ impl BlockEntityTypeBuilder<'_> {
         self
     }
 
+    /// Whether block entities of this type keep the container lock (`LockCode`), as vanilla's
+    /// `BaseContainerBlockEntity` does; `true` by default. Pass `false` for a type whose Java class
+    /// is not one: the game then drops the top-level `lock` key when the block entity loads and
+    /// when it saves, [`BlockEntityRef::set_lock`](crate::BlockEntityRef::set_lock) changes
+    /// nothing, and opening its menu never asks for a key.
+    pub fn lockable(mut self, lockable: bool) -> Self {
+        self.lockable = lockable;
+        self
+    }
+
     /// Register the type and return its typed key.
     pub fn build(self) -> BlockEntityTypeKey {
         let key = self
@@ -474,6 +485,9 @@ impl BlockEntityTypeBuilder<'_> {
             .set_block_entity_implicit_hooks(key, self.implicit_hooks);
         if let Some(title) = self.menu_title {
             self.registrar.set_block_entity_menu_title(key, title);
+        }
+        if !self.lockable {
+            self.registrar.set_block_entity_lockable(key, false);
         }
         key
     }

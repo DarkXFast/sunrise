@@ -169,7 +169,9 @@ fn fields(
             map.entry("Items".into())
                 .or_insert_with(|| Tag::List(Vec::new()));
         }
-        if let Some(lock) = lock {
+        if !m.lockable() {
+            map.remove_str("lock");
+        } else if let Some(lock) = lock {
             map.insert("lock".into(), lock.clone());
         }
         if let Some(name) = custom_name {

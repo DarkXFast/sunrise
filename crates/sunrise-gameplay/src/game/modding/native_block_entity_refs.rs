@@ -235,6 +235,9 @@ impl ServerGame<'_> {
         let (key, block) = self
             .native_block_entity_write_target(lp, entity)
             .ok_or(BlockEntityError::Stale)?;
+        if !lockable(&lp.common.lv.world, key) {
+            return Ok(false);
+        }
         let Some(mut tag) = lp
             .common
             .lv
@@ -515,7 +518,11 @@ impl ServerGame<'_> {
         let (key, block) = self
             .native_block_entity_write_target(lp, entity)
             .ok_or(BlockEntityError::Stale)?;
-        let nbt = Tag::Compound(mod_payload(data));
+        let mut data = mod_payload(data);
+        if !lockable(&lp.common.lv.world, key) {
+            data.remove_str("lock");
+        }
+        let nbt = Tag::Compound(data);
         if sunrise_game_data::nbt_path::too_deep(&nbt, 0) {
             return Ok(false);
         }
@@ -1028,6 +1035,11 @@ impl ServerGame<'_> {
         self.block_entity_updated(lp, key);
         Ok(true)
     }
+}
+
+/// Whether the block entity at `key` keeps a container `lock`.
+fn lockable(world: &sunrise_level::world::World, key: (i32, i32, i32)) -> bool {
+    !matches!(world.block_entities.get(&key), Some(BlockEntity::Mod(entity)) if !entity.lockable())
 }
 
 /// The compound a merge (or, with `replace`, a replace) of `payload` loads over the block entity

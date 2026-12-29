@@ -924,6 +924,10 @@ fn decode_column(
                             map.remove_str("LootTable");
                             map.remove_str("LootTableSeed");
                         }
+                        if matches!(&be.1, crate::containers::BlockEntity::Mod(m) if !m.lockable())
+                        {
+                            map.remove_str("lock");
+                        }
                         if matches!(be.1, crate::containers::BlockEntity::Sign(_))
                             && !block.starts_with("minecraft:")
                             && crate::block_entity_types::sign_text(block).is_some()
