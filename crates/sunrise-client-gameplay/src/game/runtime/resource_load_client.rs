@@ -2,9 +2,7 @@ use super::*;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use sunrise_assets::{item_model::ItemModels, resource_source::ResourceRoot};
-use sunrise_world::{
-    block_render::FaceVisibility, item_defaults::ItemData, registry::BlockRegistry,
-};
+use sunrise_world::{block_render::FaceVisibility, item_defaults::ItemData};
 use {
     crate::game::client_side::resource_tables_client::ClientPackParts,
     crate::game::client_side::resource_tables_client::ClientPackResources,

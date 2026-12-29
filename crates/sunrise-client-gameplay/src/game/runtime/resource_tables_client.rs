@@ -40,11 +40,7 @@ impl PackResourcesClientExt for PackResources {
         light: Arc<LightTables>,
         item_data: &sunrise_world::item_defaults::ItemData,
     ) -> Result<(PackResources, ClientPackResources)> {
-        let visibility = models::load_visibility_with_tags(
-            root.prepared(),
-            assets.registry,
-            &assets.block_tags,
-        )?;
+        let visibility = models::load_visibility(root.prepared(), assets.registry)?;
         api_values::resolve_block_definitions_for_role(
             assets.registry,
             sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
