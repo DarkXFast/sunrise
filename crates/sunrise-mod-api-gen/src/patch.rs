@@ -18,6 +18,8 @@ use syn::visit::Visit;
 use syn::{ImplItem, Item};
 
 mod reexports;
+#[cfg(test)]
+mod sdk_tests;
 use reexports::Narrowing;
 
 /// One target function, copied.
@@ -1157,13 +1159,21 @@ pub(crate) fn generate_with_layout(
         code,
         why,
     };
+    // A failure of the whole source refuses every target, or the source itself when a mod only
+    // adds modules or bridges: an error always says why.
+    let refuse_source = |why: String| -> Vec<Refusal> {
+        if targets.is_empty() {
+            return vec![refuse(&root.display().to_string(), "E_MIXIN_SOURCE", why)];
+        }
+        targets
+            .iter()
+            .map(|target| refuse(target, "E_MIXIN_SOURCE", why.clone()))
+            .collect()
+    };
     let mut source = match Source::indexed(root, layout, index, extras.lower_crate_cfg.as_ref()) {
         Ok(source) => source,
         Err(why) => {
-            return Err(targets
-                .iter()
-                .map(|t| refuse(t, "E_MIXIN_SOURCE", why.clone()))
-                .collect());
+            return Err(refuse_source(why));
         }
     };
     let mut refusals = Vec::new();
@@ -1456,10 +1466,7 @@ pub(crate) fn generate_with_layout(
         }
     }
     if let Some(why) = source.stale.take() {
-        return Err(targets
-            .iter()
-            .map(|t| refuse(t, "E_MIXIN_SOURCE", why.clone()))
-            .collect());
+        return Err(refuse_source(why));
     }
     if !refusals.is_empty() {
         return Err(refusals);
@@ -1481,10 +1488,7 @@ pub(crate) fn generate_with_layout(
         let body = match mirror(&mut source, source_crate, tree, bridges, narrowing.as_ref()) {
             Ok(body) => body,
             Err(why) => {
-                return Err(targets
-                    .iter()
-                    .map(|t| refuse(t, "E_MIXIN_SOURCE", why.clone()))
-                    .collect());
+                return Err(refuse_source(why));
             }
         };
         let bridge_module = (!bridges.is_empty()).then(|| {
@@ -1510,10 +1514,7 @@ pub(crate) fn generate_with_layout(
     }
     // A mirror's module read from a file that is not the build's.
     if let Some(why) = source.stale.take() {
-        return Err(targets
-            .iter()
-            .map(|t| refuse(t, "E_MIXIN_SOURCE", why.clone()))
-            .collect());
+        return Err(refuse_source(why));
     }
     Ok(PatchCrate {
         libs,
@@ -2543,79 +2544,6 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
-
-    #[test]
-    fn indexed_lower_module_and_bridge_use_the_lower_patch_crate() {
-        use crate::functions::{CrateModules, FunctionIndex, ModuleFile, sha256};
-
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let marker = root.join(crate::source::MARKER);
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(marker, "split\n").unwrap();
-
-        let module_file = "crates/sunrise-mod-render/src/render.rs";
-        let write = |path: &str, text: &str| {
-            let file = root.join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-            vec![ModuleFile {
-                path: path.into(),
-                cfg: Vec::new(),
-                sha256: sha256(text.as_bytes()),
-                include_cfg: None,
-            }]
-        };
-        let index = FunctionIndex {
-            crates: BTreeMap::from([(
-                "sunrise_mod_render".into(),
-                CrateModules {
-                    library: "mod_render".into(),
-                    modules: BTreeMap::from([
-                        (
-                            "sunrise_mod_render".into(),
-                            write("crates/sunrise-mod-render/src/lib.rs", "pub mod render;\n"),
-                        ),
-                        (
-                            "sunrise_mod_render::render".into(),
-                            write(module_file, "pub struct Frame { pub count: u32 }\n"),
-                        ),
-                    ]),
-                },
-            )]),
-            ..FunctionIndex::default()
-        };
-        let extras = Extras {
-            modules: vec![SupportModule {
-                id: "support".into(),
-                file: module_file.into(),
-                name: "test_support".into(),
-                text: "pub fn helper() {}".into(),
-                public: false,
-            }],
-            bridges: vec![Bridge {
-                id: "count".into(),
-                method: "frame_count".into(),
-                kind: "GET_MUT".into(),
-                target: "sunrise_mod_render::render::Frame".into(),
-                member: Some("count".into()),
-            }],
-            ..Extras::default()
-        };
-
-        let generated = generate(root, "sunrise_patch", &[], &extras, &index).unwrap();
-        let [(name, body)] = generated.libs.as_slice() else {
-            panic!("expected one patch crate");
-        };
-        assert_eq!(
-            generated.owners.get(name).map(String::as_str),
-            Some("sunrise_mod_render")
-        );
-        let tokens = body.replace(char::is_whitespace, "");
-        assert!(tokens.contains("pubuse::mod_render::render::Frame;"));
-        assert!(tokens.contains("modtest_support{pubfnhelper()"));
-        assert!(tokens.contains("pubusecrate::render::__Fnr_Bridge_frame_count;"));
     }
 
     const AUTOSAVE_INTERVAL: &str = "sunrise_gameplay::game::server_side::autosave_server::crate::game::ServerGame<'_>::next_autosave_interval";

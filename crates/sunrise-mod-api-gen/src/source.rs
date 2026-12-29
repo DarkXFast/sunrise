@@ -151,6 +151,10 @@ impl SourceLayout {
                 )),
             },
             Err(error) if allow_legacy_layout && error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!(
+                    "warning: source_layout_marker=missing path={} layout=legacy: the SDK records no runtime role and its source has no marker",
+                    path.display()
+                );
                 Ok(LEGACY_LAYOUT)
             }
             Err(error) => Err(format!("{}: {error}", path.display())),
