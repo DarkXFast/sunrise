@@ -350,7 +350,7 @@ fn resolve_pipeline_slot(
 
 #[cfg(feature = "client")]
 impl GameWorldDrawContext<'_, '_> {
-    pub(super) fn pipeline_slot(
+    pub(in crate::game) fn pipeline_slot(
         &self,
         pipeline: RenderPipelineRef,
     ) -> Result<u32, PipelineDrawError> {
