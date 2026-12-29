@@ -55,10 +55,12 @@ pub fn split_client_command_registration(
 /// slash before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is
 /// invoked by typing `//set stone` in chat.
 ///
-/// Tokens matching the argument forms `<name:kind>` or `[name:kind]` are arguments. Prefix one
-/// with `=` to register that spelling as a literal: `=<x:word>` registers `<x:word>`. Ordinary
-/// literals such as `=help` keep their spelling. To register a literal beginning with `=` that
-/// would otherwise be an argument, add another `=`: `==<x:word>` registers `=<x:word>`.
+/// Tokens that start with `<` or `[` are arguments, `<name:kind>` or `[name:kind]`; any other
+/// spelling of one, such as `<foo` or `[foo]`, refuses the usage with the reason in the log. To
+/// register a literal that starts with `<` or `[`, put `=` before it: `=<foo` registers `<foo`
+/// and `=<x:word>` registers `<x:word>`. When a token is one or more `=` followed by `<` or `[`,
+/// exactly one `=` is dropped, so `==<foo` registers `=<foo`. Every other token that starts with
+/// `=`, such as `=help`, keeps its spelling.
 ///
 /// A usage is words followed by arguments `<name:kind>`, with optional arguments
 /// last in brackets `[name:kind]`:

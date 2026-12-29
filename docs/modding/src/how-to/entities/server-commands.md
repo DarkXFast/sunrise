@@ -69,10 +69,12 @@ case, punctuation, non-ASCII characters, and slashes. Parsing is case-sensitive;
 matches case-insensitively and suggests the registered spelling. Chat removes one leading slash
 before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is invoked
 by typing `//set stone` in chat.
-Usage tokens matching `<name:kind>` or `[name:kind]` are arguments. Prefix one with `=` to
-register it as a literal: `=<x:word>` registers `<x:word>`. Ordinary literals such as `=help`
-keep their spelling. To register a literal beginning with `=` that would otherwise be an
-argument, add another `=`: `==<x:word>` registers `=<x:word>`.
+Usage tokens that start with `<` or `[` are arguments, `<name:kind>` or `[name:kind]`; any other
+spelling of one, such as `<foo` or `[foo]`, refuses the usage with the reason in the log. To
+register a literal that starts with `<` or `[`, put `=` before it: `=<foo` registers `<foo` and
+`=<x:word>` registers `<x:word>`. When a token is one or more `=` followed by `<` or `[`, exactly
+one `=` is dropped, so `==<foo` registers `=<foo`. Every other token that starts with `=`, such as
+`=help`, keeps its spelling.
 
 The server parses and checks permissions before resolving arguments or calling the
 executor. Omitted optional arguments are absent, including an omitted optional

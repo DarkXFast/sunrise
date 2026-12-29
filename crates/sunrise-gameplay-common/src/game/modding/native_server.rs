@@ -65,8 +65,9 @@ use sunrise_sim::{
 /// `permissions`).
 pub(in crate::game) const LEVELS: [&str; 5] = ["", "moderators", "gamemasters", "admins", "owners"];
 
-fn argument_usage(word: &str) -> Option<(&str, bool)> {
-    let argument = word
+/// The name, kind and optionality of a `<name:kind>` or `[name:kind]` token.
+fn argument_usage(word: &str) -> Option<(&str, &str, bool)> {
+    let (inner, optional) = word
         .strip_prefix('<')
         .and_then(|w| w.strip_suffix('>'))
         .map(|inner| (inner, false))
@@ -74,8 +75,22 @@ fn argument_usage(word: &str) -> Option<(&str, bool)> {
             word.strip_prefix('[')
                 .and_then(|w| w.strip_suffix(']'))
                 .map(|inner| (inner, true))
-        });
-    argument.filter(|(inner, _)| inner.contains(':'))
+        })?;
+    let (name, kind) = inner.split_once(':')?;
+    (!name.is_empty()).then_some((name, kind, optional))
+}
+
+/// The literal a usage token spells, less one escaping `=`; None for an unescaped `<` or `[` token.
+fn literal_usage(word: &str) -> Option<&str> {
+    let bracketed = |word: &str| word.starts_with(['<', '[']);
+    if bracketed(word) {
+        return None;
+    }
+    Some(
+        word.strip_prefix('=')
+            .filter(|_| bracketed(word.trim_start_matches('=')))
+            .unwrap_or(word),
+    )
 }
 
 /// One parsed word of a usage: its key in the tree and its node, without
@@ -93,25 +108,20 @@ pub(in crate::game) fn usage_nodes(
         if greedy_seen {
             return Err(format!("`{usage}`: a text argument must be last"));
         }
-        let argument = argument_usage(word);
-        let Some((inner, optional)) = argument else {
+        let Some((name, kind, optional)) = argument_usage(word) else {
+            let Some(literal) = literal_usage(word) else {
+                return Err(format!(
+                    "`{usage}`: `{word}` is not `<name:kind>` or `[name:kind]`; write `={word}` for a literal"
+                ));
+            };
             if optional_seen {
                 return Err(format!("`{usage}`: `{word}` follows an optional argument"));
             }
-            // `=` escapes an argument-shaped token. Other literals beginning with `=` keep their
-            // spelling; another leading `=` can be doubled before an argument-shaped token.
-            let literal = word
-                .strip_prefix('=')
-                .filter(|escaped| argument_usage(escaped.trim_start_matches('=')).is_some())
-                .unwrap_or(word);
             if !argument_kinds::command_word(literal) {
                 return Err(format!("`{usage}`: `{word}` is not a command word"));
             }
             out.push((literal.to_owned(), json!({"type": "literal"}), false));
             continue;
-        };
-        let Some((name, kind)) = inner.split_once(':') else {
-            return Err(format!("`{usage}`: `{word}` is not `<name:kind>`"));
         };
         if client
             && matches!(
@@ -2709,19 +2719,7 @@ pub mod tests {
         assert_eq!(levels.keys().collect::<Vec<_>>(), ["/set"]);
         assert_eq!(t["children"]["/set"]["type"], "literal");
         assert_eq!(t["children"]["/set"]["children"]["x"]["type"], "argument");
-        for accepted in [
-            "//x",
-            "/",
-            "/ <x:word>",
-            "a /b",
-            "a /",
-            "<",
-            "[",
-            "<literal",
-            "[literal",
-            "<literal>",
-            "[literal]",
-        ] {
+        for accepted in ["//x", "/", "/ <x:word>", "a /b", "a /"] {
             let (_, levels, problems) = tree(&[mod_api::Command::new(accepted)]);
             assert!(!levels.is_empty(), "{accepted}: {problems:?}");
             assert!(problems.is_empty(), "{accepted}: {problems:?}");
@@ -2740,6 +2738,54 @@ pub mod tests {
                 .executable()
                 .is_err()
         );
+    }
+
+    #[cfg(test)]
+    /// Exactly one `=` is dropped from `=`s before `<` or `[`; other tokens keep their spelling.
+    #[test]
+    fn one_equals_escapes_a_literal_that_starts_with_a_bracket() {
+        for (usage, literal) in [
+            ("=<foo", "<foo"),
+            ("==<foo", "=<foo"),
+            ("===<foo", "==<foo"),
+            ("=[foo", "[foo"),
+            ("==[foo]", "=[foo]"),
+            ("=<foo>", "<foo>"),
+            ("=<", "<"),
+            ("=<x:word>", "<x:word>"),
+            ("==[x:word]", "=[x:word]"),
+            ("=help", "=help"),
+            ("==help", "==help"),
+            ("=", "="),
+            ("==", "=="),
+            ("=a<b", "=a<b"),
+            ("a<b", "a<b"),
+        ] {
+            let (tree, levels, problems) = tree(&[mod_api::Command::new(usage)]);
+            assert!(problems.is_empty(), "{usage}: {problems:?}");
+            assert_eq!(levels.keys().collect::<Vec<_>>(), [literal], "{usage}");
+            assert_eq!(tree["children"][literal]["type"], "literal", "{usage}");
+        }
+    }
+
+    #[cfg(test)]
+    /// An unescaped token that starts with `<` or `[` is an argument or an error, never a literal.
+    #[test]
+    fn an_unescaped_bracket_that_is_no_argument_is_refused() {
+        for word in [
+            "<", "[", "<foo", "[foo", "<foo>", "[foo]", "<x:word", "[x:word", "<x:word]", "<:word>",
+        ] {
+            for usage in [word.to_owned(), format!("a {word}")] {
+                let (_, levels, problems) = tree(&[mod_api::Command::new(&usage)]);
+                assert!(levels.is_empty(), "{usage}: {levels:?}");
+                assert_eq!(
+                    problems,
+                    [format!(
+                        "`{usage}`: `{word}` is not `<name:kind>` or `[name:kind]`; write `={word}` for a literal"
+                    )]
+                );
+            }
+        }
     }
 
     #[cfg(test)]
