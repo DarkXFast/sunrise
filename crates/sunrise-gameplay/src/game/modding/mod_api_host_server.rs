@@ -129,6 +129,14 @@ impl ServerGame<'_> {
         slot: LocalAttachmentSlot,
     ) -> Result<Option<&'a mod_api::Attachments>, mod_api::AttachmentError> {
         match slot {
+            LocalAttachmentSlot::Menu(window, opening) => self
+                .server
+                .lan
+                .as_ref()
+                .ok_or(mod_api::AttachmentError::MissingHolder)?
+                .hub
+                .guests
+                .menu_attachments(window, opening),
             LocalAttachmentSlot::Entity(id) => Ok(self.common.entity_attachments.get(&id)),
             LocalAttachmentSlot::ActingPlayer => Ok(self
                 .server
@@ -269,6 +277,7 @@ impl ServerGame<'_> {
 
 enum LocalAttachmentSlot {
     Entity(u32),
+    Menu(i32, u64),
     ActingPlayer,
     Guest(u32),
     World,
@@ -285,6 +294,12 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<&'a mut mod_api::Attachments, mod_api::AttachmentError> {
         use mod_api::AttachmentError;
         match self.resolve_attachment_slot(lp, holder)? {
+            LocalAttachmentSlot::Menu(window, opening) => self
+                .server
+                .lan
+                .as_mut()
+                .and_then(|host| host.hub.guests.menu_attachments_mut(window, opening))
+                .ok_or(AttachmentError::MissingHolder),
             LocalAttachmentSlot::Entity(id) => {
                 if access == AttachmentAccess::Store {
                     if lp
@@ -403,6 +418,9 @@ impl crate::game::ServerGame<'_> {
                 return Err(AttachmentError::MissingHolder);
             }
             return Ok(LocalAttachmentSlot::Guest(conn));
+        }
+        if let mod_api::Holder::Menu { window, opening } = holder {
+            return Ok(LocalAttachmentSlot::Menu(window, opening));
         }
         Ok(LocalAttachmentSlot::World)
     }
