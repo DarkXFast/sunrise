@@ -1315,10 +1315,11 @@ impl<'a> ItemTest<'a> {
             reader.matchers(v.as_object()?, "").ok()
         });
         matchers.as_ref().is_some_and(|matchers| {
-            // An empty stack has no components.
+            // `ItemStack.getComponents`: an empty stack has none, not even air's own.
             let components = view()
                 .stack
                 .as_ref()
+                .filter(|_| count != 0 && id != "minecraft:air")
                 .map(|stack| w.item_components(stack))
                 .unwrap_or_default();
             matchers.holds(&components, &MatchedWorld(w))
@@ -3114,6 +3115,28 @@ mod tests {
         assert!(!holds(
             serde_json::json!({"predicates": {"dyed_color": {}}})
         ));
+    }
+    /// `ItemStack.getComponents` of an empty stack: an emptied slot matches no component test.
+    #[test]
+    fn an_empty_stack_has_no_components() {
+        let filter = serde_json::json!({"components": {"minecraft:max_stack_size": 64}});
+        let patch = sunrise_core::nbt::parse_snbt(r#"{"minecraft:max_stack_size":64}"#);
+        let patch = patch.unwrap().0;
+        for (id, count, holds) in [
+            ("minecraft:stone", 1, true),
+            ("minecraft:stone", 0, false),
+            ("minecraft:air", 0, false),
+            ("minecraft:air", 1, false),
+        ] {
+            let mut stack = crate::items::ItemStack::new(id, count);
+            (stack.damage, stack.extra) = crate::item_data::decode_components(Some(&patch));
+            let view = ItemView {
+                id: id.into(),
+                count,
+                stack: Some(stack),
+            };
+            assert_eq!(item(&filter, &view, &Flat), holds, "{count} {id}");
+        }
     }
     /// `DamagePredicate`: `durability` is `max_damage` less `damage`.
     #[test]
