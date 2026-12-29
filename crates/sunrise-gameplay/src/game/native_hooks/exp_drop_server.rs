@@ -1,4 +1,5 @@
 use super::*;
+use sunrise_gameplay_common::game::native_hooks::exp_drop::wants_drop_data;
 use sunrise_gameplay_common::game::spill_common::{BlockDropEntity, BlockDrops};
 
 impl crate::game::ServerGame<'_> {
@@ -11,11 +12,7 @@ impl crate::game::ServerGame<'_> {
         block_entity: BlockDropEntity<'_>,
         drops: Vec<ItemStack>,
     ) -> BlockDrops {
-        let breaker = if sunrise_gameplay_common::game::api_values::block_state::block_listens(
-            mod_api::HookId::ExpDrop,
-            state,
-        ) || mod_api::__private::listened(mod_api::HookId::BlockDrops)
-        {
+        let breaker = if wants_drop_data(state) {
             breaker.and_then(|id| self.entity(lp, id))
         } else {
             None
@@ -29,17 +26,19 @@ impl crate::game::ServerGame<'_> {
         })
     }
     /// The block entity at `key` as a player's break finds it before the removal takes it out of
-    /// the world. The saved data is read only when a `block_drops` listener will want it.
+    /// the world. The saved data is read only when a drop or experience hook will want it.
     pub(in crate::game) fn live_block_entity(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         key: (i32, i32, i32),
-        block: &str,
+        state: BlockStateId,
     ) -> Option<LiveBlockEntity> {
         let entity = lp.common.lv.world.block_entities.get(&key)?.clone();
-        let data = (self.native_authoritative()
-            && mod_api::__private::listened(mod_api::HookId::BlockDrops))
-        .then(|| self.saved_block_entity_data(lp, key, &entity, block))
+        let data = (self.native_authoritative() && wants_drop_data(state))
+        .then(|| {
+            let block = &self.common.res.facts().get(state).name;
+            self.saved_block_entity_data(lp, key, &entity, block)
+        })
         .flatten();
         Some((entity, data))
     }
@@ -75,7 +74,7 @@ impl crate::game::ServerGame<'_> {
 }
 
 /// A player's break, before the removal: the block entity (for what the drops copy from it),
-/// and for the `block_drops` event its saved data with the `CustomName`, which the removal
+/// and for the drop and experience hooks its saved data with the `CustomName`, which the removal
 /// clears from the level.
 pub(in crate::game) type LiveBlockEntity =
     (sunrise_level::containers::BlockEntity, Option<Compound>);

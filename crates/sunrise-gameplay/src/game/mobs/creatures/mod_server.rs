@@ -3410,7 +3410,7 @@ impl crate::game::ServerGame<'_> {
                         // Level.destroyBlock binds its original subject before the roll.
                         // A writable loot listener can replace it before BlockDrops runs.
                         let data = if self.native_authoritative()
-                            && mod_api::__private::listened(mod_api::HookId::BlockDrops)
+                            && sunrise_gameplay_common::game::native_hooks::exp_drop::wants_drop_data(old)
                         {
                             match lp.common.lv.world.block_entities.get(&key) {
                                 Some(row)

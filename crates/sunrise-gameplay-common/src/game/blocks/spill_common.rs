@@ -307,6 +307,15 @@ impl<'a> BlockDropEntity<'a> {
             data.map_or(Self::None, Self::Saved)
         }
     }
+
+    /// The saved data a drop or experience hook is lent: only when it gets no resident handle.
+    pub fn lent_data(self, resident: bool) -> Option<&'a Compound> {
+        match self {
+            Self::Saved(data) => Some(data),
+            Self::Resident(_, data) if !resident => data,
+            Self::None | Self::Resident(..) => None,
+        }
+    }
 }
 
 /// What a broken block spawns (`GameLevel::block_dropped`).
@@ -1039,7 +1048,7 @@ impl GameLevel<'_> {
             self.pending
                 .record_saved(at, &tag, state, &self.world.item_catalog);
             if self.native_authoritative
-                && mod_api::__private::listened(mod_api::HookId::BlockDrops)
+                && crate::game::native_hooks::exp_drop::wants_drop_data(state)
             {
                 packed_block_entity_payload(tag)
             } else {
@@ -1218,11 +1227,7 @@ impl GameLevel<'_> {
             });
             let (block_entity_ref, breaker_entity) =
                 self.drop_event_refs(pos, breaker, block_entity);
-            let block_entity_data = match block_entity {
-                BlockDropEntity::Saved(data) => Some(data),
-                BlockDropEntity::Resident(_, data) if block_entity_ref.is_none() => data,
-                BlockDropEntity::None | BlockDropEntity::Resident(..) => None,
-            };
+            let block_entity_data = block_entity.lent_data(block_entity_ref.is_some());
             let project_tool = |metadata| {
                 tool.and_then(|stack| crate::game::api_values::project_stack(stack, metadata).ok())
             };

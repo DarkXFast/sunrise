@@ -6,6 +6,13 @@ impl GameLevel<'_> {
     }
 }
 
+/// Whether a break of `state` lends its block entity's saved data: a `block_drops` listener, or a
+/// part of the block that answers `exp_drop`.
+pub fn wants_drop_data(state: BlockStateId) -> bool {
+    mod_api::__private::listened(mod_api::HookId::BlockDrops)
+        || crate::game::api_values::block_state::block_listens(mod_api::HookId::ExpDrop, state)
+}
+
 impl GameLevel<'_> {
     /// Whether `state`'s block has an authoritative `exp_drop` part subscription without dispatching.
     pub fn part_break_experience_listens(&self, state: BlockStateId) -> bool {
@@ -26,13 +33,16 @@ impl GameLevel<'_> {
         if !self.part_break_experience_listens(state) {
             return None;
         }
-        let (block_entity, breaker) = self.drop_event_refs(pos, breaker, block_entity);
+        let source = block_entity;
+        let (block_entity, breaker) = self.drop_event_refs(pos, breaker, source);
+        let block_entity_data = source.lent_data(block_entity.is_some());
         let mut experience = None;
         self.native_exp_drop(super::fire::ExpDropCall {
             dimension: self.dimension,
             pos,
             state,
             block_entity,
+            block_entity_data,
             breaker,
             tool,
             random,

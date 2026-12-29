@@ -159,7 +159,7 @@ fn a_player_break_samples_after_item_positions_and_skips_aborted_breaks() {
                 game.options.dedicated = Some(Vec::new());
                 let mut body = PlayerMotion::new(game.motion, Vec3::new(1.5, 64.0, 2.5));
                 body.ground.on_ground = true;
-                lp.common.pl.player.set_live(body);
+                game.hold_console_body(lp, Box::new(body));
                 lp.common.pl.creative = false;
                 lp.common
                     .lv

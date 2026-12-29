@@ -259,7 +259,7 @@ impl crate::game::ServerGame<'_> {
         let key = (pos[0], pos[1], pos[2]);
         self.unpack_loot(lp, container_loot_level::LootTarget::Block(key), None);
         let live = (!lp.common.pl.creative)
-            .then(|| self.live_block_entity(lp, key, &facts.name))
+            .then(|| self.live_block_entity(lp, key, state))
             .flatten();
         let mut saved_data = None;
         // Mod data is encoded only if the removed block goes on to roll loot.
@@ -291,7 +291,9 @@ impl crate::game::ServerGame<'_> {
                     // Pots and other saved-only entities have no resident object, but
                     // this is still the original entity the break is about to remove.
                     if self.native_authoritative()
-                        && mod_api::__private::listened(mod_api::HookId::BlockDrops)
+                        && sunrise_gameplay_common::game::native_hooks::exp_drop::wants_drop_data(
+                            state,
+                        )
                     {
                         saved_data = spill_common::packed_block_entity_payload(tag);
                     }
