@@ -851,23 +851,29 @@ impl crate::game::ServerGame<'_> {
                         ResolvedDamageSourceNote::None
                     }
                     DamageSourceNoteKind::Cause { target: t, living } => {
-                        let id = self.network_entity_id(lp, t).unwrap_or(0) as u32;
                         let name = self.target_name(lp, t);
-                        let item = match t {
-                            Target::Player => self.main_hand_custom_name(lp),
-                            Target::Guest(conn) => {
-                                self.player_main_hand_custom_name(lp, Some(conn))
+                        if let Some(id) = self.network_entity_id(lp, t) {
+                            let item = match t {
+                                Target::Player => self.main_hand_custom_name(lp),
+                                Target::Guest(conn) => {
+                                    self.player_main_hand_custom_name(lp, Some(conn))
+                                }
+                                Target::Stand(stand_id) => {
+                                    self.stand_main_hand_custom_name(lp, stand_id)
+                                }
+                                _ => None,
+                            };
+                            ResolvedDamageSourceNote::Cause {
+                                id: id as u32,
+                                name,
+                                item,
+                                living,
                             }
-                            Target::Stand(stand_id) => {
-                                self.stand_main_hand_custom_name(lp, stand_id)
-                            }
-                            _ => None,
-                        };
-                        ResolvedDamageSourceNote::Cause {
-                            id,
-                            name,
-                            item,
-                            living,
+                        } else {
+                            log::warn!(
+                                "Sunrise: /damage: {t:?} has no entity id; the death message names it, without kill credit"
+                            );
+                            ResolvedDamageSourceNote::Direct(name)
                         }
                     }
                     DamageSourceNoteKind::Direct(t) => {
