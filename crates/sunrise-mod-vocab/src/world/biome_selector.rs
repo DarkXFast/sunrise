@@ -85,6 +85,7 @@ impl BiomeCategory {
 /// And[Category(Overworld), Tag(c:is_cold), Not(Category(Ocean))]
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BiomeSelector {
     /// Matches every biome.
     All,
