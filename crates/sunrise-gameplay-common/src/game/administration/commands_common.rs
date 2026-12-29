@@ -838,8 +838,10 @@ pub trait CommandsCommonGameExt2<'__sg>: crate::game::SideGame<'__sg> {
             Target::Fangs(id) => key(id)
                 .filter(|&key| bodies.fangs.contains(key))
                 .and_then(|key| self.side_entity_base(lp, key))
-                .map_or([0.0; 2], |base| [base.yaw, saved_rotation(id)[1]]),
-            Target::Cloud(id) => saved_rotation(id),
+                .map_or([0.0; 2], |base| [base.yaw, base.pitch]),
+            Target::Cloud(id) => key(id)
+                .and_then(|key| self.side_entity_base(lp, key))
+                .map_or([0.0; 2], |base| [base.yaw, base.pitch]),
             Target::Cushion(id) => key(id)
                 .and_then(|key| bodies.cushions.get(key))
                 .map_or([0.0; 2], |a| [a.yaw, saved_rotation(id)[1]]),
@@ -1121,6 +1123,21 @@ pub trait CommandsCommonGameExt2<'__sg>: crate::game::SideGame<'__sg> {
                 Text::translate("entity.minecraft.falling_block_type", &[block])
             }
             Target::Bolt(id) => self.bolt_plain_name(lp, id),
+            // It keeps its saved compound with itself.
+            Target::Spawner(id) => key(id)
+                .and_then(|key| {
+                    bodies
+                        .ominous_spawners
+                        .get(key)?
+                        .raw
+                        .as_ref()?
+                        .get("CustomName")
+                })
+                .and_then(sunrise_sim::entity_nbt::decode_custom_name_text)
+                .map_or_else(
+                    || Text::translate("entity.minecraft.ominous_item_spawner", &[]),
+                    |name| sunrise_game_data::scoreboard::remove_click_events(&name),
+                ),
             // A general row keeps its name on the row, not in a saved compound.
             Target::General(id) => {
                 match key(id)

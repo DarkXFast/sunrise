@@ -361,7 +361,6 @@ impl crate::game::ServerGame<'_> {
                     });
                     self.write_back_mob(lp, key, Some(&synced));
                 }
-                self.merge_portal_cooldown(lp, id, &tag);
                 if unresolved {
                     self.close_opaque_merchant(lp, id);
                 }
@@ -469,7 +468,6 @@ impl crate::game::ServerGame<'_> {
                         base.flags.set(BaseFlags::NO_PHYSICS, no_physics);
                     });
                 }
-                self.merge_portal_cooldown(lp, id, &tag);
             }
             Target::Frame(id) => {
                 let mut new = entity_nbt::item_frame_from_nbt(&tag).ok_or_else(stale)?;
@@ -664,16 +662,6 @@ impl crate::game::ServerGame<'_> {
                     base.fire_ticks = entity_nbt::fire_ticks_from_nbt(&tag);
                     base.flags.set(BaseFlags::ON_GROUND, new.ground.on_ground);
                 });
-                // Entity.load reads portalCooldown and leaves the portal
-                // process as it is.
-                if let Some(portal) = lp.lv.portal_states.entities.get_mut(&id) {
-                    portal.cooldown = match tag.get("PortalCooldown") {
-                        Some(Tag::Int(cooldown)) => *cooldown,
-                        _ => 0,
-                    };
-                } else {
-                    self.restore_portal_cooldown(lp, id, &tag);
-                }
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Trident(id) => {
@@ -1098,6 +1086,7 @@ impl crate::game::ServerGame<'_> {
         self.with_live_tags(lp, t, |live| live.reload_in_place(nbt_tags));
         // `Entity.load`'s setters (`setItem`, `setRadius`, `setVariant`, ...) publish what they read.
         if let Some(key) = super::target_id(t).and_then(|id| entity_key(lp, id)) {
+            self.load_live_portal_cooldown(lp, key, &tag);
             if !matches!(
                 t,
                 Target::Mob(_)
@@ -1222,27 +1211,23 @@ impl crate::game::ServerGame<'_> {
             Target::Item(id) => {
                 let key = entity_key(lp, id)?;
                 let e = lp.common.lv.bodies.items.get(key)?;
-                let mut tag = entity_nbt::item_entity_to_nbt(
+                entity_nbt::item_entity_to_nbt(
                     e,
                     lp.common.lv.store.base(key)?,
                     lp.common.lv.store.raw(key),
                     self.items(),
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                )
             }
             Target::Stand(id) => {
                 let key = entity_key(lp, id)?;
                 let a = lp.common.lv.bodies.armor_stands.get(key)?;
-                let mut tag = entity_nbt::armor_stand_tag(
+                entity_nbt::armor_stand_tag(
                     a,
                     lp.common.lv.store.base(key)?,
                     lp.common.lv.store.raw(key),
                     self.common.res.items(),
                     include_id,
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                )
             }
             Target::Frame(id) => {
                 let uuid = self.uuid_for(lp, id);
@@ -1273,7 +1258,6 @@ impl crate::game::ServerGame<'_> {
                 self.put_passengers(lp, &mut tag, id);
                 // AbstractBoat.addAdditionalSaveData: the live or pending leash.
                 self.write_boat_leash(lp, &mut tag, key);
-                self.save_portal_cooldown(lp, id, &mut tag);
                 tag
             }
             Target::Cart(id) => {
@@ -1288,7 +1272,6 @@ impl crate::game::ServerGame<'_> {
                     self.common.res.items(),
                 );
                 self.put_passengers(lp, &mut tag, id);
-                self.save_portal_cooldown(lp, id, &mut tag);
                 tag
             }
             Target::Fangs(id) => {
@@ -1306,14 +1289,12 @@ impl crate::game::ServerGame<'_> {
                     lp.common.lv.bodies.orbs.get(key)?,
                     lp.common.lv.store.base(key)?,
                 );
-                // Entity.saveWithoutId: the live fire, air and portal cooldown.
-                let mut tag = crate::game::persist::with_raw_over(
+                // Entity.saveWithoutId: the live fire and air.
+                crate::game::persist::with_raw_over(
                     tag,
                     lp.common.lv.store.raw(key),
                     crate::game::persist::ORB_LIVE,
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                )
             }
             Target::Projectile(id) => {
                 // A homing bullet's `Target` is the entity's, not the raw
@@ -1353,23 +1334,14 @@ impl crate::game::ServerGame<'_> {
                     .owner_ref
                     .map(|owner| sunrise_sim::store::base::u128_to_uuid(owner.uuid()))
                     .or(owner);
-                let mut tag = entity_nbt::arrow_to_nbt(
-                    p,
-                    base,
-                    owner,
-                    in_block,
-                    raw,
-                    self.common.res.items(),
-                )
-                .or_else(|| {
-                    entity_nbt::fireball_to_nbt(p, base, owner, raw, self.common.res.items())
-                })
-                .or_else(|| {
-                    entity_nbt::throwable_to_nbt(p, base, owner, raw, self.common.res.items())
-                })
-                .or_else(|| entity_nbt::spit_or_bullet_to_nbt(p, base, owner, target, raw))?;
-                self.save_projectile_portal_cooldown(lp, id, p, &mut tag);
-                tag
+                entity_nbt::arrow_to_nbt(p, base, owner, in_block, raw, self.common.res.items())
+                    .or_else(|| {
+                        entity_nbt::fireball_to_nbt(p, base, owner, raw, self.common.res.items())
+                    })
+                    .or_else(|| {
+                        entity_nbt::throwable_to_nbt(p, base, owner, raw, self.common.res.items())
+                    })
+                    .or_else(|| entity_nbt::spit_or_bullet_to_nbt(p, base, owner, target, raw))?
             }
             Target::Crystal(id) => {
                 let c = lp.common.lv.bodies.crystals.get(entity_key(lp, id)?)?;
@@ -1466,7 +1438,9 @@ impl crate::game::ServerGame<'_> {
                 let uuid = self.uuid_for(lp, id);
                 let key = entity_key(lp, id)?;
                 let cloud = lp.common.lv.bodies.clouds.get(key)?;
-                area_effect_cloud_to_nbt(cloud, uuid, lp.common.lv.store.raw(key))
+                let mut tag = area_effect_cloud_to_nbt(cloud, uuid, lp.common.lv.store.raw(key));
+                crate::game::persist::write_live_pose(lp.common.lv.store.base(key)?, &mut tag);
+                tag
             }
             Target::Trident(id) => {
                 let uuid = self.uuid_for(lp, id);
@@ -1485,7 +1459,7 @@ impl crate::game::ServerGame<'_> {
                 let key = entity_key(lp, id)?;
                 let s = lp.common.lv.bodies.ominous_spawners.get(key)?;
                 let base = lp.common.lv.store.base(key)?;
-                entity_nbt::ominous_item_spawner_to_nbt(
+                let mut tag = entity_nbt::ominous_item_spawner_to_nbt(
                     &s.item,
                     base.position(),
                     s.spawn_item_after,
@@ -1493,7 +1467,9 @@ impl crate::game::ServerGame<'_> {
                     s.uuid,
                     s.raw.as_deref(),
                     self.common.res.items(),
-                )
+                );
+                crate::game::persist::write_live_pose(base, &mut tag);
+                tag
             }
             Target::Bolt(id) => {
                 let key =
@@ -1565,6 +1541,9 @@ impl crate::game::ServerGame<'_> {
             | Target::Eye(id) => Some(id),
         } {
             self.put_passengers(lp, &mut tag, id);
+        }
+        if let Some(key) = super::target_id(t).and_then(|id| entity_key(lp, id)) {
+            self.save_live_portal_cooldown(lp, key, &mut tag);
         }
         // `Entity.saveWithoutId` writes `Tags` from the live set, only when nonempty.
         if let Tag::Compound(c) = &mut tag {
