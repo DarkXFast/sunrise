@@ -641,9 +641,13 @@ fn accepted_overlays(meta: &serde_json::Value, pack: &str) -> bool {
 pub fn feature_packs(resources: &Path) -> Vec<DataPack> {
     discover_feature_packs(resources).unwrap_or_else(IncompleteDiscovery::warn_and_take_packs)
 }
+/// The folder of `resources` holding the feature packs.
+fn feature_folder(resources: &Path) -> PathBuf {
+    resources.join("data").join("minecraft").join("datapacks")
+}
 /// [`feature_packs`], with what could not be read.
 fn discover_feature_packs(resources: &Path) -> Result<Vec<DataPack>, IncompleteDiscovery> {
-    let folder = resources.join("data").join("minecraft").join("datapacks");
+    let folder = feature_folder(resources);
     let mut errors = Vec::new();
     let mut packs = Vec::new();
     for path in selection::entries(&folder, &mut errors) {
@@ -935,18 +939,6 @@ pub fn for_recreate(world: &Path) -> (Option<PathBuf>, Vec<String>) {
         }
     });
     (dir, selected)
-}
-/// The body of `<world>/datapacks.json` for `enabled`, a selection out of the whole repository
-/// `available`: every other available pack is disabled (`MinecraftServer.getSelectedPacks`), so
-/// a pack that is gone leaves the saved lists.
-pub fn selection_json<'a>(
-    available: impl Iterator<Item = &'a str>,
-    enabled: &[String],
-    vanilla_disabled: bool,
-) -> String {
-    let SavedSelection { enabled, disabled } =
-        SavedSelection::of(available, enabled, vanilla_disabled);
-    serde_json::json!({ "enabled": enabled, "disabled": disabled }).to_string()
 }
 /// A file, or a folder and everything in it.
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
@@ -3163,9 +3155,12 @@ mod tests {
         std::fs::remove_dir_all(world.join("datapacks").join("gone")).unwrap();
         let packs = discover(&world);
         let enabled = enabled_ids(&world, &packs, &[]);
-        let saved = selection_json(packs.iter().map(|p| p.id.as_str()), &enabled, false);
-        assert_eq!(saved, r#"{"disabled":["file/kept"],"enabled":[]}"#);
-        std::fs::write(world.join("datapacks.json"), saved).unwrap();
+        let mut saved = SavedSelection::read(&world).unwrap();
+        saved.prune_missing(&packs, &world, &world, &[]);
+        let saved = saved.merged(packs.iter().map(|p| p.id.as_str()), &enabled, false);
+        assert_eq!(saved.disabled, ["file/kept"]);
+        assert!(saved.enabled.is_empty());
+        std::fs::write(world.join("datapacks.json"), saved.to_json()).unwrap();
         add("gone");
         let selected = enabled_ids(&world, &discover(&world), &[]);
         std::fs::remove_dir_all(world).unwrap();

@@ -149,25 +149,91 @@ impl SavedSelection {
             Self::default()
         })
     }
-    /// `enabled` out of the repository `available`: every other available pack is disabled
-    /// (`MinecraftServer.getSelectedPacks`), so a pack that is gone leaves the lists.
-    pub fn of<'a>(
+    /// Drops the ids whose source was listed and holds no entry of that name. An id that is there
+    /// but cannot be loaded now is logged and kept, invalid metadata included: vanilla forgets
+    /// that one, and a pack caught half-written would come back enabled.
+    pub fn prune_missing(
+        &mut self,
+        available: &[DataPack],
+        world: &Path,
+        resources: &Path,
+        errors: &[PackSelectionError],
+    ) {
+        let world_folder = world.join("datapacks");
+        let feature_folder = super::feature_folder(resources);
+        let keep = |id: &String| {
+            if id == "vanilla" || available.iter().any(|pack| &pack.id == id) {
+                return true;
+            }
+            let (folder, name) = match id.strip_prefix("file/") {
+                Some(name) => (&world_folder, name),
+                None => (&feature_folder, id.as_str()),
+            };
+            let listed = !errors.iter().any(
+                |error| matches!(error, PackSelectionError::Discover { path, .. } if path == folder),
+            );
+            let entry = folder.join(name);
+            let gone = std::fs::symlink_metadata(&entry)
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+            if listed && gone {
+                log::warn!("Sunrise: missing data pack {id}");
+                return false;
+            }
+            log::warn!(
+                "Sunrise: data pack {id} at {} cannot be loaded now; its saved selection is kept",
+                entry.display()
+            );
+            true
+        };
+        self.enabled.retain(keep);
+        self.disabled.retain(keep);
+    }
+    /// The selection to save for `enabled` out of the repository `available`: every other
+    /// available pack is disabled (`MinecraftServer.getSelectedPacks`), and the other ids of
+    /// `self` keep their list and their place in it.
+    pub fn merged<'a>(
+        &self,
         available: impl Iterator<Item = &'a str>,
         enabled: &[String],
         vanilla_disabled: bool,
     ) -> Self {
+        let mut on = enabled.to_vec();
+        weave(&mut on, &self.enabled, |id| id != "vanilla");
+        let mut off: Vec<String> = available
+            .filter(|id| !on.iter().any(|on| on == id))
+            .map(str::to_owned)
+            .collect();
+        weave(&mut off, &self.disabled, |id| {
+            id != "vanilla" && !on.iter().any(|on| on == id)
+        });
+        off.extend(vanilla_disabled.then(|| "vanilla".to_owned()));
         Self {
-            enabled: enabled.to_vec(),
-            disabled: available
-                .filter(|id| !enabled.iter().any(|on| on == id))
-                .chain(vanilla_disabled.then_some("vanilla"))
-                .map(str::to_owned)
-                .collect(),
+            enabled: on,
+            disabled: off,
         }
+    }
+    /// The body of `<world>/datapacks.json`.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "enabled": self.enabled, "disabled": self.disabled }).to_string()
     }
     /// Whether the built-in `vanilla` pack is off (`DataPackConfig` keeps it in `Disabled`).
     pub fn vanilla_disabled(&self) -> bool {
         self.disabled.iter().any(|id| id == "vanilla")
+    }
+}
+/// Inserts the ids of `saved` that `keep` accepts and `list` lacks, each after the closest id
+/// before it in `saved` that `list` holds.
+fn weave(list: &mut Vec<String>, saved: &[String], keep: impl Fn(&str) -> bool) {
+    for (i, id) in saved.iter().enumerate() {
+        if list.contains(id) || !keep(id) {
+            continue;
+        }
+        let at = saved[..i]
+            .iter()
+            .rev()
+            .find_map(|before| list.iter().position(|id| id == before))
+            .map_or(0, |before| before + 1);
+        list.insert(at, id.clone());
     }
 }
 
@@ -215,5 +281,21 @@ mod tests {
             ));
         }
         assert!(partial.unwrap().vanilla_disabled());
+    }
+
+    #[test]
+    fn a_kept_id_stays_in_its_list_and_place() {
+        let ids = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() };
+        let saved = SavedSelection {
+            enabled: ids(&["vanilla", "file/a", "file/broken", "file/b"]),
+            disabled: ids(&["file/c", "file/half-written"]),
+        };
+        let available = ["file/a", "file/b", "file/c"];
+        let merged = saved.merged(available.into_iter(), &ids(&["file/a", "file/c"]), true);
+        assert_eq!(
+            merged.enabled,
+            ["file/a", "file/broken", "file/b", "file/c"].map(String::from)[..]
+        );
+        assert_eq!(merged.disabled, ["file/half-written", "vanilla"]);
     }
 }
