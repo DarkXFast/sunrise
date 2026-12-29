@@ -12,6 +12,10 @@ use sunrise_gameplay_common::game::side_ops::world::SideOps as _;
 #[path = "other_dimension_tests.rs"]
 mod other_dimension_tests;
 
+#[cfg(test)]
+#[path = "selector_box_tests.rs"]
+mod selector_box_tests;
+
 impl crate::game::ServerGame<'_> {
     /// `ExecuteCommand.isChunkLoaded`: an entity-ticking loading status and
     /// completed entity loading, rather than merely a retained lit column.
