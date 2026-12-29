@@ -880,15 +880,16 @@ impl crate::game::ServerGame<'_> {
             } else {
                 "minecraft:context_float_provider"
             };
-            let (_, provider) = self.provider_arg(ctx, registry)?;
+            let argument = self.provider_arg(ctx, registry)?;
+            let provider = argument.provider();
             if integer {
                 // ContextIntProvider.getInt: an ArithmeticException reads as 0.
-                let value = self.provider_int(lp, &provider, &compute).unwrap_or(0);
+                let value = self.provider_int(lp, provider, &compute).unwrap_or(0);
                 vec![Tag::Int(value)]
             } else {
                 // ContextFloatProvider.getFloat: a failure or a non-finite
                 // value reads as 0.
-                let value = self.provider_float(lp, &provider, &compute).unwrap_or(0.0);
+                let value = self.provider_float(lp, provider, &compute).unwrap_or(0.0);
                 let value = if value.is_finite() { value } else { 0.0 };
                 vec![Tag::Float(value.to_bits())]
             }
