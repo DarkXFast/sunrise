@@ -1537,7 +1537,10 @@ fn a_spectators_mod_menu_draws_the_recipe_book_button() {
                     let category = mod_api::RecipeBookCategory {
                         id: "bound:all".into(),
                         recipe_type: "bound:recipe".into(),
-                        icon: "minecraft:stone".into(),
+                        icon: mod_api::ItemStack::of(
+                            mod_api::__private::item_key("minecraft:stone")
+                                .expect("stone is registered"),
+                        ),
                         secondary_icon: None,
                         target_menu: "bound:menu".into(),
                         book: book.clone(),
