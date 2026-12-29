@@ -123,7 +123,7 @@ pub(in crate::game) fn preload_launch_world(
                 .unwrap_or_else(|incomplete| incomplete.packs);
             let saved = sunrise_level::datapack::SavedSelection::read_or_warn(&world_root);
             let vanilla_disabled = saved.vanilla_disabled();
-            let enabled = sunrise_level::datapack::world_selection(
+            let enabled = sunrise_level::datapack::select_enabled(
                 &saved,
                 &packs,
                 enabled_features,

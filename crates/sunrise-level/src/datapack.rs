@@ -460,28 +460,41 @@ impl DataPacks {
             .map(|(&index, resource)| (self.layers[index].0.as_str(), resource))
             .collect()
     }
+    /// The tag file `id` that clears the prepared copy down to the built-in convention entries,
+    /// which sit below every pack.
+    fn built_in_tag(id: &Identifier) -> crate::resource_source::Resource {
+        let path = id.path();
+        let name = path.strip_prefix("tags/").unwrap_or(path);
+        let name = name.strip_suffix(".json").unwrap_or(name);
+        let entries = name.match_indices('/').find_map(|(at, _)| {
+            let tag = format!("{}:{}", id.namespace(), &name[at + 1..]);
+            sunrise_world::tag_layers::convention::json_entries(&name[..at])
+                .iter()
+                .find(|(id, _)| *id == tag)
+        });
+        let mut file = entries.map_or_else(
+            || serde_json::json!({ "values": [] }),
+            |(_, json)| {
+                serde_json::from_str(json).expect("built-in convention tag JSON must parse")
+            },
+        );
+        file["replace"] = true.into();
+        crate::resource_source::Resource::bytes(file.to_string().into_bytes())
+    }
+
     /// Table loaders already start with prepared vanilla data. Drop shadowed
     /// files, but replay a conflicting tag stack in full, clearing that
     /// prepared copy first so a lower replace cannot erase vanilla entries.
     /// A tag that hides vanilla's by a `filter` clears the prepared copy too.
     fn table_stack(&self, id: &Identifier) -> Vec<(&str, crate::resource_source::Resource)> {
         let mut stack = self.stack(id);
-        let tag = id.path().starts_with("tags/");
         let vanilla = stack.iter().position(|(layer, _)| *layer == VANILLA);
         let clear = match vanilla {
             Some(index) => index > 0,
             None => !self.hidden.is_empty() && self.hidden.contains(&Self::name(id)),
         };
-        if tag && clear {
-            stack.insert(
-                0,
-                (
-                    VANILLA,
-                    crate::resource_source::Resource::bytes(
-                        br#"{"replace":true,"values":[]}"#.to_vec(),
-                    ),
-                ),
-            );
+        if clear && id.path().starts_with("tags/") {
+            stack.insert(0, (VANILLA, Self::built_in_tag(id)));
         } else if let Some(index) = vanilla {
             stack.drain(..=index);
         }
@@ -969,7 +982,7 @@ pub fn for_recreate(world: &Path) -> (Option<PathBuf>, Vec<String>) {
     // it asks for (`for_recreate`'s selection only seeds the new world's
     // `datapacks.json`).
     let saved = SavedSelection::read_or_warn(world);
-    let selected = world_selection(&saved, &packs, &[], saved.vanilla_disabled());
+    let selected = select_enabled(&saved, &packs, &[], saved.vanilla_disabled());
     if packs.is_empty() {
         return (None, selected);
     }
@@ -1692,26 +1705,21 @@ fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
 /// features the world enables is forced on however the world's selection
 /// feels about it (`MinecraftServer.enableForcedFeaturePacks`).
 ///
-/// A selection that cannot be read is logged and counts as none: a caller that saves the
-/// selection reads it with [`SavedSelection::read`] and calls [`select_enabled`].
+/// The built-in `vanilla` is left out. A selection that cannot be read is logged and counts as
+/// none: a caller that saves the selection reads it with [`SavedSelection::read`] and calls
+/// [`select_enabled`].
 pub fn enabled_ids(world: &Path, packs: &[DataPack], enabled_features: &[String]) -> Vec<String> {
     select_enabled(
         &SavedSelection::read_or_warn(world),
         packs,
         enabled_features,
+        true,
     )
 }
-/// [`enabled_ids`] over the selection `saved`.
-pub fn select_enabled(
-    saved: &SavedSelection,
-    packs: &[DataPack],
-    enabled_features: &[String],
-) -> Vec<String> {
-    world_selection(saved, packs, enabled_features, true)
-}
 
-/// Full repository order over the selection `saved`, including the built-in pack when available.
-pub fn world_selection(
+/// The full repository order of the selection `saved`, lowest priority first, with the built-in
+/// `vanilla` at its saved place unless `vanilla_disabled`.
+pub fn select_enabled(
     saved: &SavedSelection,
     packs: &[DataPack],
     enabled_features: &[String],
@@ -2011,20 +2019,37 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_below_vanilla_keeps_the_built_in_convention_entries() {
+        let tag = "data/c/tags/worldgen/biome/is_aquatic_icy.json";
+        let low = memory_pack("file/a", &[(tag, r#"{"values":["test:a"]}"#)]);
+        let vanilla = memory_pack("vanilla", &[(tag, r#"{"values":["test:base"]}"#)]);
+        let store = DataStore::load(&DataPacks::new(&[&low, &vanilla]));
+        let first: serde_json::Value =
+            serde_json::from_slice(&store.files["tags/c:worldgen/biome/is_aquatic_icy"][0])
+                .unwrap();
+        assert_eq!(first["replace"], true);
+        let values = first["values"].as_array().unwrap();
+        assert!(values.contains(&"minecraft:frozen_ocean".into()), "{first}");
+    }
+
+    #[test]
     fn saved_selection_prunes_missing_ids_without_moving_vanilla() {
         let root = tempfile::tempdir().unwrap();
         let packs = [memory_pack("file/a", &[]), memory_pack("file/b", &[])];
         let settings = root.path().join("datapacks.json");
-        let select = |text: &str, vanilla_disabled| {
-            fs::write(&settings, text).unwrap();
+        let select = |vanilla_disabled| {
             let saved = SavedSelection::read(root.path()).unwrap();
-            world_selection(&saved, &packs, &[], vanilla_disabled)
+            select_enabled(&saved, &packs, &[], vanilla_disabled)
         };
-        let doubled = r#"{"enabled":["file/b","file/gone","vanilla","file/a","vanilla"]}"#;
-        assert_eq!(select(doubled, false), ["file/b", "vanilla", "file/a"]);
-        let older = r#"{"enabled":["file/b","file/a"]}"#;
-        assert_eq!(select(older, false), ["vanilla", "file/b", "file/a"]);
-        assert_eq!(select(older, true), ["file/b", "file/a"]);
+        fs::write(
+            &settings,
+            r#"{"enabled":["file/b","file/gone","vanilla","file/a","vanilla"]}"#,
+        )
+        .unwrap();
+        assert_eq!(select(false), ["file/b", "vanilla", "file/a"]);
+        fs::write(&settings, r#"{"enabled":["file/b","file/a"]}"#).unwrap();
+        assert_eq!(select(false), ["vanilla", "file/b", "file/a"]);
+        assert_eq!(select(true), ["file/b", "file/a"]);
     }
 
     #[test]

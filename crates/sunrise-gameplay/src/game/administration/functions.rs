@@ -176,7 +176,7 @@ fn world_pack_stack(
     };
     let enabled = match selection {
         PackSelection::Safe => datapack::safe_mode_selection(&packs, enabled_features),
-        _ => datapack::world_selection(&saved, &packs, enabled_features, vanilla_disabled),
+        _ => datapack::select_enabled(&saved, &packs, enabled_features, vanilla_disabled),
     };
     saved.prune_missing(&packs, world_dir, resources, &errors);
     // A pack that is there but was not selected misses its feature flags: it is saved as disabled.
