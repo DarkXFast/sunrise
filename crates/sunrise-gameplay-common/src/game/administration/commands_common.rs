@@ -1147,6 +1147,18 @@ pub trait CommandsCommonGameExt2<'__sg>: crate::game::SideGame<'__sg> {
                     || Text::translate("entity.minecraft.ominous_item_spawner", &[]),
                     |name| sunrise_game_data::scoreboard::remove_click_events(&name),
                 ),
+            Target::Stand(id) => {
+                if let Some(name) = key(id)
+                    .and_then(|key| bodies.armor_stands.get(key))
+                    .and_then(|stand| stand.custom_name.as_ref())
+                {
+                    return sunrise_game_data::scoreboard::remove_click_events(name);
+                }
+                if let Some(name) = self.custom_name_of(&lp.common, id) {
+                    return name;
+                }
+                Text::translate("entity.minecraft.armor_stand", &[])
+            }
             // A general row keeps its name on the row, not in a saved compound.
             Target::General(id) => {
                 match key(id)
