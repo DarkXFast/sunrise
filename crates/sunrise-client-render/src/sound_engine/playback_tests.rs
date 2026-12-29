@@ -268,7 +268,7 @@ fn a_declared_fixed_range_leaves_attenuation_to_sounds_json() {
     mod_platform::testing::with_registered_mods(mods, || {
         assert!(mod_api::__private::sound_event_declaration("test:beep").is_some());
         assert_eq!(play(Attenuation::Linear), (Some(16.0), 16.0));
-        assert_eq!(play(Attenuation::None), (None, 16.0));
+        assert_eq!(play(Attenuation::None), (None, f32::INFINITY));
     })
     .unwrap();
 }
