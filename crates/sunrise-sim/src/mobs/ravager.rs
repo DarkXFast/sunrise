@@ -374,8 +374,10 @@ mod tests {
     fn template_block_resources() -> &'static std::path::Path {
         static ROOT: OnceLock<PathBuf> = OnceLock::new();
         ROOT.get_or_init(|| {
-            let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/sunrise-client/26.3");
+            let base = crate::prepared_test_root::prepared_root(&[
+                sunrise_core::prepared_test_support::SERVER_INPUTS,
+                &["entity-types.json", "movement-properties.nbt"],
+            ]);
             let scratch = std::env::temp_dir().join(format!(
                 "ravager-templates-{}",
                 std::process::id()
