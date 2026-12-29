@@ -87,7 +87,7 @@ impl crate::game::ServerGame<'_> {
             }
             Target::Dragon(_) => {
                 let d = bodies.dragons.get_mut(key).ok_or_else(stale)?;
-                d.load_live(&tag, at, base.velocity);
+                d.load_live(&tag, at, base.velocity, &lp.common.lv.world.item_catalog);
             }
             Target::Cushion(_) => {
                 let c = bodies.cushions.get_mut(key).ok_or_else(stale)?;

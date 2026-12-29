@@ -951,24 +951,34 @@ impl Dragon {
         }
         tag
     }
-    pub fn from_nbt(tag: &Tag, random: EntityRandom) -> Option<Self> {
+    pub fn from_nbt(
+        tag: &Tag,
+        random: EntityRandom,
+        items: &sunrise_items::items::Items,
+    ) -> Option<Self> {
         let (position, velocity, _) = sunrise_sim::entity_nbt::boat_from_nbt(tag)?;
         let [yaw, pitch] = sunrise_sim::entity_nbt::loaded_rotation(tag);
         let mut d = Self::new(position, yaw, random);
         d.pitch = pitch;
         d.velocity = velocity;
-        d.apply_saved_fields(tag);
+        d.apply_saved_fields(tag, items);
         Some(d)
     }
 
     /// Loads `tag` into the live dragon at `at` (`/data merge`); its angles are the caller's.
-    pub fn load_live(&mut self, tag: &Tag, at: Vec3, velocity: Vec3) {
+    pub fn load_live(
+        &mut self,
+        tag: &Tag,
+        at: Vec3,
+        velocity: Vec3,
+        items: &sunrise_items::items::Items,
+    ) {
         (self.position, self.previous, self.velocity) = (at, at, velocity);
         // What a compound without the key leaves (`getFloatOr`, `getIntOr`, `EntityEquipment.setAll`).
         (self.health, self.death_time) = (MAX_HEALTH, 0);
         self.equipment = Default::default();
         let held = std::mem::replace(&mut self.phase, Phase::Hover { target: None });
-        self.apply_saved_fields(tag);
+        self.apply_saved_fields(tag, items);
         self.phase = held;
         // The phase manager's `setPhase` keeps the phase it holds.
         if let Some(phase) = saved_dragon_phase(tag.get("DragonPhase"))
@@ -978,7 +988,7 @@ impl Dragon {
         }
     }
 
-    fn apply_saved_fields(&mut self, tag: &Tag) {
+    fn apply_saved_fields(&mut self, tag: &Tag, items: &sunrise_items::items::Items) {
         // Vanilla getFloatOr/getIntOr accept any numeric tag type.
         self.health = nbt_value::float(tag.get("Health")).map_or(self.health, |h| h as f32);
         self.sitting_damage =
@@ -992,7 +1002,7 @@ impl Dragon {
         self.left_handed = sunrise_sim::entity_nbt::flag(tag, "LeftHanded");
         self.persistent = sunrise_sim::entity_nbt::flag(tag, "PersistenceRequired");
         if let Some(equipment) = tag.get("equipment") {
-            self.equipment = sunrise_items::equipment::Equipment::read(equipment);
+            self.equipment = sunrise_items::equipment::Equipment::read(equipment, items);
         }
         self.live.load(tag.get("attributes"), |_| true);
         self.no_ai = matches!(tag.get("NoAI"), Some(Tag::Byte(b)) if *b != 0);
@@ -1148,7 +1158,14 @@ mod left_handed_tests {
         d.left_handed = true;
         let saved = d.to_nbt([0; 4], None, &Default::default());
         assert_eq!(saved.get("LeftHanded"), Some(&Tag::Byte(1)));
-        let load = |saved| Dragon::from_nbt(saved, random_source::fresh_entity_random()).unwrap();
+        let load = |saved| {
+            Dragon::from_nbt(
+                saved,
+                random_source::fresh_entity_random(),
+                &Default::default(),
+            )
+            .unwrap()
+        };
         assert!(load(&saved).left_handed);
         // `Mob.addAdditionalSaveData` writes the flag either way.
         let mut d = dragon();
