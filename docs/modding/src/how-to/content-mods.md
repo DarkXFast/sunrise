@@ -1396,6 +1396,47 @@ check it already passes at join: a client without the mod cannot join. A save ke
 the mod is there; once it is gone, the load clamps the base into the bounds and logs it, once per attribute in each
 world load.
 
+#### Custom sound events
+
+A code mod can declare a sound event of its own with
+`Registrar::declare_sound_event(id, category, range)` during `Hooks::register`, before worlds open.
+A bare `path` uses the mod's namespace (`chime` of `demo` is `demo:chime`), while an explicit valid
+`namespace:path` keeps its namespace. `category` is a `SoundSource` mixer group. `range` is
+`SoundEventRange::Variable` (vanilla `createVariableRangeEvent`, range `16 * max(volume, 1)`) or
+`SoundEventRange::Fixed(distance)` (vanilla `createFixedRangeEvent`). The call returns a
+`SoundEventHandle` that is stable for the process lifetime; pass `handle.key()` wherever a
+`SoundEventKey` is already accepted, for example a `BlockSoundType` slot.
+
+```rust,ignore
+fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+    let chime = r
+        .declare_sound_event("chime", SoundSource::Blocks, SoundEventRange::Variable)
+        .unwrap();
+    // Keep `chime` in mod state; later hooks use chime.key().
+    let _ = chime.key();
+}
+```
+
+Only both-side packages may declare sound events. A malformed id, a `minecraft` namespace id, a
+duplicate (the first declaration stands; the refusal names both mods), or a fixed range that is
+not finite and greater than zero refuses with `DeclarationError`, naming the mod, the id, and the
+reason.
+
+The declared id is appended to the `minecraft:sound_event` protocol registry after every vanilla
+entry, in registration order. The server and a client running the same mods share that order, so
+sound packets carry the registered numeric id. The content identity check refuses a client that
+lacks the declaring mod, including a vanilla client joining a server whose mods declare sound
+events. There is no unregister.
+
+`SoundEventRange::Fixed` is the server hearing range of that event, regardless of volume, and the
+client attenuation distance of the identifier that actually plays, including after a `play_sound`
+rename. Variable events keep the vanilla server formula and the `sounds.json` attenuation.
+Provide the event in `assets/<namespace>/sounds.json` if the client should play it: declaration
+does not change `sounds.json` resolution, and a missing entry still plays nothing.
+
+The declared `SoundSource` is the event's mixer group on the handle. Play calls that already pass
+a source keep that caller-chosen source, as vanilla does.
+
 #### Custom static registries
 
 A library mod can declare a typed static registry in `Hooks::register` with `Registrar::declare_registry`

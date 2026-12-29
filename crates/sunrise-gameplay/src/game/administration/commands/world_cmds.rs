@@ -344,7 +344,7 @@ impl crate::game::ServerGame<'_> {
             float("pitch", 1.0),
             float("minVolume", 0.0),
         );
-        let range = if volume > 1.0 { 16.0 * volume } else { 16.0 };
+        let range = mod_api::__private::sound_event_hearing_range(&sound, volume);
         // PlaySoundCommand: one seed for every player.
         let seed = lp.common.lv.world.random.get_mut().next_long();
         let here = lp.common.lv.dim().id();
