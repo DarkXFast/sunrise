@@ -422,8 +422,10 @@ impl crate::game::ServerGame<'_> {
             return Ok(());
         }
         let result = body(self, lp);
-        if let Some(vehicle) = frame.parent
+        // `rideTick` asks `getVehicle` after the tick: a hook or the tick itself may have changed it.
+        if frame.parent.is_some()
             && !occupant_removed(lp, at)
+            && let Some(vehicle) = lp.common.lv.store.riding().vehicle_of(at)
         {
             self.ride_tick_leave(lp, vehicle, at);
         }

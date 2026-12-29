@@ -114,13 +114,16 @@ pub fn boat_seat_facing(
     (boat_yaw + turn, boat_previous_yaw + turn)
 }
 
-/// `AbstractBoat.positionRider`'s turn of the mob `m`: its head turns `delta` with the boat, its body faces `body` and `Mob.clampHeadRotationToBody` keeps the head near it.
-pub fn turn_mob_in_boat(m: &mut Mob, delta: f32, body: f32) {
-    let head = m.head_yaw + delta;
+/// `AbstractBoat.positionRider`'s turn of the mob `m`: its head turns `delta` with the boat where the mob is `isLocalInstanceAuthoritative` (None elsewhere), its body faces `body` and `Mob.clampHeadRotationToBody` keeps the head near it.
+pub fn turn_mob_in_boat(m: &mut Mob, delta: Option<f32>, body: f32) {
+    if let Some(delta) = delta {
+        m.set_head_yaw(m.head_yaw + delta);
+    }
     m.body_yaw = body;
+    let head = m.head_yaw;
     let limit = m.kind.max_head_y_rot;
     let off = wrap_degrees_f32(body - head);
-    m.head_yaw = head + off - off.clamp(-limit, limit);
+    m.set_head_yaw(head + off - off.clamp(-limit, limit));
 }
 
 /// `Player`'s passenger attachment for synced pose `pose` (the `Pose` id): the top of its box in `Player.POSES`, at the player's scale.
@@ -154,9 +157,33 @@ mod tests {
         ] {
             let mut mob = render_fixture::mob("minecraft:pig", Species::Pig, 0.9, 0.9);
             mob.head_yaw = head;
-            turn_mob_in_boat(&mut mob, 0.0, body);
+            turn_mob_in_boat(&mut mob, None, body);
             assert_eq!(mob.body_yaw, body);
             assert_eq!(mob.head_yaw, expected, "head {head} over body {body}");
         }
+    }
+
+    fn turned(species: Species, start: [f32; 2], delta: Option<f32>, body: f32) -> f32 {
+        let mut mob = render_fixture::mob("minecraft:goat", species, 0.9, 1.3);
+        let mut kind = (*mob.kind).clone();
+        kind.max_head_y_rot = 15.0;
+        mob.kind = std::sync::Arc::new(kind);
+        [mob.head_yaw, mob.body_yaw] = start;
+        turn_mob_in_boat(&mut mob, delta, body);
+        mob.head_yaw
+    }
+
+    /// `Goat.setYHeadRot` rebuilds the head from the body, so a head a hair under 0 on a body at 360 goes out as byte 0, not -1.
+    #[test]
+    fn a_boat_turns_a_goats_head_through_its_own_setter() {
+        use sunrise_protocol::buf::pack_degrees;
+        let goat = turned(Species::Goat, [-0.000_001, 0.0], None, 360.0);
+        assert_eq!((goat, pack_degrees(goat)), (360.0, 0));
+        let pig = turned(Species::Pig, [-0.000_001, 0.0], None, 360.0);
+        assert_eq!((pig, pack_degrees(pig)), (-0.000_001, -1));
+        // The boat's own turn is held to the old body before the body moves.
+        let start = [10.0, 0.0];
+        assert_eq!(turned(Species::Goat, start, Some(20.0), 20.0), 15.0);
+        assert_eq!(turned(Species::Pig, start, Some(20.0), 20.0), 30.0);
     }
 }

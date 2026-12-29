@@ -2,11 +2,18 @@
 //! the boat does, and an `Animal` a quarter to the side, by its id's parity, once
 //! `getPassengers().size() == getMaxPassengers()`. `getDismountLocationForPassenger` then lets the
 //! passenger out the way it faces.
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 use sunrise_core::geometry::Vec3;
 use sunrise_core::position::ChunkPos;
 use sunrise_gameplay::game::{ServerGame, server_side::ServerTurn};
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
-use sunrise_sim::{motion::PlayerMotion, store::key::EntityKey};
+use sunrise_sim::{
+    motion::PlayerMotion,
+    store::{key::EntityKey, occupant::ServerOccupant},
+};
 
 const BOAT_YAW: f32 = 30.0;
 
@@ -136,6 +143,52 @@ fn a_mob_that_can_turn_in_boats_keeps_its_own_facing() {
     scene(|game, lp| {
         boat_with(game, lp, "oak_boat", BOAT_YAW, &["breeze"]);
         assert_eq!(entity(lp, 2).2, 0.0);
+    });
+}
+
+/// Takes the entity it names off its vehicle before that entity's tick, which it lets run.
+struct DismountBeforeTick(Arc<AtomicU32>);
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for DismountBeforeTick {
+    fn entity_tick_pre(
+        &self,
+        host: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityTickPreEvent<'_>,
+    ) -> mod_api::Flow {
+        if event.entity == self.0.load(Ordering::Relaxed)
+            && let mod_api::HostSide::Server(host) = host
+        {
+            let rider = host.entity(event.entity).unwrap();
+            assert!(rider.stop_riding(host));
+        }
+        mod_api::Flow::Continue
+    }
+}
+
+/// `Entity.rideTick` positions the rider only while `isPassenger` still holds after its tick.
+#[test]
+#[ignore = "daily"]
+fn a_mob_a_hook_takes_off_the_boat_before_its_tick_keeps_its_own_facing() {
+    let target = Arc::new(AtomicU32::new(0));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "dismount-before-tick",
+        Box::new(DismountBeforeTick(target.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        scene(|game, lp| {
+            summon(game, lp, 1, "oak_boat", BOAT_YAW);
+            summon(game, lp, 2, "pig", 0.0);
+            assert!(game.run_command(lp, &format!("ride {} mount {}", uuid(2), uuid(1))));
+            let (key, id, _) = entity(lp, 2);
+            target.store(id, Ordering::Relaxed);
+            game.tick_entities_walk(lp, true).unwrap();
+            let riding = lp.common.lv.store.riding();
+            assert_eq!(riding.vehicle_of(ServerOccupant::Entity(key)), None);
+            assert_eq!(entity(lp, 2).2, 0.0);
+            assert_eq!(lp.common.lv.bodies.mobs.get(key).unwrap().head_yaw, 0.0);
+        });
     });
 }
 

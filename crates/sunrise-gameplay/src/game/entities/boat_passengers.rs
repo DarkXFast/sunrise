@@ -383,7 +383,7 @@ impl crate::game::ServerGame<'_> {
         let (animal, pitch) = (is_animal(m.species()), base.pitch);
         let full = count == boat.max_passengers();
         let (body, _) = boat_seat_facing(boat.yaw, boat.yaw, animal, full, base.id.get());
-        turn_mob_in_boat(m, boat.delta_rotation, body);
+        turn_mob_in_boat(m, Some(boat.delta_rotation), body);
         if let Some((mut actor, _)) = self.edit_server(lp).turn_view(key) {
             actor.set_rotation(body, pitch);
         }

@@ -203,7 +203,6 @@ impl ClientGame<'_> {
         b.previous_yaw = old_yaw;
         let b = &*b;
         let full = count == b.max_passengers();
-        let delta = b.delta_rotation;
         let boat_box = b.bounds_at(base.position());
         let ridden = sunrise_sim::motion::RiddenBoat {
             under_water: b.under_water(),
@@ -245,7 +244,8 @@ impl ClientGame<'_> {
             let Some((body, previous_body)) = facing else {
                 continue;
             };
-            turn_mob_in_boat(m, delta, body);
+            // `isLocalInstanceAuthoritative` is false here: the server turns the head with the boat.
+            turn_mob_in_boat(m, None, body);
             self.turn_replica(key, body, previous_body);
             self.set_old_body_yaw(key, previous_body);
             if let Some(pose) = self.client.replicas.live_pose_mut(key) {
