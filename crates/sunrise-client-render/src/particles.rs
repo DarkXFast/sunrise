@@ -1001,7 +1001,7 @@ pub struct ParticleEngine {
     /// Where the providers' `ParticleLevelView` finds every engine block state as a mod reads
     /// it, asked only when a provider has particles to tick.
     block_state_source: fn() -> Option<BlockStates>,
-    /// The mods' particle hook this engine reaches, set by the game.
+    /// The mods' hooks this engine reaches (`client_particle_add`), set by the game.
     mod_hooks: crate::mod_hooks::ModHooks,
     /// How many provider particles live, in every list and still waiting to join.
     provided_live: Arc<std::sync::atomic::AtomicUsize>,
@@ -1113,11 +1113,13 @@ fn edited<'a>(
             color,
             to_color,
             scale,
+            lifetime,
         } => {
             let mut o = options.clone();
             o.color = color;
             o.to_color = to_color;
             o.scale = scale;
+            o.lifetime = lifetime;
             std::borrow::Cow::Owned(o)
         }
         _ => std::borrow::Cow::Borrowed(options),
@@ -1678,7 +1680,7 @@ impl ParticleEngine {
         override_limiter: bool,
         always_show: bool,
     ) -> ParticleOutcome {
-        let Some(hook) = self.mod_hooks.particle else {
+        let Some(hook) = self.mod_hooks.particle_add else {
             return ParticleOutcome::Keep;
         };
         let outcome = hook(options, p, v, override_limiter, always_show);
@@ -6740,7 +6742,7 @@ mod tests {
         assert!(engine.tracked_explosions.is_empty());
     }
 
-    fn hooked_engine(hook: crate::mod_hooks::ParticleHook) -> ParticleEngine {
+    fn hooked_engine(hook: crate::mod_hooks::ParticleAdd) -> ParticleEngine {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
             &HashMap::new(),
@@ -6748,7 +6750,7 @@ mod tests {
         );
         engine.seed_randoms(0, 0, 0);
         engine.set_mod_hooks(crate::mod_hooks::ModHooks {
-            particle: Some(hook),
+            particle_add: Some(hook),
         });
         engine
     }
@@ -6811,11 +6813,12 @@ mod tests {
             color: [0.25, 0.5, 0.75, 1.0],
             to_color: [1.0, 0.0, 0.5],
             scale: 2.5,
+            lifetime: Some(7),
         }
     }
 
     #[test]
-    fn mod_options_hook_recolours_admitted_particles_only() {
+    fn mod_hook_recolours_and_retimes_admitted_particles_only() {
         let mut engine = hooked_engine(recolour_hook);
         engine.requested = Some(Vec::new());
         engine.add(
@@ -6833,7 +6836,19 @@ mod tests {
         assert_eq!(requested[0].0.color, [0.25, 0.5, 0.75, 1.0]);
         assert_eq!(requested[0].0.to_color, [1.0, 0.0, 0.5]);
         assert_eq!(requested[0].0.scale, 2.5);
+        assert_eq!(requested[0].0.lifetime, Some(7));
         assert_eq!(requested[0].1, [1.0, 2.0, 3.0]);
+        // Created for real, the lifetime edit replaces the provider's lifetime.
+        engine.add(
+            &ParticleOptions::dust([1.0, 0.0, 0.0], 1.0),
+            [1.0, 2.0, 3.0],
+            [0.0; 3],
+        );
+        assert_eq!(engine.pending.len(), 1);
+        assert_eq!(
+            engine.pending[0].ordinary().map(|particle| particle.lifetime),
+            Some(7)
+        );
     }
 
     #[test]

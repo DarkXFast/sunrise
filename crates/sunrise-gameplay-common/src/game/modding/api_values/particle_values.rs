@@ -108,6 +108,7 @@ impl<C: ParticleItems + ?Sized> TryIntoEngine<C> for ApiOptions {
                 .transpose()?,
             geyser: self.geyser,
             vibration: self.vibration.clone(),
+            lifetime: None,
         })
     }
 }

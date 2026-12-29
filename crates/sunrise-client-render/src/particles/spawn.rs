@@ -115,6 +115,10 @@ impl ParticleEngine {
                 };
                 polytone::modify(registry, &id, options.source.as_deref(), &mut particle);
             }
+            // A mod's lifetime edit replaces the provider's, after any pack modifier.
+            if let Some(lifetime) = options.lifetime {
+                particle.lifetime = lifetime;
+            }
             // The provider has drawn, so rejecting here keeps vanilla's RNG order.
             // shortcut: counts live plus queued particles by scanning instead of
             // vanilla's counted map; use a counter if spore spawning shows in profiles.

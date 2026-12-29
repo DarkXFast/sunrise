@@ -17,8 +17,9 @@ pub enum PositionSource {
     },
 }
 
-/// The narrow edit a `client_particle_options` listener writes: only the fields a
-/// provider may read as colour or scale, each taken independently of the others.
+/// The narrow edit a `client_particle_add` listener writes: only the fields a
+/// provider may read as colour or scale, plus the created particle's lifetime,
+/// each taken independently of the others.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ParticleOptionsEdit {
@@ -28,6 +29,9 @@ pub struct ParticleOptionsEdit {
     pub to_color: [f32; 3],
     /// Scale, power, roll or delay, as `ParticleOptions::scale` for the particle's type.
     pub scale: f32,
+    /// The created particle's lifetime in ticks, replacing the provider's when set
+    /// to at least one tick; empty keeps the provider's lifetime.
+    pub lifetime: Option<i32>,
 }
 impl ParticleOptionsEdit {
     /// Build an edit from the options' colour, transition colour and scale.
@@ -36,6 +40,7 @@ impl ParticleOptionsEdit {
             color,
             to_color,
             scale,
+            lifetime: None,
         }
     }
 }

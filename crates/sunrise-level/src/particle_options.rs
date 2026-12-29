@@ -50,6 +50,9 @@ pub struct ParticleOptions {
     pub mod_particle: Option<std::borrow::Cow<'static, str>>,
     /// A registered type's owned options and its `overrideLimiter` flag.
     pub typed_particle: Option<(mod_api::__private::TypedParticleOptions, bool)>,
+    /// A `client_particle_add` listener's lifetime edit, in ticks: applied to the
+    /// created particle in place of the provider's lifetime. Empty everywhere else.
+    pub lifetime: Option<i32>,
     pub source: Option<Arc<str>>,
     pub polytone_seed: Option<Arc<Seed>>,
 }
@@ -104,6 +107,7 @@ impl ParticleOptions {
             vibration: None,
             mod_particle: None,
             typed_particle: None,
+            lifetime: None,
             polytone_seed: None,
             source: None,
         }
