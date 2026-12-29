@@ -155,12 +155,6 @@ fn every_entity_kind_on_one_spot_is_listed_in_the_order_it_was_added() {
         for (kind, more) in kinds {
             summon(game, lp, kind, kind, AT, &format!(",NoGravity:1b{more}"));
         }
-        // `summon` leaves a cloud without its `Tags`.
-        run(
-            game,
-            lp,
-            "tag @e[type=area_effect_cloud] add area_effect_cloud",
-        );
         let mut expected: Vec<&str> = kinds.iter().map(|(kind, _)| *kind).collect();
         for tick in 0..20 {
             for selector in ["@e[distance=..6]", "@e"] {
