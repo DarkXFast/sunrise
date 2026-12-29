@@ -1151,10 +1151,10 @@ fn track_waypoint(
     game.handle_packet(
         lp,
         C::TrackedWaypoint(TrackedWaypoint {
-        operation: i32::from(!tracked),
-        id: WaypointId::Uuid(0x8315),
-        style: sunrise_core::identifier::Identifier::parse("minecraft:default").unwrap(),
-        color: None,
+            operation: i32::from(!tracked),
+            id: WaypointId::Uuid(0x8315),
+            style: sunrise_core::identifier::Identifier::parse("minecraft:default").unwrap(),
+            color: None,
             target: WaypointTarget::Block([40, 64, 40]),
         }),
     )
@@ -1173,13 +1173,13 @@ fn the_current_contextual_bar_read_follows_the_vanilla_choice() {
         || {
             with_client_game(|game| {
                 game.with_here(|game, lp| {
-                assert_eq!(read_bar(game, lp), Bar::Empty);
-                let _connection = join(game, lp);
-                assert_eq!(read_bar(game, lp), Bar::Experience);
-                track_waypoint(game, lp, true);
-                assert_eq!(read_bar(game, lp), Bar::Locator);
-                track_waypoint(game, lp, false);
-                assert_eq!(read_bar(game, lp), Bar::Experience);
+                    assert_eq!(read_bar(game, lp), Bar::Empty);
+                    let _connection = join(game, lp);
+                    assert_eq!(read_bar(game, lp), Bar::Experience);
+                    track_waypoint(game, lp, true);
+                    assert_eq!(read_bar(game, lp), Bar::Locator);
+                    track_waypoint(game, lp, false);
+                    assert_eq!(read_bar(game, lp), Bar::Experience);
                 });
             });
         },
