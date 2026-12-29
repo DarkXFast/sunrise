@@ -1871,6 +1871,16 @@ impl crate::game::ServerGame<'_> {
                 event,
                 "minecraft:jukebox_play" | "minecraft:jukebox_stop_play"
             ) {
+                let Some(dancing) = allay_jukebox_change(
+                    &lp.common.lv.store,
+                    &mut lp.common.lv.bodies.mobs,
+                    key,
+                    event,
+                    pos,
+                    server_damage_tags!(self),
+                ) else {
+                    return;
+                };
                 self.ensure_host_store_scope(lp);
                 let pin = self
                     .server
@@ -1878,16 +1888,12 @@ impl crate::game::ServerGame<'_> {
                     .0
                     .pin_lifetime(lp.common.lv.store.lifetime())
                     .expect("installed level lifetime is open");
-                let tags = server_damage_tags!(self);
-                apply_allay_jukebox_event(
+                write_allay_dancing(
                     &mut lp.common.lv.store,
                     self.server.levels.0.directory_mut(),
                     pin,
-                    &mut lp.common.lv.bodies.mobs,
                     key,
-                    event,
-                    pos,
-                    tags,
+                    dancing,
                 );
             }
         }
@@ -4582,51 +4588,44 @@ pub mod item_use_event_fixture {
     }
 }
 
-/// `Allay.JukeboxListener.handleGameEvent` + `Allay.setJukeboxPlaying`:
-/// updates the allay's dance state and writes `AllayC::DATA_DANCING` to the
-/// entity store immediately (matching `Allay.setDancing` -> `entityData.set`),
-/// so tracked clients receive start/stop changes on the same tick (or at once
-/// while frozen) instead of waiting for the allay's next entity tick.
-fn apply_allay_jukebox_event(
-    store: &mut sunrise_sim::store::entity_store::EntityStore<
+/// `Allay.JukeboxListener.handleGameEvent` + `Allay.setJukeboxPlaying`: the new dance state, if it changed.
+fn allay_jukebox_change(
+    store: &sunrise_sim::store::entity_store::EntityStore<
         sunrise_sim::store::occupant::ServerOccupant,
     >,
-    directory: &mut sunrise_sim::store::owner::ServerDirectory,
-    pin: sunrise_sim::store::level_lifetime::LevelPin,
     mobs: &mut sunrise_sim::store::column::SlotColumn<sunrise_sim::mobs::Mob>,
     key: EntityKey,
     event: &str,
     pos: [f64; 3],
     tags: &sunrise_game_data::tags::TagGeneration,
-) -> bool {
-    let Some(playing) = (match event {
-        "minecraft:jukebox_play" => Some(true),
-        "minecraft:jukebox_stop_play" => Some(false),
-        _ => None,
-    }) else {
-        return false;
+) -> Option<bool> {
+    let playing = match event {
+        "minecraft:jukebox_play" => true,
+        "minecraft:jukebox_stop_play" => false,
+        _ => return None,
     };
-    let dancing = {
-        let Some(base) = store.base(key) else {
-            return false;
-        };
-        let Some(synced) = sunrise_sim::mobs::mob_synced_ref(store, key) else {
-            return false;
-        };
-        let Some(m) = mobs.get_mut(key) else {
-            return false;
-        };
-        if !allay::hears_jukebox(m, base, pos) {
-            return false;
-        }
-        let before = m.extra.flag;
-        let at = pos.map(|v| v.floor() as i32);
-        allay::set_jukebox_playing(m, base, synced, at, playing, tags);
-        if m.extra.flag == before {
-            return false;
-        }
-        m.extra.flag
-    };
+    let base = store.base(key)?;
+    let synced = sunrise_sim::mobs::mob_synced_ref(store, key)?;
+    let m = mobs.get_mut(key)?;
+    if !allay::hears_jukebox(m, base, pos) {
+        return None;
+    }
+    let before = m.extra.flag;
+    let at = pos.map(|v| v.floor() as i32);
+    allay::set_jukebox_playing(m, base, synced, at, playing, tags);
+    (m.extra.flag != before).then_some(m.extra.flag)
+}
+
+/// `Allay.setDancing`'s `entityData.set`: the next scheduled tracker pass sends it, without the allay's own tick.
+fn write_allay_dancing(
+    store: &mut sunrise_sim::store::entity_store::EntityStore<
+        sunrise_sim::store::occupant::ServerOccupant,
+    >,
+    directory: &mut sunrise_sim::store::owner::ServerDirectory,
+    pin: sunrise_sim::store::level_lifetime::LevelPin,
+    key: EntityKey,
+    dancing: bool,
+) {
     let mut edit = store.edit_server(directory, pin);
     if let Some(mut synced) = edit.synced(sunrise_sim::store::occupant::ServerOccupant::Entity(key))
         && let Some(mut v) = synced.view::<sunrise_sim::store::classes_generated::AllayC>()
@@ -4637,7 +4636,6 @@ fn apply_allay_jukebox_event(
         );
     }
     edit.commit();
-    true
 }
 
 #[cfg(test)]
@@ -4794,8 +4792,10 @@ mod allay_jukebox_dancing_tests {
                        event: &str,
                        pos: [f64; 3]| {
             for key in [allay1, allay2] {
-                let pin = lives.pin(store.lifetime()).expect("open");
-                apply_allay_jukebox_event(store, dir, pin, mobs, key, event, pos, &tags);
+                if let Some(dancing) = allay_jukebox_change(store, mobs, key, event, pos, &tags) {
+                    let pin = lives.pin(store.lifetime()).expect("open");
+                    write_allay_dancing(store, dir, pin, key, dancing);
+                }
             }
         };
 
@@ -4928,17 +4928,15 @@ mod allay_jukebox_dancing_tests {
         drain_dirty_dancing(&mut store, key);
 
         // Out of range (> 10 blocks): ignored.
-        let pin = lives.pin(store.lifetime()).expect("open");
-        assert!(!apply_allay_jukebox_event(
-            &mut store,
-            &mut dir,
-            pin,
+        let change = allay_jukebox_change(
+            &store,
             &mut mobs,
             key,
             "minecraft:jukebox_play",
             [25.5, 64.5, 8.5],
             &tags,
-        ));
+        );
+        assert_eq!(change, None);
         assert!(!synced_dancing(&lives, &mut dir, &mut store, key));
         assert_eq!(drain_dirty_dancing(&mut store, key), None);
 
@@ -4956,17 +4954,15 @@ mod allay_jukebox_dancing_tests {
         }
         drain_dirty_dancing(&mut store, key);
 
-        let pin = lives.pin(store.lifetime()).expect("open");
-        assert!(!apply_allay_jukebox_event(
-            &mut store,
-            &mut dir,
-            pin,
+        let change = allay_jukebox_change(
+            &store,
             &mut mobs,
             key,
             "minecraft:jukebox_play",
             [5.5, 64.5, 8.5],
             &tags,
-        ));
+        );
+        assert_eq!(change, None);
         assert!(!synced_dancing(&lives, &mut dir, &mut store, key));
         assert_eq!(drain_dirty_dancing(&mut store, key), None);
     }
