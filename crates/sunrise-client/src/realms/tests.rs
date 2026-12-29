@@ -986,27 +986,19 @@ fn the_generate_tile_asks_for_the_create_world_screen() {
                 reset: None,
                 error: None,
             };
-            for (hit, (x, y)) in [
-                (Some(70), (0.0, 0.0)),
-                (None, (tx, ty)),
-                (None, (tx + 30.0, ty + 34.0)),
-                (None, (tx + 59.5, ty + 68.5)),
-            ] {
-                match screen.click(hit, x, y, size) {
-                    Outcome::CreateWorld(request) => {
-                        assert_eq!((request.server.id, request.slot), (7, 2));
-                        assert_eq!(request.kind, kind);
-                        assert_eq!(request.creation, creation);
-                    }
-                    _ => panic!("the Generate New World tile asks for Create World"),
+            match screen.click(Some(70), 0.0, 0.0, size) {
+                Outcome::CreateWorld(request) => {
+                    assert_eq!((request.server.id, request.slot), (7, 2));
+                    assert_eq!(request.kind, kind);
+                    assert_eq!(request.creation, creation);
                 }
+                _ => panic!("the Generate New World tile asks for Create World"),
             }
-            for (dx, dy) in [(-1.0, 0.0), (60.0, 0.0), (0.0, -1.0), (0.0, 69.0)] {
-                assert!(matches!(
-                    screen.click(None, tx + dx, ty + dy, size),
-                    Outcome::None
-                ));
-            }
+            // The title turns the pointer into the tile's id; a bare position is no tile.
+            assert!(matches!(
+                screen.click(None, tx + 30.0, ty + 34.0, size),
+                Outcome::None
+            ));
             let abort = Arc::new(AtomicBool::new(false));
             if let SubScreen::ResetWorld { reset, .. } = &mut screen.subscreen {
                 *reset = Some(RunningTask {
@@ -1016,7 +1008,8 @@ fn the_generate_tile_asks_for_the_create_world_screen() {
                 });
             }
             assert_eq!(
-                screen.buttons(size.0, size.1)
+                screen
+                    .buttons(size.0, size.1)
                     .iter()
                     .map(|button| button.5)
                     .collect::<Vec<_>>(),

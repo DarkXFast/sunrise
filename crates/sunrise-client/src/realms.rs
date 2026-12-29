@@ -46,6 +46,7 @@ pub(super) fn extend_link(server: &RealmServer, profile: u128, expired: bool) ->
     }
 }
 
+use page::RESET_TILES;
 use page::age_presentation;
 use page::backup_changes;
 use page::backup_info_key;
@@ -62,7 +63,6 @@ use page::pdp_row_narration;
 use page::realms_logo;
 use page::reset_content_y;
 use page::reset_tile;
-use page::RESET_TILES;
 use page::short_date_text;
 use page::start_date_text;
 use page::subscription_label;

@@ -3145,6 +3145,43 @@ fn reset_tiles_take_tab_focus_and_clear_it_on_activation() {
     let _ = fs::remove_dir_all(&f.root);
 }
 
+/// `FrameButton` takes the pointer over all of its 60x69 rectangle and nowhere else.
+#[test]
+fn the_generate_tile_opens_create_world_across_its_whole_rectangle() {
+    let mut f = Fixture::new();
+    let size = (854.0, 480.0);
+    let (tx, ty) = (305.0, 63.0);
+    for (dx, dy, opens) in [
+        (0.0, 0.0, true),
+        (30.0, 34.0, true),
+        (59.5, 68.5, true),
+        (-1.0, 0.0, false),
+        (60.0, 0.0, false),
+        (0.0, -1.0, false),
+        (0.0, 69.0, false),
+    ] {
+        let mut screen = crate::realms::Screen::new();
+        screen.subscreen = crate::realms::SubScreen::ResetWorld {
+            server: crate::realms::client::RealmServer::default(),
+            slot: 1,
+            kind: crate::realms::ResetKind::Empty,
+            creation: None,
+            templates: None,
+            job: None,
+            reset: None,
+            error: None,
+        };
+        f.title.mode = Mode::Realms(screen);
+        f.title.click(tx + dx, ty + dy, size);
+        assert_eq!(
+            matches!(f.title.mode, Mode::Create { .. }),
+            opens,
+            "at ({dx}, {dy})"
+        );
+    }
+    let _ = fs::remove_dir_all(&f.root);
+}
+
 /// `CreateWorldScreen.openFresh`'s cancel for the tile: the screen the reset screen was
 /// opened from (the configuration screen), not the world list.
 #[test]
