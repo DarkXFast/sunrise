@@ -486,3 +486,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "entity_inside_canceled_arrow_tests.rs"]
+mod canceled_arrow_tests;

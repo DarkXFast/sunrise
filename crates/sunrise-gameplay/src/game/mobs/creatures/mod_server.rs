@@ -9178,7 +9178,44 @@ impl crate::game::ServerGame<'_> {
                 if let (Some(arrow), Some(shot)) = (&mut before.body.arrow, &snapshot.body.arrow) {
                     arrow.has_been_shot = shot.has_been_shot;
                 }
-                let (flown, flies, events) = self.native_projectile_through(lp, before);
+                // `AbstractArrow.stepMoveAndHit` applies block effects up to the hit, whatever the hit's fate.
+                let mut swept_fire = None;
+                if snapshot.body.arrow.is_some() {
+                    let Some(mut p) = lp.common.lv.bodies.projectiles.remove(key) else {
+                        return Ok(());
+                    };
+                    let unswept = p.arrow.as_ref().map(|arrow| arrow.fire_ticks);
+                    self.sweep_projectile_inside(
+                        lp,
+                        &mut p,
+                        ProjectileMotion {
+                            id: pid,
+                            pos: reached,
+                            vel: &mut vel,
+                            random: &mut random,
+                        },
+                    );
+                    if p.destroyed {
+                        crate::game::record_departure!(
+                            lp.common.lv.dim(),
+                            pid,
+                            p.entity_type(),
+                            Some("discarded")
+                        );
+                        self.remove_projectile_row(lp, key);
+                        return Ok(());
+                    }
+                    swept_fire = p
+                        .arrow
+                        .as_ref()
+                        .map(|arrow| arrow.fire_ticks)
+                        .filter(|&ticks| Some(ticks) != unswept);
+                    lp.common.lv.bodies.projectiles.insert(key, p);
+                }
+                let (mut flown, flies, events) = self.native_projectile_through(lp, before);
+                if let (Some(ticks), Some(arrow)) = (swept_fire, flown.body.arrow.as_mut()) {
+                    arrow.fire_ticks = ticks;
+                }
                 let (owner, guest, to) = (flown.body.owner, flown.body.guest, flown.position);
                 if lp.common.lv.bodies.projectiles.contains(key) {
                     if flies {
