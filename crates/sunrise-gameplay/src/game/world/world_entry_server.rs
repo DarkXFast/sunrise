@@ -1024,7 +1024,12 @@ impl crate::game::ServerGame<'_> {
         // The recipe book leaves out a recipe that can't be placed and one a filter took out. They are
         // there all the same, and only asked for when the book lacks one.
         let recipe_files = std::cell::LazyCell::new(|| {
-            sunrise_items::recipe_sources::ids(root, &overlay).unwrap_or_default()
+            sunrise_items::recipe_sources::ids(root, &overlay).unwrap_or_else(|error| {
+                log::error!(
+                    "Sunrise: the recipe ids for the advancement check could not be read: {error}"
+                );
+                Default::default()
+            })
         });
         // Vanilla reads tags of these registries too: `LootTable.LIST_CODEC` (advancement
         // rewards, the loot table trigger) and `Recipe.LIST_CODEC` (the recipe triggers).
