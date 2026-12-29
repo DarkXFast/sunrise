@@ -70,7 +70,8 @@ pub trait CreativeTabsRegistrar {
     /// through [`build_creative_mode_tab_contents`](crate::Hooks::build_creative_mode_tab_contents):
     /// the declaring mod and other mods fill parent and search lists through
     /// the same [`CreativeTabOutput`](crate::CreativeTabOutput). An empty
-    /// declared tab still shows. Ordering is relative
+    /// declared tab is hidden, as vanilla hides any empty category tab
+    /// (`CreativeModeTab.shouldDisplay`). Ordering is relative
     /// ([`TabOrder::Before`] / [`TabOrder::After`] an anchor tab id), never an
     /// absolute index; two tabs anchored after the same tab keep declaration
     /// order on both sides. Search includes the new tab's search list.

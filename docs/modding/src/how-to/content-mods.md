@@ -963,7 +963,8 @@ A code mod can declare a tab of its own with `Registrar::declare_creative_tab`.
 Only both-side packages may declare one, so the client and server catalogs agree.
 The tab joins the catalog at load; fill it from `build_creative_mode_tab_contents`
 like any vanilla tab. Ordering is relative (`TabOrder::After` / `Before` an
-anchor tab id). An empty declared tab still shows.
+anchor tab id). An empty declared tab is hidden, like any empty
+vanilla category tab.
 
 ```rust
 registrar.declare_creative_tab(CreativeTab {
