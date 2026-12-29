@@ -1678,7 +1678,9 @@ impl Menu {
     /// A mod menu's container slots from its block entity, in slot order.
     /// `shown` is the menu's authoritative result for this grid (`Some(None)`
     /// for an empty result). With no current result, prepare from the whole
-    /// grid once; loading each cell is not itself a change to the grid.
+    /// grid once; loading each cell is not itself a change to the grid. A slot
+    /// reads its stack as stored: only `Container.setItem` limits a count, so
+    /// one over its stack size stays whole until the slot is written.
     pub fn load_container(
         &mut self,
         env: &Env,
@@ -1691,13 +1693,9 @@ impl Menu {
             if Some(k) == result {
                 continue;
             }
-            if self.state.slots[k].container == GRID {
-                let mut stack = stack.clone();
-                tidy(&mut stack);
-                self.load_slot(k, stack);
-            } else {
-                self.put(env, k, stack.clone());
-            }
+            let mut stack = stack.clone();
+            tidy(&mut stack);
+            self.load_slot(k, stack);
         }
         if let Some((slot, stack)) = result.zip(shown) {
             self.load_slot(slot, stack);
@@ -5234,6 +5232,7 @@ pub(crate) mod tests {
     }
 
     mod crafted_stat_tests;
+    mod mod_container_tests;
     mod mod_grid_tests;
     mod server_stonecutter_tests;
 
