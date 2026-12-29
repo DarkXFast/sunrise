@@ -697,24 +697,11 @@ impl crate::game::ServerGame<'_> {
         key: EntityKey,
     ) -> sunrise_game_data::Result<()> {
         let mut transaction = None;
-        self.advance_trident(lp, key, &mut transaction);
+        let result = self.advance_trident(lp, key, &mut transaction);
         if let Some(frame) = transaction.take() {
             self.close_storage_frame(lp, frame, true);
         }
-        let lv = &lp.common.lv;
-        let (Some(t), Some(base)) = (lv.bodies.tridents.get(key), lv.store.base(key)) else {
-            return Ok(());
-        };
-        if t.no_physics || base.is_removed() {
-            return Ok(());
-        }
-        let movement = sunrise_sim::entities::Movement {
-            from: t.previous,
-            to: base.position(),
-            wanted: None,
-        };
-        let cells = self.awaiting_blocks_along(lp, &[movement], |at| t.bounds_at(at));
-        self.press_blocks_inside(lp, cells)
+        result
     }
 
     fn advance_trident(
@@ -722,17 +709,17 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
         transaction: &mut Option<TransactionFrame>,
-    ) {
+    ) -> sunrise_game_data::Result<()> {
         let Some(base) = lp.common.lv.store.base(key) else {
-            return;
+            return Ok(());
         };
         let (id, mut pos, mut vel) = (base.id.get(), base.position(), base.velocity);
         let target = Target::Trident(id);
         if self.removal_pending(lp, &target) || lp.common.lv.persist.contains_removal(&target) {
-            return;
+            return Ok(());
         }
         let Some(mut t) = lp.common.lv.bodies.tridents.remove(key) else {
-            return;
+            return Ok(());
         };
         let catchers = self.trident_catchers(lp);
         t.previous = pos;
@@ -762,7 +749,7 @@ impl crate::game::ServerGame<'_> {
                 self.spawn_at_location(lp, pos, f64::from(0.1f32), t.stack.clone());
             }
             self.discard_trident(lp, key, id);
-            return;
+            return Ok(());
         }
         if t.loyalty_return(&mut pos, &mut vel, owner_eye) {
             // The pull is a position update of its own, before the trident's move.
@@ -818,11 +805,14 @@ impl crate::game::ServerGame<'_> {
             } else if t.tick_despawn() {
                 // `discard()`: gone for everything after, so no block effects and no pickup this tick.
                 self.discard_trident(lp, key, id);
-                return;
+                return Ok(());
             }
             t.in_ground_time += 1;
             if !t.no_physics {
-                self.trident_block_effects(lp, key, &mut t, pos, pos);
+                let Some(live) = self.trident_block_effects(lp, key, t, pos, pos)? else {
+                    return Ok(());
+                };
+                t = live;
             }
         } else if t.no_physics {
             t.fly_without_physics(&mut pos, &mut vel);
@@ -867,12 +857,15 @@ impl crate::game::ServerGame<'_> {
             // Preserve the captured contact through ProjectileImpactEvent.
             let refused_entity = if let Some((who, at)) = hit_entity {
                 pos = at;
-                self.trident_block_effects(lp, key, &mut t, from, at);
+                let Some(live) = self.trident_block_effects(lp, key, t, from, at)? else {
+                    return Ok(());
+                };
+                t = live;
                 let hit = Hit::Entity { who, at };
                 let Some((live, refused)) =
                     self.trident_impact(lp, key, t, (&mut pos, &mut vel), hit, transaction)
                 else {
-                    return;
+                    return Ok(());
                 };
                 t = live;
                 refused
@@ -1009,7 +1002,7 @@ impl crate::game::ServerGame<'_> {
                                         && !self.removal_pending(lp, &target)
                                 });
                                 let Some(live) = live else {
-                                    return;
+                                    return Ok(());
                                 };
                                 t = live;
                                 (pos, vel) = stored_pose(lp, key).unwrap_or((pos, vel));
@@ -1193,7 +1186,10 @@ impl crate::game::ServerGame<'_> {
                 // Move to contact and apply block effects before ProjectileImpactEvent or onHitBlock.
                 let contact = clip.map_or(from.add_vector(flight), |(at, _, _)| at);
                 pos = contact;
-                self.trident_block_effects(lp, key, &mut t, from, contact);
+                let Some(live) = self.trident_block_effects(lp, key, t, from, contact)? else {
+                    return Ok(());
+                };
+                t = live;
                 // Only onHitBlock backs away from the clipped point.
                 let refused_block = if let Some((at, block, face)) = clip {
                     let hit = Hit::Block {
@@ -1204,7 +1200,7 @@ impl crate::game::ServerGame<'_> {
                     let Some((live, refused)) =
                         self.trident_impact(lp, key, t, (&mut pos, &mut vel), hit, transaction)
                     else {
-                        return;
+                        return Ok(());
                     };
                     t = live;
                     refused
@@ -1262,7 +1258,7 @@ impl crate::game::ServerGame<'_> {
                             .is_some_and(|base| !base.is_removed())
                     });
                     let Some(live) = live else {
-                        return;
+                        return Ok(());
                     };
                     t = live;
                     (pos, vel) = stored_pose(lp, key).unwrap_or((pos, vel));
@@ -1309,7 +1305,7 @@ impl crate::game::ServerGame<'_> {
                 && self.trident_taken(lp, &t, (id, pos), by)
             {
                 self.discard_trident(lp, key, id);
-                return;
+                return Ok(());
             }
         }
         let rotation = (t.yaw, t.pitch);
@@ -1317,16 +1313,33 @@ impl crate::game::ServerGame<'_> {
         lp.common.lv.bodies.tridents.insert(key, t);
         self.sync_trident_slots(lp, key, slots);
         self.sync_trident_pose(lp, key, (pos, vel), rotation);
+        Ok(())
     }
-    /// Apply the environment before impact callbacks can change the world.
+    /// `applyEffectsFromBlocks(from, to)`, before the hit at `to`: the blocks on the way are pressed, the trident in its column where they count it. None when a hook took it out or moved it; what the hook left stands.
     pub(in crate::game::server_side) fn trident_block_effects(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
-        t: &mut ThrownTrident,
+        mut t: ThrownTrident,
         from: Vec3,
         to: Vec3,
-    ) {
+    ) -> sunrise_game_data::Result<Option<ThrownTrident>> {
+        let movement = sunrise_sim::entities::Movement {
+            from,
+            to,
+            wanted: None,
+        };
+        let cells = self.awaiting_blocks_along(lp, &[movement], |at| t.bounds_at(at));
+        if !cells.is_empty() {
+            lp.common.lv.bodies.tridents.insert(key, t);
+            if !self.press_blocks_from(lp, key, to, cells)? {
+                return Ok(None);
+            }
+            let Some(live) = lp.common.lv.bodies.tridents.remove(key) else {
+                return Ok(None);
+            };
+            t = live;
+        }
         let extinguished = {
             let rain = self.arrow_rain(lp);
             // Block-contact hooks are already delivered by the game's inside pass.
@@ -1349,6 +1362,7 @@ impl crate::game::ServerGame<'_> {
                 pitch,
             );
         }
+        Ok(Some(t))
     }
     /// `ThrownTrident.tryPickup` of trident `id` at `at`; false when the item could not be given.
     pub(in crate::game::server_side) fn trident_taken(

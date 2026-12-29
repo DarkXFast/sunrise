@@ -418,6 +418,80 @@ fn arrows_press_blocks_before_they_hit() {
     });
 }
 
+/// `AbstractArrow.stepMoveAndHit` applies the block effects of each step before its hit: an arrow spent on a mob in the tick it crosses a block has pressed it, and a tripwire takes whatever crosses it, wherever that stops.
+#[test]
+#[ignore = "daily"]
+fn arrows_and_tridents_press_blocks_on_the_way_to_a_mob() {
+    const FAST: &str = "{Motion:[3.0d,0d,0d],NoGravity:1b}";
+    const PIERCING: &str = "{Motion:[10.0d,0d,0d],NoGravity:1b,PierceLevel:1b}";
+    // From x 4.5, and whether the block is pressed. A piercing arrow stands at its first contact while it hits all on its way: the third mob spends it there, else it goes on to the end.
+    let rows: [(&str, i32, &str, &str, &[f64], bool); 5] = [
+        ("tripwire", 5, "arrow", FAST, &[7.5], true),
+        ("oak_pressure_plate", 6, "arrow", FAST, &[7.5], true),
+        ("tripwire", 5, "trident", FAST, &[7.5], true),
+        ("tripwire", 8, "arrow", PIERCING, &[6.5, 10.5, 12.5], false),
+        ("tripwire", 8, "arrow", PIERCING, &[6.5, 10.5], true),
+    ];
+    let lane = |row: usize| 1 + 3 * row as i32;
+    let mut commands = vec!["fill 0 199 0 15 199 15 stone".to_owned()];
+    for (row, (block, x, ..)) in rows.iter().enumerate() {
+        commands.push(format!("setblock {x} 200 {} {block}", lane(row)));
+    }
+    let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+    with_level(Dim::Overworld, &commands, |game, lp| {
+        let at =
+            |lp: &ServerTurn, row: usize| lp.common.lv.world.block(rows[row].1, 200, lane(row));
+        let idle: Vec<_> = (0..rows.len()).map(|row| at(lp, row)).collect();
+        for (row, (_, _, kind, nbt, mobs, _)) in rows.iter().enumerate() {
+            let z = f64::from(lane(row)) + 0.5;
+            for x in *mobs {
+                game.summon_with_nbt(lp, "minecraft:pig", [*x, 200.0, z], "{NoAI:1b,Age:0}")
+                    .unwrap();
+            }
+            game.summon_with_nbt(lp, &format!("minecraft:{kind}"), [4.5, 200.1, z], nbt)
+                .unwrap();
+        }
+        tick(game, lp);
+        let bodies = &lp.common.lv.bodies;
+        let left = bodies.projectiles.iter().count();
+        assert_eq!(left, 1, "only the arrow with a mob to spare flies on");
+        let (trident, _) = bodies.tridents.iter().next().expect("the trident");
+        let stopped = lp.common.lv.store.base(trident).unwrap().position().x;
+        assert!(stopped - 0.25 > 6.0, "past the tripwire: {stopped}");
+        for (row, idle) in idle.into_iter().enumerate() {
+            assert_eq!(at(lp, row) != idle, rows[row].5, "{:?}", rows[row]);
+        }
+    });
+}
+
+/// The plate is pressed before the end crystal behind it is hit, so the bulb it powers is lit though the blast takes the plate.
+#[test]
+#[ignore = "daily"]
+fn arrows_and_tridents_press_blocks_before_a_crystal_explodes() {
+    let commands = [
+        "fill 0 199 0 15 199 15 obsidian",
+        "setblock 12 198 4 copper_bulb",
+        "setblock 12 200 4 oak_pressure_plate",
+    ];
+    for kind in ["minecraft:arrow", "minecraft:trident"] {
+        with_level(Dim::Overworld, &commands, |game, lp| {
+            // 2 wide, so it begins beside the plate at x 13.
+            game.summon_with_nbt(lp, "minecraft:end_crystal", [14.0, 200.0, 4.5], "{}")
+                .unwrap();
+            let nbt = "{Motion:[3.0d,0d,0d],NoGravity:1b}";
+            game.summon_with_nbt(lp, kind, [10.5, 200.1, 4.5], nbt)
+                .unwrap();
+            tick(game, lp);
+            let block = |y| {
+                let state = lp.common.lv.world.block(12, y, 4);
+                game.pack.assets.registry.state(state).unwrap()
+            };
+            assert_eq!(block(200).name, "minecraft:air", "{kind}: the blast");
+            assert_eq!(block(198).properties["lit"], "true", "{kind}");
+        });
+    }
+}
+
 /// A resting item moves in one tick of four, but a block that comes to it is pressed in the next tick (`applyEffectsFromBlocksForLastMovements`).
 #[test]
 #[ignore = "daily"]

@@ -9249,9 +9249,11 @@ impl crate::game::ServerGame<'_> {
                         // The rest of an arrow's way, beyond what it pressed up to the canceled hit.
                         if flown.body.arrow.is_some()
                             && let Some(p) = lp.common.lv.bodies.projectiles.remove(key)
-                            && let Some(p) =
-                                self.press_projectile_blocks(lp, key, p, (reached, to))?
                         {
+                            let way = (reached, to);
+                            let Some(p) = self.press_projectile_blocks(lp, key, p, way)? else {
+                                return Ok(());
+                            };
                             lp.common.lv.bodies.projectiles.insert(key, p);
                         }
                     } else {
@@ -9432,7 +9434,7 @@ impl crate::game::ServerGame<'_> {
         result
     }
 
-    /// The plates, tripwires and rails in the way between two places, pressed before the projectile's block effects and its hit. The body is in its column and at the end of the way meanwhile, where the blocks count it; None when a hook took it out.
+    /// The plates, tripwires and rails in the way between two places, pressed before the projectile's block effects and its hit. The body is in its column and at the end of the way meanwhile, where the blocks count it; None when a hook took it out or moved it, and what the hook left stands.
     fn press_projectile_blocks(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -9459,15 +9461,8 @@ impl crate::game::ServerGame<'_> {
         }
         lp.common.lv.bodies.projectiles.insert(key, p);
         // `AbstractArrow.onHitBlock` backs off the face only after the blocks were pressed.
-        let settled = lp.common.lv.store.base(key).map(|b| b.position());
-        let backed_off = settled.filter(|&at| at != to);
-        let occupant = ServerOccupant::Entity(key);
-        if backed_off.is_some() {
-            let _ = self.edit_server(lp).set_position(occupant, to);
-        }
-        self.press_blocks_inside(lp, cells)?;
-        if let Some(at) = backed_off {
-            let _ = self.edit_server(lp).set_position(occupant, at);
+        if !self.press_blocks_from(lp, key, to, cells)? {
+            return Ok(None);
         }
         Ok(lp.common.lv.bodies.projectiles.remove(key))
     }

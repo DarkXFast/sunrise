@@ -3,12 +3,14 @@ use super::*;
 use sunrise_gameplay_common::game::LevelEntities;
 use sunrise_gameplay_common::game::entity::Entity;
 use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
-use sunrise_sim::store::{column::SlotColumn, family::Family};
+use sunrise_sim::store::{
+    column::SlotColumn, family::Family, key::EntityKey, occupant::ServerOccupant,
+};
 
 /// Touches the box of `entity` when it triggers blocks, sweeps them and ticks in a chunk `entity_ticking` accepts.
 fn touch_entity<E: Entity>(
     store: LevelEntities<'_>,
-    key: sunrise_sim::store::key::EntityKey,
+    key: EntityKey,
     entity: &E,
     entity_ticking: &impl Fn(i32, i32) -> bool,
     touch: &mut impl FnMut(Aabb),
@@ -87,6 +89,35 @@ impl crate::game::ServerGame<'_> {
             }
         });
         self.server_process_level_events(lp)
+    }
+
+    /// [`Self::press_blocks_inside`] while the entity `key` stands at `at`, where plates and buttons look for it; its own position comes back after. False when a hook took it out, moved or turned it or changed its motion: its turn is over and what the hook left stands.
+    pub(in crate::game::server_side) fn press_blocks_from(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        at: Vec3,
+        cells: Vec<BlockPos>,
+    ) -> Result<bool> {
+        type Pose = (Vec3, Vec3, [f32; 2]);
+        fn pose(lp: &crate::game::server_side::ServerTurn, key: EntityKey) -> Option<Pose> {
+            let base = lp.common.lv.store.base(key)?;
+            (!base.is_removed()).then(|| (base.position(), base.velocity, [base.yaw, base.pitch]))
+        }
+        let Some((own, ..)) = pose(lp, key) else {
+            return Ok(false);
+        };
+        let who = ServerOccupant::Entity(key);
+        if own != at {
+            let _ = self.edit_server(lp).set_position(who, at);
+        }
+        let before = pose(lp, key);
+        let pressed = self.press_blocks_inside(lp, cells);
+        let stays = before.is_some() && pose(lp, key) == before;
+        if stays && own != at {
+            let _ = self.edit_server(lp).set_position(who, own);
+        }
+        pressed.map(|()| stays)
     }
 
     /// `ServerLevel.tick` up to `ServerChunkCache.tick`'s broadcast and save: scheduled ticks, random ticks in the chunks the tickets simulate.
