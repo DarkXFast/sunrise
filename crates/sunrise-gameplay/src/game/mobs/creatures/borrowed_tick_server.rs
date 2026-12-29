@@ -698,17 +698,20 @@ pub(super) fn base_bits_eq(a: &EntityBase, b: &EntityBase) -> bool {
         && a.removal() == b.removal()
 }
 
+/// Whether a turn that ended at `to` has a position to write: other bits than the stored one, or a box holding a `-0.0`.
+pub(in crate::game) fn needs_move(edit: &ServerEdit<'_>, key: EntityKey, to: Vec3) -> bool {
+    edit.base(key)
+        .is_none_or(|stored| !vec3_bits_eq(stored.position(), to))
+        || edit.view().bounds(key).is_some_and(aabb_has_neg_zero)
+}
+
 /// Writes a turn's working `base` over mob `key`'s stored one: its position, then the base fields a turn moves.
 pub(in crate::game) fn write_turn_base(
     edit: &mut ServerEdit<'_>,
     key: EntityKey,
     base: &EntityBase,
 ) {
-    let needs_move = edit
-        .base(key)
-        .is_none_or(|stored| !vec3_bits_eq(stored.position(), base.position()))
-        || edit.view().bounds(key).is_some_and(aabb_has_neg_zero);
-    if needs_move {
+    if needs_move(edit, key, base.position()) {
         let _ = edit.set_position(ServerOccupant::Entity(key), base.position());
     }
     if let Some((mut actor, _)) = edit.turn_view(key) {

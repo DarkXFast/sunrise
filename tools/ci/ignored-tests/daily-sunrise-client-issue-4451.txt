@@ -1033,6 +1033,7 @@ sunrise-client-gameplay game::client_side::native_block_sprites::texture_atlas_s
 sunrise-client cut_layout::game::native_block_states::crafting_remainder_tests::crafting_remainder_part_override_and_default lib daily resources
 sunrise-client cut_layout::game::native_block_states::crafting_remainder_tests::crafting_remainder_without_parts_matches_data lib daily resources
 sunrise-client cut_layout::game::native_block_states::facts_tests::block_state_facts_read_vanillas_tables_through_the_host lib daily resources
+sunrise-client cut_layout::game::native_block_states::tests::can_occlude_reads_modded_and_vanilla_blocks lib daily child-process
 sunrise-client cut_layout::game::native_block_states::tests::fluid_definitions_and_constraints_use_the_loaded_registry lib daily resources
 sunrise-client cut_layout::game::native_block_states::tests::fluid_type_properties_answer_each_fluid_family lib daily resources
 sunrise-client cut_layout::game::native_block_states::tests::host_key_iteration_matches_the_26_3_registries_in_registry_order lib daily resources

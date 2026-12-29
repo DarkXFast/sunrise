@@ -3864,7 +3864,12 @@ fn tint_item_quad(quad: &mut [Vertex; 4], argb: u32) -> Option<[Vertex; 4]> {
 
 /// `ModelPart.render`: `part`'s faces under its own pose
 /// (`translateAndRotate`), then its children under theirs.
-fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, tint: u32) {
+pub(super) fn draw_model_part(
+    draw: &mut BlockEntityDraw,
+    part: &ModelPart,
+    sprite: Rect,
+    tint: u32,
+) {
     if !part.visible || (part.is_empty() && part.children().next().is_none()) {
         return;
     }
@@ -3992,7 +3997,7 @@ pub mod tests {
 
     /// A quad of `layer` at height `y`, one block wide.
     #[cfg(test)]
-    fn tagged_quad(layer: u32, y: f32) -> [Vertex; 4] {
+    pub(in crate::game) fn tagged_quad(layer: u32, y: f32) -> [Vertex; 4] {
         std::array::from_fn(|i| Vertex {
             pos: [i as f32 % 2.0, y + (i / 2) as f32, 0.0],
             uv: [0.0; 2],
