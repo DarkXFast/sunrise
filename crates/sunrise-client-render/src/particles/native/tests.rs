@@ -1411,13 +1411,17 @@ fn item_fragment_preserves_custom_key_through_admission_and_polytone_matching() 
         _: &mut [f64; 3],
         override_limiter: bool,
         _: bool,
-    ) -> bool {
+    ) -> crate::mod_hooks::ParticleOutcome {
         OBSERVED.lock().unwrap().push((
             options.typed_particle.as_ref().map(|v| v.key()),
             options.mod_particle.as_deref().map(str::to_owned),
             override_limiter,
         ));
-        !CANCEL.load(Ordering::Relaxed)
+        if CANCEL.load(Ordering::Relaxed) {
+            crate::mod_hooks::ParticleOutcome::Drop
+        } else {
+            crate::mod_hooks::ParticleOutcome::Keep
+        }
     }
 
     struct Register(Arc<std::sync::OnceLock<mod_api::ParticleType<mod_api::ItemStack>>>);
