@@ -449,12 +449,12 @@ impl ClientFishingHook {
     }
 }
 
-/// The open book menu's book and page, read with `ClientSession::client_open_book_menu`.
+/// The open lectern menu's book and page, read with `ClientSession::client_open_book_menu`.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct ClientOpenBookMenu {
-    /// The open menu's book; `None` when the book slot is empty.
+    /// The open menu's book; `None` when the book slot is empty or its stack has no mod API form.
     pub book: Option<ItemStack>,
     /// The open menu's zero-based page.
     pub page: i32,
