@@ -154,7 +154,7 @@ impl EffectsRegistrar for PartRegistrar {
                     reason: "only side = \"both\" packages may declare mob effects".into(),
                 });
             }
-            if self.mob_effects.iter().any(|declared| declared.id == id) {
+            if self.mob_effects.iter().any(|declared| *declared.id == *id) {
                 return Err(DeclarationError::Rejected {
                     id,
                     reason: "duplicate mob effect".into(),
