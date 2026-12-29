@@ -299,6 +299,34 @@ fn an_ender_eye_a_compass_and_a_minecart_end_the_click_where_vanilla_does() {
                 (true, vec!["use_item_on"], Some((Hand::Main, 1, 6))),
                 "on a lodestone"
             );
+            for (item, pos) in [
+                ("minecraft:ender_eye", [0, 63, 2]),
+                ("minecraft:compass", [0, 63, 10]),
+            ] {
+                let mut stack = ItemStack::new(item, 4);
+                stack.data_mut().set_other(
+                    "minecraft:use_cooldown",
+                    Some(Tag::Compound(
+                        [
+                            ("seconds".into(), Tag::Float(1.0_f32.to_bits())),
+                            ("cooldown_group".into(), Tag::String("test:use_on".into())),
+                        ]
+                        .into(),
+                    )),
+                );
+                lp.common.pl.cooldowns.remove("test:use_on");
+                click(game, lp, stack, pos);
+                assert!(
+                    lp.common.pl.cooldowns.is_on_cooldown("test:use_on"),
+                    "{item} starts its use_cooldown"
+                );
+                assert_eq!(
+                    lp.common.pl.inventory[0].as_ref().map(|s| s.count),
+                    Some(4),
+                    "{item} is not spent by this client"
+                );
+            }
+            lp.common.pl.cooldowns.remove("test:use_on");
             assert_eq!(
                 click(
                     game,

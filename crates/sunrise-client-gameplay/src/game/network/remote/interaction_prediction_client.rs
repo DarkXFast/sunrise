@@ -1028,12 +1028,18 @@ impl crate::game::ClientGame<'_> {
             }
             "minecraft:ender_eye" if self.frame_takes_eye(lp, hit.pos) => {
                 // EnderEyeItem.useOn: SUCCESS into an empty frame (the server sets it), swing and end the click.
-                self.with_hand(lp, hand, |g, lp| g.swing_hand(lp, hand, animation));
+                self.with_hand(lp, hand, |g, lp| {
+                    g.client_apply_after_use_components(lp, stack);
+                    g.swing_hand(lp, hand, animation)
+                });
                 return true;
             }
             "minecraft:compass" if &*self.block_name(lp, hit.pos) == "minecraft:lodestone" => {
                 // CompassItem.useOn on a lodestone: SUCCESS on the client too, swing and end the click.
-                self.with_hand(lp, hand, |g, lp| g.swing_hand(lp, hand, animation));
+                self.with_hand(lp, hand, |g, lp| {
+                    g.client_apply_after_use_components(lp, stack);
+                    g.swing_hand(lp, hand, animation)
+                });
                 return true;
             }
             "minecraft:potion"

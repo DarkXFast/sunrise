@@ -109,15 +109,17 @@ impl crate::game::ClientGame<'_> {
         }
         let slot = self.held_slot(&lp.common);
         let current = self.common.stack_in(&lp.common, slot);
-        if current.is_none_or(|stack| stack.count >= stack_before.count) {
+        if current.map_or(0, |stack| stack.count) >= stack_before.count {
             return;
         }
+        // Emptied hand only: `LivingEntity.handleExtraItemsCreatedOnUse` is empty on the client, and `ServerPlayer`'s override adds or drops the surplus.
         if current.is_none_or(|stack| stack.is_empty())
             && let Some(remainder) = sunrise_sim::item_sync::use_remainder(
                 stack_before,
                 self.items().get(&stack_before.item),
             )
         {
+            let remainder = remainder.created(self.items());
             *self.common.stack_in_mut(&mut lp.common, slot) = Some(remainder);
         }
     }
