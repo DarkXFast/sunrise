@@ -109,6 +109,29 @@ pub fn pack_stack(
     )
 }
 
+/// The stack of a world opened in safe mode: its own packs are known but none is on.
+fn safe_mode_stack(
+    world_dir: &std::path::Path,
+    resources: &std::path::Path,
+    builtin_source: &sunrise_assets::resource_source::ResourceSource,
+    content_source: &sunrise_assets::resource_source::ResourceSource,
+    enabled_features: &[String],
+    additional: &[Arc<DataPack>],
+) -> PackStack {
+    let packs = sunrise_gameplay_common::game::pack_discovery::data_repository(
+        world_dir, resources, additional,
+    );
+    let enabled = datapack::safe_mode_selection(&packs, enabled_features);
+    PackStack::new(
+        builtin_source,
+        content_source,
+        false,
+        packs,
+        enabled,
+        enabled_features,
+    )
+}
+
 /// Build the Create World stack from the temporary datapacks folder and the resources root.
 pub(in crate::game) fn creation_stack(
     pack_dir: Option<&std::path::Path>,
@@ -287,7 +310,19 @@ impl crate::game::ServerGame<'_> {
         // An opening world's state is the server's only once its level is known to fit.
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
+        let safe_mode = opening.as_deref().is_some_and(|world| world.safe_mode);
         let discover = |world_dir: &std::path::Path| {
+            if safe_mode {
+                let stack = safe_mode_stack(
+                    world_dir,
+                    &resources,
+                    data,
+                    &changes,
+                    enabled_features,
+                    &additional,
+                );
+                return (false, stack);
+            }
             let vanilla_disabled = if opening_world {
                 // `DataPackConfig` keeps `vanilla` in Disabled across opens.
                 datapack::vanilla_disabled(world_dir)
@@ -437,7 +472,9 @@ impl crate::game::ServerGame<'_> {
         }
         // World open (`configurePackRepository`) and `/reload` (`reloadResources`) save the
         // selection over the packs that exist now. A world with no saved one has nothing to drop.
-        if self
+        if safe_mode {
+            self.save_safe_mode_settings();
+        } else if self
             .server
             .session
             .root()
@@ -521,6 +558,20 @@ impl crate::game::ServerGame<'_> {
         }
         self.server.fns.0.store = store;
         self.sync_function_registries();
+    }
+    /// Safe mode's selection replaces the saved one, and nothing is saved as disabled: the packs
+    /// it left out are new to the next open and to `/reload`, which turn them on again. A world
+    /// with no saved selection already says that.
+    fn save_safe_mode_settings(&self) {
+        let Ok(root) = self.server.session.root() else {
+            return;
+        };
+        let file = rel_path("datapacks.json");
+        if root.exists(&file) {
+            let enabled = &self.server.fns.0.enabled;
+            let json = serde_json::json!({"enabled": enabled, "disabled": []});
+            let _ = root.write_bytes_atomic(&file, json.to_string().as_bytes());
+        }
     }
     pub fn save_datapack_settings(&self) {
         let json = datapack::selection_json(
