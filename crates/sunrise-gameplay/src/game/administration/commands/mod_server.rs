@@ -1219,6 +1219,12 @@ impl crate::game::ServerGame<'_> {
         let look_at =
             |this: &Self, lp: &crate::game::server_side::ServerTurn, t: Target, at: [f64; 3]| {
                 let f = facing?;
+                // It looks once it is there, and a frame, painting or knot stands at its place on the block.
+                let stands = t
+                    .non_player_entity_id()
+                    .and_then(|id| entity_key_of(&lp.common.lv.store, id as u32))
+                    .and_then(|key| Self::place_on_block(lp, key, Vec3::new(at[0], at[1], at[2])));
+                let at = stands.map_or(at, |(at, _)| [at.x, at.y, at.z]);
                 let eye = if anchored_eyes {
                     at[1] + this.server_target_eye_height(lp, t)
                 } else {
@@ -1846,8 +1852,8 @@ impl crate::game::ServerGame<'_> {
     }
     /// The entities of the level in place a selector can find: one walk over
     /// the entity lists (a kind added there joins `@e` once it names its
-    /// `Target`), then the kinds that are not on the walk. An
-    /// unsorted selector lists them in that order.
+    /// `Target`), then the kinds that are not on the walk. The order is the
+    /// storage's: a selector reorders them.
     /// With only the `Entity::isAlive` ones when `alive_only`:
     /// `EntitySelectorParser` gives `@e` and `@n` that predicate, so a killed
     /// mob through its death animation, a stand or a dragon at no health is

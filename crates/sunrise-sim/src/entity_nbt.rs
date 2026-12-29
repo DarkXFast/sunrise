@@ -4858,6 +4858,9 @@ mod mod_thrown_nbt_tests;
 mod equipment_tests;
 
 #[cfg(test)]
+mod drop_chances_tests;
+
+#[cfg(test)]
 mod axolotl_memory_ttl_tests;
 
 #[cfg(test)]

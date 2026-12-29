@@ -319,8 +319,8 @@ fn check_values(level: &Level, attributes: &Catalog) -> Result<(), String> {
     // `MAX_ABSORPTION` 0 to 2048): health is at most `max_health`'s maximum and absorption inside
     // `max_absorption`'s bounds. The bounds vanilla's own data keeps (26.3's bytecode): an effect's
     // amplifier is 0 to 255 (`MobEffectInstance` clamps it), and food exhaustion is at most 40
-    // (`FoodData.addExhaustion`). A stack's count needs nothing here: `item_from_nbt_as_written` takes one out of
-    // `ItemStack`'s `intRange(1, 99)` as 1.
+    // (`FoodData.addExhaustion`). A stack's count needs nothing here: `item_from_nbt_as_written` takes
+    // one out of `ItemStack`'s `intRange(1, 99)` (or a mod's raised default) as 1.
     let bounds = |name| attributes.definition(name).and_then(Definition::bounds);
     let health = f64::from(level.health);
     let absorption = f64::from(level.absorption);

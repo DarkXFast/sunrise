@@ -231,6 +231,7 @@ impl crate::game::CommonGame<'_> {
         pos: BlockPos,
         piston: MovingPiston,
         saved: Option<&ChunkExtras>,
+        items: &sunrise_items::items::Items,
     ) {
         lp.lv.block_ticks.load_moving_piston(pos, piston);
         let Some(tag) = saved
@@ -247,7 +248,8 @@ impl crate::game::CommonGame<'_> {
             block,
             &lp.lv.world.item_catalog,
         ) {
-            Some((_, entity)) => {
+            Some((_, mut entity)) => {
+                crate::game::jukebox_common::settle_loaded_song(&mut entity, None, items);
                 let attachments = match attachment_compound(tag.get(ATTACHMENTS_KEY)) {
                     Ok(Some(data)) => Some(Attachments::from_nbt(data.clone())),
                     Ok(None) => None,

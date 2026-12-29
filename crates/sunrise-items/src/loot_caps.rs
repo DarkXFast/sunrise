@@ -226,22 +226,26 @@ impl<'a> ItemCaps<'a> {
     }
 
     /// The candidate's stack with its pending removal markers resolved against the prototype.
-    fn resolved(&self, c: &LootCandidate) -> ItemStack {
-        c.clone().into_item_stack(self.items)
+    fn resolved<'c>(&self, c: &'c LootCandidate) -> Cow<'c, ItemStack> {
+        c.resolved(self.items)
     }
 
-    /// The enchantments a holder set names, or all of them when the function leaves it out.
+    /// `Registry.listElements` of the enchantments: `RegistryDataLoader` registers them in `Identifier` order.
+    fn enchantment_elements(&self) -> Vec<Arc<str>> {
+        let list = &self.items.enchantments.list;
+        let mut ids: Vec<Arc<str>> = list.iter().map(|e| Arc::clone(&e.id)).collect();
+        ids.sort_by(|a, b| identifier_order(a).cmp(&identifier_order(b)));
+        ids
+    }
+
+    /// The enchantments a holder set names, or the whole registry when the function leaves it out.
     fn enchantment_pool(
         &self,
         options: Option<&HolderSetNode>,
     ) -> Result<Vec<Arc<str>>, LootError> {
         let enchantments = &self.items.enchantments;
         let Some(node) = options else {
-            return Ok(enchantments
-                .list
-                .iter()
-                .map(|e| Arc::clone(&e.id))
-                .collect());
+            return Ok(self.enchantment_elements());
         };
         if node.registry != RegistryKind::Enchantment {
             return Err(LootError::Effect(format!(
@@ -451,11 +455,9 @@ impl<'a> LootItems for ItemCaps<'a> {
                     .collect(),
             ),
             "enchantment" => Some(
-                self.items
-                    .enchantments
-                    .list
+                self.enchantment_elements()
                     .iter()
-                    .map(|e| e.id.to_string())
+                    .map(|id| id.to_string())
                     .collect(),
             ),
             "potion" => Some(
@@ -492,12 +494,16 @@ impl<'a> LootItems for ItemCaps<'a> {
         }
     }
 
+    fn potion_effects(&self, potion: &str) -> Vec<(String, i32, i32)> {
+        sunrise_game_data::potions::effects_of(potion)
+    }
+
     /// `MobEffect.isInstantenous` for a registered effect.
     fn effect_instantaneous(&self, id: &Identifier) -> Option<bool> {
         sunrise_game_data::potions::effect(id.as_str()).map(|effect| effect.instant)
     }
 
-    /// `EnchantmentHelper.selectEnchantment` over the options, every enchantment by default.
+    /// `EnchantmentHelper.selectEnchantment` over the options, every enchantment by default (`EnchantmentHelper.enchantItem`).
     fn select_enchantments(
         &self,
         c: &LootCandidate,
@@ -539,7 +545,7 @@ impl<'a> LootItems for ItemCaps<'a> {
         c: &LootCandidate,
         options: Option<&HolderSetNode>,
         only_compatible: bool,
-    ) -> Result<Vec<(String, i32, i32)>, LootError> {
+    ) -> Result<Vec<(Arc<str>, i32, i32)>, LootError> {
         let enchantments = &self.items.enchantments;
         let pool = self.enchantment_pool(options)?;
         let item = c.item();
@@ -553,7 +559,7 @@ impl<'a> LootItems for ItemCaps<'a> {
                 continue;
             }
             let max = i32::try_from(definition.max_level).unwrap_or(i32::MAX);
-            out.push((id.to_string(), 1, max));
+            out.push((id, 1, max));
         }
         Ok(out)
     }
@@ -562,6 +568,21 @@ impl<'a> LootItems for ItemCaps<'a> {
     fn stack_components(&self, s: &dyn LootStackAccess) -> Result<Compound, LootError> {
         let stack = self.from_view(s)?.into_item_stack(self.items);
         Ok(crate::item_data::effective_components(&stack, self.items))
+    }
+
+    fn stack_components_named(
+        &self,
+        s: &dyn LootStackAccess,
+        names: &[Box<str>],
+    ) -> Result<Compound, LootError> {
+        let named = |stack: &ItemStack| {
+            crate::item_data::effective_components_named(stack, self.items, names)
+        };
+        let own = s.as_any().and_then(|own| own.downcast_ref());
+        Ok(match own {
+            Some(candidate) => named(&self.resolved(candidate)),
+            None => named(&self.from_view(s)?.into_item_stack(self.items)),
+        })
     }
 
     fn item_prototype(&self, item: &str) -> Option<&Compound> {
@@ -700,5 +721,55 @@ impl<'a> SequencePool<'a> {
 impl LootSequences for SequencePool<'_> {
     fn sequence(&mut self, id: &Identifier) -> &mut dyn RollRandom {
         self.sequences.get(id.as_str(), self.world_seed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_core::random::LegacyRandom;
+    use sunrise_game_data::tags::TagSources;
+
+    /// Without `options` the enchant functions draw from the whole registry in `Identifier` order,
+    /// a pack's entries sorted in by path and those outside `#in_enchanting_table` included.
+    #[test]
+    fn enchanting_without_options_draws_from_the_whole_registry_in_order() {
+        let mut items = crate::enchant::tests::sample_items();
+        items.enchantments = Arc::new(crate::enchant::tests::sample());
+        let generation = TagGeneration::bind_with_rows([], &TagSources::default());
+        let registries = ItemRegistries::bind(&generation);
+        let caps = ItemCaps::new(&items, &registries);
+        let book = LootCandidate::from_item(BOOK, 1);
+        let order = [
+            "minecraft:binding_curse",
+            "test:clinging",
+            "minecraft:feather_falling",
+            "minecraft:mending",
+            "minecraft:sharpness",
+            "minecraft:smite",
+            "minecraft:unbreaking",
+        ];
+
+        let options = caps.random_enchant_options(&book, None, true).unwrap();
+        let ids: Vec<&str> = options.iter().map(|(id, _, _)| &**id).collect();
+        assert_eq!(ids, order);
+
+        let every = HolderSetNode {
+            registry: RegistryKind::Enchantment,
+            tag: None,
+            ids: order.map(|id| Identifier::parse(id).unwrap()).into(),
+            rows: Box::new([]),
+        };
+        let mut mended = false;
+        for seed in 0..64 {
+            let select = |options| {
+                caps.select_enchantments(&book, 30, options, &mut LegacyRandom::new(seed))
+                    .unwrap()
+            };
+            let chosen = select(None);
+            assert_eq!(chosen, select(Some(&every)), "seed {seed}");
+            mended |= chosen.iter().any(|(id, _)| id == "minecraft:mending");
+        }
+        assert!(mended, "an enchantment outside the table's tag is offered");
     }
 }

@@ -14,6 +14,7 @@ use sunrise_core::{
     nbt::{JavaString, Tag},
 };
 use sunrise_items::firework::{DYE_FIREWORK_COLORS, FireworkExplosion, FireworkShape};
+use sunrise_world::item_defaults::{VANILLA_STACK_CEILING, stack_ceiling, stack_count_in_range};
 use sunrise_world::native_load_context::{LoadContext, LoopContext};
 use sunrise_world::{component_patch::Patch, loot::PackOverlay};
 mod book_view;
@@ -93,14 +94,17 @@ pub struct Template {
     pub components: Option<Tag>,
 }
 /// `ItemStackTemplate.CODEC` count: absent means 1, present must be an
-/// integer in `1..=99` (`ExtraCodecs.intRange(1, 99)`), else the whole recipe
-/// load is refused.
-pub(crate) fn template_count(v: &Value) -> Option<u32> {
+/// integer in `1..=99` (`ExtraCodecs.intRange(1, 99)`) or up to the raised default of
+/// `item`, else the whole recipe load is refused.
+pub(crate) fn template_count(v: &Value, item: Option<&str>) -> Option<u32> {
     match v.get("count") {
         None => Some(1),
         Some(c) => c
-            .as_u64()
-            .filter(|n| (1..=99).contains(n))
+            .as_i64()
+            .filter(|&n| match item {
+                Some(item) => stack_count_in_range(item, n),
+                None => (1..=i64::from(VANILLA_STACK_CEILING)).contains(&n),
+            })
             .map(|n| n as u32),
     }
 }
@@ -119,8 +123,8 @@ impl Template {
             items,
         );
         Some(Self {
+            count: template_count(v, item.as_deref())?,
             item,
-            count: template_count(v)?,
             damage: made.damage,
             extra: made.extra,
             components,
@@ -2502,7 +2506,7 @@ impl Recipes {
                 let info = self.items.get(result.item.as_ref());
                 let max_stack = result
                     .effective_max_stack_size(info)
-                    .filter(|&n| (1..=99).contains(&n))?;
+                    .filter(|n| (1..=i64::from(stack_ceiling(&result.item))).contains(n))?;
                 if result.item.as_ref() == "minecraft:air"
                     || result.count == 0
                     || i64::from(result.count) > max_stack

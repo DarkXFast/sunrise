@@ -506,7 +506,10 @@ pub(crate) fn network_stack_projecting(
     projected: &dyn Fn(&Admitted),
 ) -> Stack {
     let enchantment_id = |name: &str| synced_id("minecraft:enchantment", name);
-    let mut stack = Stack::new(item_id(&s.item), s.count as i32);
+    let mut stack = Stack::new(
+        item_id(&s.item),
+        sunrise_protocol::item::wire_count(s.count),
+    );
     if stack.item <= 0 {
         log::warn!("Cannot send item {}: no registered network id", s.item);
     }
@@ -914,7 +917,7 @@ pub(crate) fn network_stack_projecting(
             .removed
             .push(sunrise_protocol::item::component::RARITY);
     }
-    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=99 on this stack, not the
+    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=99 (or up to a mod's raised default) on this stack, not the
     // item's default. A removed component falls back to that default.
     if s.data()
         .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
@@ -924,7 +927,7 @@ pub(crate) fn network_stack_projecting(
             .push(sunrise_protocol::item::component::MAX_STACK_SIZE);
     } else if let Some(sunrise_core::nbt::Tag::Int(n)) =
         s.data().and_then(|d| d.other("minecraft:max_stack_size"))
-        && (1..=99).contains(n)
+        && (1..=sunrise_world::item_defaults::stack_ceiling(&s.item)).contains(n)
     {
         stack.added.push((
             sunrise_protocol::item::component::MAX_STACK_SIZE,
@@ -1334,6 +1337,46 @@ mod tests {
         received.removed.sort_unstable();
         assert_eq!(received.removed, [4, 10, 300]);
         assert!(received.added.is_empty());
+    }
+
+    #[test]
+    fn a_count_past_the_wires_int_saturates_and_the_clients_echo_agrees() {
+        use sunrise_protocol::item::{DelimitedSlot, Hashed, HashedSlot, NoNames, Slot};
+        const MAX: u32 = i32::MAX as u32;
+        let encode = |count| {
+            let mut item = ItemStack::new("minecraft:iron_sword", count);
+            item.damage = 11;
+            let sent = stack_to_network(|_| 7, |_, _| None, &Some(item.clone()));
+            assert_eq!(item.count, count, "the stored amount stays");
+            sent
+        };
+        for count in [MAX, MAX + 1, u32::MAX] {
+            let sent = encode(count);
+            let mut writer = Writer::new();
+            Slot::write(&sent, &mut writer);
+            let mut reader = Reader::new(&writer.data);
+            let received = Slot::read(&mut reader).unwrap().unwrap();
+            assert_eq!(reader.remaining(), 0, "{count}");
+            assert_eq!((received.item, received.count), (7, i32::MAX), "{count}");
+            assert_eq!(received.damage(), 11, "{count}");
+
+            let mut writer = Writer::new();
+            DelimitedSlot::write(&sent, &mut writer);
+            let mut reader = Reader::new(&writer.data);
+            let received = DelimitedSlot::read(&mut reader).unwrap().unwrap();
+            assert_eq!(reader.remaining(), 0, "{count}");
+            assert_eq!(received.count, i32::MAX, "{count}");
+
+            // The client hashes the stack it was shown; the server compares its own full amount.
+            let shown = encode(received.count as u32).unwrap();
+            let echo = Some(Hashed::create(&shown, &NoNames).unwrap());
+            let mut writer = Writer::new();
+            HashedSlot::write(&echo, &mut writer);
+            let mut reader = Reader::new(&writer.data);
+            let echo = HashedSlot::read(&mut reader).unwrap().unwrap();
+            assert_eq!(reader.remaining(), 0, "{count}");
+            assert!(echo.matches(&sent.unwrap(), &NoNames), "{count}");
+        }
     }
 
     #[test]

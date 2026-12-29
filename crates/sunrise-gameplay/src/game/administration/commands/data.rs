@@ -620,6 +620,11 @@ impl crate::game::ServerGame<'_> {
         else {
             return false;
         };
+        sunrise_gameplay_common::game::jukebox_common::settle_loaded_song(
+            &mut new,
+            previous,
+            self.items(),
+        );
         sunrise_gameplay_common::game::native_hooks::SharedGameExt1::apply_sign_defaults_for_missing_sides(
             self, lp, state, &mut new, tag,
         );
@@ -883,15 +888,16 @@ impl crate::game::ServerGame<'_> {
             } else {
                 "minecraft:context_float_provider"
             };
-            let (_, provider) = self.provider_arg(ctx, registry)?;
+            let argument = self.provider_arg(ctx, registry)?;
+            let provider = argument.provider();
             if integer {
                 // ContextIntProvider.getInt: an ArithmeticException reads as 0.
-                let value = self.provider_int(lp, &provider, &compute).unwrap_or(0);
+                let value = self.provider_int(lp, provider, &compute).unwrap_or(0);
                 vec![Tag::Int(value)]
             } else {
                 // ContextFloatProvider.getFloat: a failure or a non-finite
                 // value reads as 0.
-                let value = self.provider_float(lp, &provider, &compute).unwrap_or(0.0);
+                let value = self.provider_float(lp, provider, &compute).unwrap_or(0.0);
                 let value = if value.is_finite() { value } else { 0.0 };
                 vec![Tag::Float(value.to_bits())]
             }
@@ -1125,8 +1131,7 @@ impl crate::game::ServerGame<'_> {
         if matches!(kind, "minecraft:player" | "minecraft:fishing_bobber") {
             return Err(err("entity.not_summonable", &[&kind]));
         }
-        let peaceful = self.difficulty_id(lp) == 0;
-        if peaceful
+        if self.difficulty_id(lp) == 0
             && self
                 .common
                 .res
@@ -1153,14 +1158,11 @@ impl crate::game::ServerGame<'_> {
             });
             set_key(&mut tag, "home_pos", Tag::IntArray(home.to_vec()));
         }
-        if peaceful {
-            self.prune_peaceful_summon_passengers(&mut tag);
-        }
         place_summoned(&mut tag, pos);
         let Some(tree) = self.stage_entity_tree(tag) else {
             return Ok(None);
         };
-        // Check UUIDs only for the feature-eligible tree that will be published.
+        // Check UUIDs only for the spawnable tree that will be published.
         if self.summon_tree_uuids(tree.tag()).into_iter().any(|u| {
             lp.common
                 .lv
@@ -1179,29 +1181,6 @@ impl crate::game::ServerGame<'_> {
             return Err(err("commands.summon.failed.uuid", &[]));
         }
         Ok(target)
-    }
-
-    /// Checked `EntityType.loadEntityRecursive` drops an ineligible passenger
-    /// and its entire subtree before UUID admission. Filter only the summon
-    /// input; the shared loader must still restore those entities from saves.
-    pub(in crate::game::server_side) fn prune_peaceful_summon_passengers(&self, tag: &mut Tag) {
-        let Tag::Compound(compound) = tag else { return };
-        if let Some(Tag::List(riders)) = compound.get_str_mut("Passengers") {
-            riders.retain_mut(|rider| {
-                if let Some(kind) = entity_nbt::kind(rider)
-                    && self
-                        .common
-                        .res
-                        .mob_types()
-                        .get(&kind)
-                        .is_some_and(|t| !t.allowed_in_peaceful())
-                {
-                    return false;
-                }
-                self.prune_peaceful_summon_passengers(rider);
-                true
-            });
-        }
     }
 }
 

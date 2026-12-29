@@ -20,6 +20,7 @@ use sunrise_core::{
     nbt::Tag,
     random::RandomSource,
 };
+use sunrise_world::item_defaults::VANILLA_STACK_CEILING;
 use sunrise_world::registry::{BlockRegistry, BlockStateId};
 use sunrise_world::{
     item_defaults::ItemDefaults,
@@ -456,6 +457,12 @@ pub const VANILLA_BUNDLE_ITEMS: [&str; 17] = [
 ];
 
 impl ItemInfo {
+    /// The highest count and `max_stack_size` a stack of this item takes: vanilla's 99, or this
+    /// item's default size a native mod raised past it.
+    pub fn stack_ceiling(&self) -> u32 {
+        self.max_stack.max(VANILLA_STACK_CEILING as u32)
+    }
+
     /// Whether this item is the vanilla item `vanilla`, or a content mod's item
     /// copied from it: what vanilla's `instanceof` on the item's class asks
     /// (a content item copies its template's class, as a NeoForge mod's
@@ -906,7 +913,7 @@ pub struct Items {
     pub enchantments: Arc<crate::enchant::Enchantments>,
 }
 /// Rows of the catalog's own registries for its first loot bind; the server rebinds with live rows.
-struct CatalogSources {
+pub struct CatalogSources {
     rows: [FxHashMap<String, u32>; 4], // LOOKUP
     block_tags: FxHashSet<String>,     // LOOKUP
     instruments: Arc<HashMap<String, Instrument>>,
@@ -915,7 +922,45 @@ struct CatalogSources {
 }
 
 impl CatalogSources {
-    fn of(items: &Items) -> Self {
+    /// The rows and the item tags of `items`, for loot that runs without a server's own generation.
+    pub fn tag_generation(&self, items: &Items) -> sunrise_game_data::tags::TagGeneration {
+        use sunrise_game_data::tags::{RegistrySource, TagGeneration, TagSources};
+        let parse = |id: &str| Identifier::parse(id).ok();
+        let item = RegistrySource {
+            ids: items
+                .registry_order
+                .iter()
+                .filter_map(|id| parse(id))
+                .collect(),
+            tags: items
+                .item_tag_order
+                .iter() // ORDER-FREE: each tag is bound by its own name
+                .filter_map(|(tag, ids)| {
+                    Some((parse(tag)?, ids.iter().filter_map(|id| parse(id)).collect()))
+                })
+                .collect(),
+        };
+        let registries = self.rows.iter().zip(0..); // ORDER-FREE: each registry brings its own number
+        let rows = registries.flat_map(|(rows, registry)| {
+            rows.iter() // ORDER-FREE: each id brings its own row
+                .map(move |(id, row)| {
+                    (
+                        sunrise_world::rows::RowRegistry(registry),
+                        id.as_str(),
+                        *row,
+                    )
+                })
+        });
+        TagGeneration::bind_with_rows(
+            rows,
+            &TagSources {
+                item,
+                ..TagSources::default()
+            },
+        )
+    }
+
+    pub fn of(items: &Items) -> Self {
         let ordered = |ids: Vec<&str>| {
             ids.into_iter()
                 .enumerate()
@@ -4452,16 +4497,20 @@ fn prototype_int(
 /// when the data carries one (`!minecraft:max_stack_size` pinning it to 1),
 /// else the item's own maximum and 64 for an item the registry does not know.
 pub fn item_max_stack(items: &Items, stack: &ItemStack) -> u32 {
+    let info = items.get(&stack.item);
+    let ceiling = info.map_or(VANILLA_STACK_CEILING as u32, ItemInfo::stack_ceiling);
     let patched = stack.data().and_then(|d| {
         if d.other("!minecraft:max_stack_size").is_some() {
             return Some(1);
         }
         match d.other("minecraft:max_stack_size") {
-            Some(sunrise_core::nbt::Tag::Int(n)) if (1..=99).contains(n) => Some(*n as u32),
+            Some(sunrise_core::nbt::Tag::Int(n)) => {
+                u32::try_from(*n).ok().filter(|n| (1..=ceiling).contains(n))
+            }
             _ => None,
         }
     });
-    patched.unwrap_or_else(|| items.get(&stack.item).map_or(64, |i| i.max_stack))
+    patched.unwrap_or_else(|| info.map_or(64, |i| i.max_stack))
 }
 
 #[cfg(test)]

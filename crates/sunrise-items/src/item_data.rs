@@ -13,6 +13,7 @@ pub mod custom_model_data;
 #[path = "item_data/ingredient_components.rs"]
 pub mod ingredient_components;
 mod persistence;
+mod wire_patch;
 use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
 use persistence::encode_persistent_components;
@@ -466,6 +467,7 @@ fn enchantments_equal(first: &[(Arc<str>, u32)], second: &[(Arc<str>, u32)]) -> 
 }
 
 use sunrise_world::component_value::{consume_effects::Admitted, source::normalized_identifier};
+use sunrise_world::item_defaults::{VANILLA_STACK_CEILING, stack_count_in_range};
 
 /// A saved consumable decoded once for use animation, countdown and completion.
 #[derive(Clone, Debug, PartialEq)]
@@ -526,11 +528,20 @@ struct WireData {
     effect_mapping: Option<Arc<()>>,
     admitted_effects: Arc<[Admitted]>,
     effect_refused: bool,
+    /// The id a component's name has in `patch`.
+    component_id: fn(&str) -> Option<i32>,
 }
 
 impl Wire {
     pub fn new(decoded: ItemStack, patch: Arc<[u8]>) -> Self {
-        Self::from_network(decoded, patch, None, Arc::default(), false)
+        Self::from_network(
+            decoded,
+            patch,
+            None,
+            Arc::default(),
+            false,
+            sunrise_world::component_value::types::builtin_component_id,
+        )
     }
 
     pub fn from_network(
@@ -539,6 +550,7 @@ impl Wire {
         effect_mapping: Option<Arc<()>>,
         admitted_effects: Arc<[Admitted]>,
         effect_refused: bool,
+        component_id: fn(&str) -> Option<i32>,
     ) -> Self {
         Self(Some(Arc::new(WireData {
             decoded,
@@ -546,6 +558,40 @@ impl Wire {
             effect_mapping,
             admitted_effects,
             effect_refused,
+            component_id,
+        })))
+    }
+
+    /// The patch and the stack decoded from it, both without the entries of `ids`; none once no
+    /// entry is left.
+    fn without(&self, ids: &[String]) -> Self {
+        let Some(wire) = self.0.as_deref() else {
+            return Self::default();
+        };
+        // A name without an id was never in the patch: the patch's names come from the same ids.
+        let kinds: Vec<i32> = ids
+            .iter()
+            .filter_map(|id| (wire.component_id)(id))
+            .collect();
+        let Some(patch) = wire_patch::without(&wire.patch, &kinds) else {
+            log::warn!(
+                "Sunrise: E_WIRE_PATCH_MALFORMED: dropped the unreadable retained component patch of {}",
+                wire.decoded.item
+            );
+            return Self::default();
+        };
+        let Some(patch) = patch else {
+            return Self::default();
+        };
+        let mut decoded = wire.decoded.clone();
+        decoded.drop_component_entries(ids);
+        Self(Some(Arc::new(WireData {
+            decoded,
+            patch: patch.into(),
+            effect_mapping: wire.effect_mapping.clone(),
+            admitted_effects: wire.admitted_effects.clone(),
+            effect_refused: wire.effect_refused,
+            component_id: wire.component_id,
         })))
     }
 
@@ -1333,6 +1379,15 @@ impl ItemStack {
             None => Some(1),
         }
     }
+    /// `ItemInstance.getMaxStackSize` as a slot applies it: the effective size, kept to
+    /// `1..=`[`ItemInfo::stack_ceiling`]. A malformed legacy patch leaves the item's own size.
+    pub fn max_stack_size(&self, info: Option<&ItemInfo>) -> u32 {
+        let ceiling = info.map_or(VANILLA_STACK_CEILING as u32, ItemInfo::stack_ceiling);
+        match self.effective_max_stack_size(info) {
+            Some(size) => size.clamp(1, i64::from(ceiling)) as u32,
+            None => info.map_or(64, |i| i.max_stack).max(1),
+        }
+    }
     /// Effective villager food nutrition, including a stack's override or removal.
     pub fn villager_food(&self, info: Option<&ItemInfo>) -> Option<i32> {
         if let Some(data) = self.data() {
@@ -1545,17 +1600,21 @@ impl ItemStack {
         if idle.is_empty() {
             return;
         }
-        if idle.iter().any(|id| id == "minecraft:damage") {
+        self.drop_component_entries(&idle);
+    }
+    /// Remove the sets and removals of `ids` from the patch, in the bytes a server sent too.
+    fn drop_component_entries(&mut self, ids: &[String]) {
+        if ids.iter().any(|id| id == "minecraft:damage") {
             self.damage = 0;
         }
         let Some(data) = self.extra.as_deref_mut() else {
             return;
         };
-        if data.ominous_banner && idle.iter().any(|id| is_ominous_component(id)) {
+        if data.ominous_banner && ids.iter().any(|id| is_ominous_component(id)) {
             data.materialize_ominous_banner();
         }
-        data.apply_component_changes(None, idle.iter().map(String::as_str));
-        data.wire = Wire::default();
+        data.apply_component_changes(None, ids.iter().map(String::as_str));
+        data.wire = data.wire.without(ids);
         self.tidy();
     }
     /// Canonicalizes the component representation and drops an all-default box.
@@ -1813,17 +1872,15 @@ impl ItemStack {
         if !has_instance_identity_components() {
             return;
         }
-        let Some(data) = self.extra.as_deref_mut() else {
-            return;
-        };
-        let before = data.other.len();
-        data.other
-            .retain(|(k, _)| !is_instance_identity_component(k));
-        if data.other.len() != before {
-            data.wire = Wire::default();
-            if *data == StackData::default() {
-                self.extra = None;
-            }
+        let ids: Vec<String> = self
+            .data()
+            .into_iter()
+            .flat_map(|data| &data.other)
+            .filter(|(key, _)| is_instance_identity_component(key))
+            .map(|(key, _)| key.strip_prefix('!').unwrap_or(key).to_owned())
+            .collect();
+        if !ids.is_empty() {
+            self.drop_component_entries(&ids);
         }
     }
     /// Compare live component identity as `PatchedDataComponentMap.fromPatch` does:
@@ -2271,10 +2328,9 @@ fn template_from_with(tag: &Tag, effects: Option<&Arc<[Admitted]>>) -> Option<It
     if id == "minecraft:air" {
         return None;
     }
-    // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
-    // template outside it does not decode.
+    // `ItemStackTemplate.CODEC`: a template whose `count` is out of range does not decode.
     let count = tag.get("count").and_then(int).unwrap_or(1);
-    if !(1..=99).contains(&count) {
+    if !stack_count_in_range(&id, count) {
         return None;
     }
     let (damage, extra) = decode_components_inner(tag.get("components"), true, effects);
@@ -2508,6 +2564,25 @@ pub fn effective_components(
         items.component_defaults.get(stack.item.as_ref()),
         component_snapshot(stack).as_ref(),
     )
+}
+
+/// The `names` of `effective_components`, without a copy of the others.
+pub fn effective_components_named(
+    stack: &ItemStack,
+    items: &crate::items::Items,
+    names: &[Box<str>],
+) -> sunrise_core::nbt::Compound {
+    let prototype = items.component_defaults.get(stack.item.as_ref());
+    let own = names.iter().filter_map(|name| {
+        let value = prototype?.get_str(name)?;
+        Some(((&**name).into(), value.clone()))
+    });
+    let patch = encode_persistent_components(stack, true, &|id| {
+        names
+            .iter()
+            .any(|name| **name == *id || name.strip_prefix("minecraft:") == Some(id))
+    });
+    sunrise_world::loot::copy::components_with_patch(Some(&own.collect()), patch.as_ref())
 }
 
 /// Encode the persistable extra patch for a snapshot whose typed scalar already carries damage.

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use sunrise_core::nbt::{Tag, parse_snbt, snbt_whitespace};
 use sunrise_game_data::nbt_value::{number, string, text};
+use sunrise_world::item_defaults::{stack_ceiling, stack_count_in_range};
 
 /// The two measured saved forms of `BlockPredicate.CODEC`, and the `Identifier`s
 /// of `attribute_modifiers` written whole. Operate only on
@@ -116,8 +117,11 @@ pub fn item_to_json_with(
             format!("unknown item {}", stack.item),
         ));
     }
-    if !(1..=99).contains(&stack.count) {
-        return Err(JsonError::field("count", "count outside 1..99"));
+    if !stack_count_in_range(&stack.item, stack.count.into()) {
+        return Err(JsonError::field(
+            "count",
+            format!("count outside 1..{}", stack_ceiling(&stack.item)),
+        ));
     }
     let nbt = item_to_nbt(stack, items);
     let template = sunrise_world::component_value::source::item_stack_from_tag_with(
@@ -233,7 +237,8 @@ fn saved_item_id(tag: &Tag) -> Option<String> {
 /// patch is cloned only when it holds a transient entry. A refused registered
 /// effect remains in the saved patch but isn't installed in the live stack.
 ///
-/// ItemStack.CODEC's count range is independent of the item's stack limit;
+/// ItemStack.CODEC's count range is `1..=99` whatever the item's stack limit, or up to a
+/// default size a mod raised past 99;
 /// an out-of-range count uses the field's default of one. The id is read as an
 /// `Identifier`: `stone` is `minecraft:stone` (a summoned display's or a
 /// command's NBT often leaves the namespace out), and an id that is no valid
@@ -259,7 +264,7 @@ pub(crate) fn item_from_nbt_with_effects(
     let id = saved_item_id(tag)?;
     let count = number(tag.get("count"))
         .or_else(|| number(tag.get("Count")))
-        .filter(|count| (1..=99).contains(count))
+        .filter(|&count| stack_count_in_range(&id, count))
         .unwrap_or(1) as u32;
     let mut persistent = None;
     let components = match tag.get("components") {

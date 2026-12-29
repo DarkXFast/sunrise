@@ -14,8 +14,6 @@ use sunrise_items::items::{ItemStack, Items};
 
 /// `ItemContainerContents`' limit on slots.
 const MAX_SLOTS: u32 = 256;
-/// `Container.getMaxStackSize`.
-const CONTAINER_MAX: u32 = 99;
 
 /// The slots of one item of `stack`, empty ones included; slots past `size`
 /// are dropped, as the item has no room for them.
@@ -189,21 +187,18 @@ impl crate::game::CommonGame<'_> {
     fn fits_inside_container_items(&self, item: &ItemStack) -> bool {
         sunrise_sim::menu::fits_inside_container_items(&self.loop_context, item)
     }
-    /// `Container.getMaxStackSize(stack)`: the container's 99, or the stack's
-    /// own limit (its `max_stack_size` component, else the item's) when less.
+    /// `Container.getMaxStackSize(stack)`: the stack's own limit (its
+    /// `max_stack_size` component, else the item's), at most the container's 99
+    /// unless a native mod raised the item's past it.
     fn item_container_limit(&self, stack: &ItemStack) -> u32 {
-        let own = match stack
+        let info = self.res.items().get(&stack.item);
+        match stack
             .data()
             .and_then(|d| d.other("minecraft:max_stack_size"))
         {
-            Some(Tag::Int(n)) => (*n).clamp(1, 99) as u32,
-            _ => self
-                .res
-                .items()
-                .get(&stack.item)
-                .map_or(64, |i| i.max_stack),
-        };
-        own.min(CONTAINER_MAX)
+            Some(Tag::Int(_)) => stack.max_stack_size(info),
+            _ => info.map_or(64, |i| i.max_stack),
+        }
     }
 }
 

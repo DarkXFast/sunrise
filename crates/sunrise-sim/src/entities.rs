@@ -188,6 +188,9 @@ pub struct ItemEntity {
     /// `ItemEntity.target`: the only player who may pick the item up.
     pub target: Option<[i32; 4]>,
     pub previous: Vec3,
+    /// `Entity.finalMovementsThisTick`: the last move, whose block effects a resting item repeats
+    /// in the ticks it doesn't move (`applyEffectsFromBlocksForLastMovements`).
+    pub last_move: Option<Movement>,
     pub ground: sunrise_world::ground_support::GroundState,
     pub age: i32,
     /// NeoForge `ItemEntity.lifespan`: maximum age in ticks before expiry
@@ -902,9 +905,11 @@ impl ItemEntity {
         vel: &mut Vec3,
         world: &World,
         facts: &BlockFacts,
+        collision: &BlockCollisionRegistry<'_>,
         speed: f32,
     ) {
-        *vel = towards_closest_space(pos, self.bounds_at(pos), *vel, world, facts, speed);
+        let bounds = self.bounds_at(pos);
+        *vel = towards_closest_space(pos, bounds, *vel, world, facts, collision, speed);
     }
     /// `ItemEntity.setUnderwaterMovement` / `setUnderLavaMovement`: horizontal
     /// drag is a float (`0.99F` / `0.95F`), and a slow item is lifted by
@@ -1504,7 +1509,9 @@ impl ExperienceOrb {
             // free side of its block.
             if !crate::collisions::no_collision_empty(&mut scene, bounds.move_by(*base.vel)) {
                 let speed = next_float() * 0.2 + 0.1;
-                self.move_towards_closest_space(*base.pos, base.vel, world, facts, speed);
+                self.move_towards_closest_space(
+                    *base.pos, base.vel, world, facts, collision, speed,
+                );
             }
         }
         // `double fallSpeed = getDeltaMovement().y`, taken after the stuck
@@ -1799,9 +1806,11 @@ impl ExperienceOrb {
         vel: &mut Vec3,
         world: &World,
         facts: &BlockFacts,
+        collision: &BlockCollisionRegistry<'_>,
         speed: f32,
     ) {
-        *vel = towards_closest_space(pos, self.bounds_at(pos), *vel, world, facts, speed);
+        let bounds = self.bounds_at(pos);
+        *vel = towards_closest_space(pos, bounds, *vel, world, facts, collision, speed);
     }
 }
 
@@ -1816,8 +1825,14 @@ fn towards_closest_space(
     velocity: Vec3,
     world: &World,
     facts: &BlockFacts,
+    collision: &BlockCollisionRegistry<'_>,
     speed: f32,
 ) -> Vec3 {
+    let mut scene = SceneCollisions {
+        world,
+        binding: collision,
+        subject: None,
+    };
     let at = Vec3::new(
         position.x,
         (bounds.min_position().y + bounds.max_position().y) / 2.0,
@@ -1839,7 +1854,13 @@ fn towards_closest_space(
     for (axis, step) in [(2, -1), (2, 1), (0, -1), (0, 1), (1, 1)] {
         let mut n = pos;
         n[axis] += step;
-        if !facts.get(world.block(n[0], n[1], n[2])).full_collision {
+        let state = world.block(n[0], n[1], n[2]);
+        let live = collision.uncached_full_block(&mut scene, state, n);
+        if !live
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| facts.get(state).full_collision)
+        {
             let d = if step > 0 {
                 1.0 - delta[axis]
             } else {
@@ -3149,6 +3170,7 @@ mod fire_environment_tests {
                     stack_revision: 0,
                     lifespan: ItemEntity::LIFETIME,
                     pickup_delay: 0,
+                    last_move: None,
                     bob_offset: 0.0,
                     sync_delta: SyncBits::EMPTY,
                     stuck: Vec3::ZERO,
@@ -3346,6 +3368,7 @@ mod destroyed_bundle_environment_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -3400,6 +3423,7 @@ mod destroyed_bundle_environment_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -3730,6 +3754,7 @@ mod merge_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -4266,6 +4291,7 @@ mod honey_slide_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -4371,6 +4397,7 @@ mod slime_bounce_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -5288,6 +5315,7 @@ mod item_destroyed_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
@@ -5568,6 +5596,7 @@ mod dropped_item_light_tests {
                 stack_revision: 0,
                 lifespan: ItemEntity::LIFETIME,
                 pickup_delay: 0,
+                last_move: None,
                 bob_offset: 0.0,
                 sync_delta: SyncBits::EMPTY,
                 stuck: Vec3::ZERO,
