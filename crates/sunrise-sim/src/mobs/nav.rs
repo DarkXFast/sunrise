@@ -346,9 +346,9 @@ impl Mob {
         }
         Some(p)
     }
-    /// Shared pure query for `PathNavigation.createPath(Set<BlockPos>, ..., reach, max_len)`:
-    /// checks eligibility (including current passenger state), reuses an active unfinished path
-    /// matching `targets`, or runs `Finder::find`, without mutating navigation state.
+    /// Shared query for `PathNavigation.createPath(Set<BlockPos>, ..., reach, max_len)`.
+    /// Checks the level's minimum Y and passenger eligibility, reuses a matching unfinished path,
+    /// or searches with `PathFinder.findPath`. The query leaves navigation state alone.
     fn query_path_raw(
         &self,
         base: &EntityBase,
@@ -1215,14 +1215,14 @@ mod tests {
 
                 // Reusable active matching path: even with Walkable closed, the active
                 // unfinished path to [4, 64, 1] is reused (vanilla PathNavigation.createPath),
-                // while a fresh target [8.5, 64.0, 1.5] has no path.
+                // while a fresh target [8.5, 64.0, 1.5] gets a partial path from the start node.
                 m.set_malus(PathType::Walkable, -1.0);
                 assert!(
                     m.mob
                         .can_path_to(&m.base, m.synced.read(), w, [4.5, 64.0, 1.5], 0.0)
                 );
                 assert!(
-                    !m.mob
+                    m.mob
                         .can_path_to(&m.base, m.synced.read(), w, [8.5, 64.0, 1.5], 0.0)
                 );
             },

@@ -171,7 +171,7 @@ pub enum BehaviorOp {
 
 enum StagedGoal {
     Mod(ModGoal),
-    Vanilla(Box<dyn EngineGoal>),
+    Vanilla(mod_api::GoalSpec),
 }
 
 /// Staged `register_goals` additions collected at the owning `Game` boundary and
@@ -194,24 +194,30 @@ impl StagedGoals {
         }
     }
 
-    /// Whether any accepted staged vanilla goal is `Float` (which enables `nav.can_float`).
-    pub fn enables_float(&self) -> bool {
-        self.goals
-            .iter()
-            .any(|(_, goal)| matches!(goal, StagedGoal::Vanilla(g) if g.name() == "Float"))
-    }
-
-    /// Apply every accepted staged goal to the mob's goal and target selectors.
-    pub fn apply_to(self, goals: &mut GoalSelector, targets: &mut GoalSelector) {
+    /// Apply accepted goals through the server's vanilla goal factory. Returns whether a
+    /// Float goal was installed, so the caller can enable it on supported navigation types.
+    pub fn apply_to(
+        self,
+        goals: &mut GoalSelector,
+        targets: &mut GoalSelector,
+        mut boxed_goal: impl FnMut(&mod_api::GoalSpec) -> Option<Box<dyn EngineGoal>>,
+    ) -> bool {
+        let mut enables_float = false;
         for (priority, goal) in self.goals {
             match goal {
                 StagedGoal::Mod(goal) => goals.add_boxed(priority, Box::new(goal)),
-                StagedGoal::Vanilla(goal) => goals.add_boxed(priority, goal),
+                StagedGoal::Vanilla(spec) => {
+                    if let Some(goal) = boxed_goal(&spec) {
+                        enables_float |= matches!(spec, mod_api::GoalSpec::Float);
+                        goals.add_boxed(priority, goal);
+                    }
+                }
             }
         }
         for (priority, goal) in self.targets {
             targets.add_boxed(priority, Box::new(goal));
         }
+        enables_float
     }
 
     /// Discard all staged goals behind each registering mod's panic fence.
@@ -235,45 +241,6 @@ impl StagedGoals {
     }
 }
 
-fn build_vanilla_goal(goal: mod_api::VanillaGoal) -> Option<Box<dyn EngineGoal>> {
-    use super::goals::{Float, LookAtPlayer, Panic, RandomLookAround, Stroll};
-    match goal {
-        mod_api::VanillaGoal::Float => Some(Box::new(Float)),
-        mod_api::VanillaGoal::RandomLookAround => Some(Box::new(RandomLookAround::default())),
-        mod_api::VanillaGoal::LookAtPlayer { distance, chance } => {
-            if !distance.is_finite()
-                || distance < 0.0
-                || !chance.is_finite()
-                || !(0.0..=1.0).contains(&chance)
-            {
-                return None;
-            }
-            let mut g = LookAtPlayer::new(distance);
-            g.probability = chance;
-            Some(Box::new(g))
-        }
-        mod_api::VanillaGoal::Panic { speed } => {
-            if !speed.is_finite() || speed < 0.0 {
-                return None;
-            }
-            Some(Box::new(Panic::new(speed)))
-        }
-        mod_api::VanillaGoal::WaterAvoidingRandomStroll { speed, chance } => {
-            if !speed.is_finite()
-                || speed < 0.0
-                || !chance.is_finite()
-                || !(0.0..=1.0).contains(&chance)
-            {
-                return None;
-            }
-            let mut g = Stroll::avoiding_water(speed);
-            g.water_avoiding = Some(chance);
-            Some(Box::new(g))
-        }
-        _ => None,
-    }
-}
-
 impl mod_api::GoalRegistrarBackend for StagedGoals {
     fn add_goal(
         &mut self,
@@ -291,11 +258,9 @@ impl mod_api::GoalRegistrarBackend for StagedGoals {
         _mod_id: &'static str,
         _part: &'static str,
         priority: i32,
-        goal: mod_api::VanillaGoal,
+        spec: mod_api::GoalSpec,
     ) {
-        if let Some(boxed) = build_vanilla_goal(goal) {
-            self.goals.push((priority, StagedGoal::Vanilla(boxed)));
-        }
+        self.goals.push((priority, StagedGoal::Vanilla(spec)));
     }
 
     fn add_target_goal(
@@ -455,70 +420,40 @@ impl EngineGoal for ModGoal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mod_api::{GoalRegistrar, GoalRegistrarBackend as _, VanillaGoal};
+    use crate::mobs::goals::Float;
+    use mod_api::{GoalRegistrar, GoalRegistrarBackend as _, GoalSpec};
 
     #[test]
-    fn staged_vanilla_goals_validate_rollback_and_apply_to_selector() {
-        let mut staged = StagedGoals::new(7, "mymod:robit".into());
+    fn staged_vanilla_goals_respect_factory_and_rollback() {
+        let mut staged = StagedGoals::new(7, "minecraft:bat".into());
         {
             let mut registrar = GoalRegistrar::new(&mut staged);
-            registrar.vanilla_goal(0, VanillaGoal::Float);
-            registrar.vanilla_goal(1, VanillaGoal::Panic { speed: 1.25 });
+            registrar.vanilla_goal(0, GoalSpec::Float);
             registrar.vanilla_goal(
-                2,
-                VanillaGoal::WaterAvoidingRandomStroll {
-                    speed: 1.0,
-                    chance: 0.001,
-                },
-            );
-            registrar.vanilla_goal(
-                3,
-                VanillaGoal::LookAtPlayer {
-                    distance: 8.0,
-                    chance: 0.02,
-                },
-            );
-            registrar.vanilla_goal(4, VanillaGoal::RandomLookAround);
-            // Invalid parameters are ignored without panicking.
-            registrar.vanilla_goal(5, VanillaGoal::Panic { speed: f64::NAN });
-            registrar.vanilla_goal(5, VanillaGoal::Panic { speed: -1.0 });
-            registrar.vanilla_goal(
-                5,
-                VanillaGoal::LookAtPlayer {
-                    distance: -2.0,
-                    chance: 0.5,
-                },
-            );
-            registrar.vanilla_goal(
-                5,
-                VanillaGoal::LookAtPlayer {
-                    distance: 8.0,
-                    chance: 1.5,
-                },
-            );
-            registrar.vanilla_goal(
-                5,
-                VanillaGoal::WaterAvoidingRandomStroll {
-                    speed: 1.0,
-                    chance: -0.1,
+                1,
+                GoalSpec::Panic {
+                    speed: 1.25,
+                    water_range: None,
                 },
             );
         }
         let mark = staged.checkpoint();
-        staged.add_vanilla_goal("test", "part", 6, VanillaGoal::Float);
-        assert_eq!(staged.goals.len(), 6);
+        staged.add_vanilla_goal("test", "part", 2, GoalSpec::RandomLookAround);
         staged.rollback(mark);
-        assert_eq!(staged.goals.len(), 5);
 
         let mut goals = GoalSelector::default();
         let mut targets = GoalSelector::default();
-        staged.apply_to(&mut goals, &mut targets);
-        let entries: Vec<(i32, &str)> = goals.entries().map(|(p, name, _)| (p, name)).collect();
-        assert_eq!(entries.len(), 5);
-        assert_eq!(
-            entries.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4]
-        );
+        let floats = staged.apply_to(&mut goals, &mut targets, |spec| match spec {
+            GoalSpec::Float => Some(Box::new(Float)),
+            GoalSpec::Panic { .. } => None,
+            _ => panic!("rolled-back or unexpected goal: {spec:?}"),
+        });
+        let entries: Vec<_> = goals
+            .entries()
+            .map(|(priority, name, _)| (priority, name))
+            .collect();
+        assert!(floats);
+        assert_eq!(entries, [(0, "Float")]);
         assert_eq!(targets.entries().count(), 0);
     }
 }

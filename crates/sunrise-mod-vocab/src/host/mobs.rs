@@ -55,14 +55,11 @@ pub trait MobsBackend {
     /// `accuracy` (floored to a non-negative integer reach range), without
     /// starting, replacing, or mutating the mob's active navigation state.
     ///
-    /// Implements vanilla's path-presence predicate (`createPath(...) != null`),
-    /// not reachability (`path.canReach()`): when the destination is loaded and
-    /// the pathfinder returns a valid partial fallback path (whose `reached` is
-    /// false), this returns `Some(true)`. Returns `Some(false)` when no path
-    /// can be created (for example, an unloaded ground destination, below world
-    /// bottom, ineligible navigation state, or no passable start/node). Reuses
-    /// an active unfinished path whose target matches the prepared destination,
-    /// as vanilla `PathNavigation.createPath` does.
+    /// Returns `Some(true)` for a partial fallback path, including a path that
+    /// only contains its start node. Returns `Some(false)` when no path can be
+    /// created, such as for an unloaded ground destination or when the evaluator
+    /// cannot choose a start node. Reuses an active unfinished path whose target
+    /// matches the prepared destination, as vanilla `PathNavigation.createPath` does.
     ///
     /// Returns `None` for a stale, removed, or unavailable mob, the dragon (no
     /// navigation), on a client, or for non-finite/out-of-range coordinates or

@@ -64,7 +64,7 @@
 //!     }
 //! }
 //! ```
-use crate::{Host, LivingRef, MobRef, MoveToPathError, PathNode, RandomSource};
+use crate::{GoalSpec, Host, LivingRef, MobRef, MoveToPathError, PathNode, RandomSource};
 
 /// The MOVE, LOOK, JUMP and TARGET bits a [`Goal`] claims, as vanilla's
 /// `Goal.Flag` set does: at most one goal holding each flag runs at a time, and
@@ -143,36 +143,6 @@ pub trait Goal: Send + Sync + 'static {
     }
 }
 
-/// A closed set of vanilla mob AI goals that need no mod state and run through the engine's
-/// own goal implementations inside the mob's goal selector.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum VanillaGoal {
-    /// `LookAtPlayerGoal(mob, Player.class, distance, chance)`.
-    LookAtPlayer {
-        /// Maximum distance in blocks to look at a player.
-        distance: f32,
-        /// Per-tick chance (`0.0..=1.0`) to start looking.
-        chance: f32,
-    },
-    /// `RandomLookAroundGoal(mob)`.
-    RandomLookAround,
-    /// `FloatGoal(mob)`: also enables `can_float` on supported navigations, matching vanilla.
-    Float,
-    /// `PanicGoal(mob, speed)`.
-    Panic {
-        /// Movement speed modifier while panicking.
-        speed: f64,
-    },
-    /// `WaterAvoidingRandomStrollGoal(mob, speed, chance)`.
-    WaterAvoidingRandomStroll {
-        /// Movement speed modifier while strolling.
-        speed: f64,
-        /// Probability (`0.0..=1.0`) of falling back to a plain stroll instead of avoiding water.
-        chance: f32,
-    },
-}
-
 // no wire: borrowed host or registrar backend; access stays scoped to the owning call.
 /// What the game hands an [`crate::EntityPart`]: the two selectors of the mob being
 /// built, as vanilla's `registerGoals` fills them.
@@ -211,9 +181,11 @@ impl<'a> GoalRegistrar<'a> {
             .add_goal(self.mod_id, self.part, priority, Box::new(goal));
     }
     /// `GoalSelector.addGoal(priority, new LookAtPlayerGoal(...))`: register one of the engine's
-    /// own vanilla goals on the mob's goal selector at `priority`. Non-finite or out-of-range
-    /// parameters (negative distance/speed, or chance outside `0.0..=1.0`) are ignored.
-    pub fn vanilla_goal(&mut self, priority: i32, goal: VanillaGoal) {
+    /// own vanilla goals on the mob's goal selector at `priority`. The staged goal uses the
+    /// same constructor and eligibility rules as live mob goal registration. Ineligible goals are ignored
+    /// when registration commits. An accepted [`GoalSpec::Float`] enables floating on supported
+    /// navigation types.
+    pub fn vanilla_goal(&mut self, priority: i32, goal: GoalSpec) {
         self.inner
             .add_vanilla_goal(self.mod_id, self.part, priority, goal);
     }
@@ -268,7 +240,7 @@ pub trait GoalRegistrarBackend {
         mod_id: &'static str,
         part: &'static str,
         priority: i32,
-        goal: VanillaGoal,
+        goal: GoalSpec,
     );
     /// `GoalRegistrar::add_target_goal`, the built goal boxed with its registering mod and part.
     fn add_target_goal(
@@ -462,18 +434,9 @@ mod tests {
             _: &'static str,
             _: &'static str,
             priority: i32,
-            goal: VanillaGoal,
+            goal: GoalSpec,
         ) {
-            let name = match goal {
-                VanillaGoal::LookAtPlayer { .. } => "vanilla:look_at_player",
-                VanillaGoal::RandomLookAround => "vanilla:random_look_around",
-                VanillaGoal::Float => "vanilla:float",
-                VanillaGoal::Panic { .. } => "vanilla:panic",
-                VanillaGoal::WaterAvoidingRandomStroll { .. } => {
-                    "vanilla:water_avoiding_random_stroll"
-                }
-            };
-            self.goals.push((priority, name));
+            self.goals.push((priority, goal.id()));
         }
         fn add_target_goal(
             &mut self,
@@ -521,16 +484,19 @@ mod tests {
         goals.add_target_goal(2, Probe);
         goals.vanilla_goal(
             4,
-            VanillaGoal::LookAtPlayer {
-                distance: 8.0,
-                chance: 0.02,
+            GoalSpec::LookAtPlayer {
+                range: 8.0,
+                probability: 0.02,
+                only_horizontal: false,
+                mobs: false,
+                only: None,
             },
         );
         let mark = goals.checkpoint();
-        goals.vanilla_goal(5, VanillaGoal::Float);
+        goals.vanilla_goal(5, GoalSpec::Float);
         goals.rollback(mark);
         assert_eq!(goals.mob().id(), "minecraft:zombie");
-        assert_eq!(backend.goals, [(3, "Probe"), (4, "vanilla:look_at_player")]);
+        assert_eq!(backend.goals, [(3, "Probe"), (4, "look_at_player")]);
         assert_eq!(backend.targets, [(2, "Probe")]);
     }
 
