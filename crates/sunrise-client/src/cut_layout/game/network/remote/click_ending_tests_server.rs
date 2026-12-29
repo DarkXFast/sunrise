@@ -582,6 +582,22 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                 let (mut peer, _writer) = connect_menu_test(game, lp);
                 peer.set_read_timeout(Some(std::time::Duration::from_millis(50)))
                     .unwrap();
+                crate::game::remote::tests::spawn_menu_test(game, lp);
+                // `#can_equip_saddle` is the server's: a client holds no entity type tag before it.
+                let builtin = game.client.remote.as_ref().unwrap().builtin.clone();
+                let entity_types = builtin.get("minecraft:entity_type").unwrap();
+                game.remote_update_tags(
+                    lp,
+                    &UpdateTags {
+                        registries: vec![RegistryTags {
+                            registry: "minecraft:entity_type".into(),
+                            tags: vec![TagEntry {
+                                name: "minecraft:can_equip_saddle".into(),
+                                ids: vec![entity_types.id("minecraft:pig").unwrap()],
+                            }],
+                        }],
+                    },
+                );
                 lp.common
                     .pl
                     .player
@@ -591,22 +607,10 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                 lp.common.pl.selected = 0;
                 let place = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
                              lp: &mut sunrise_client_gameplay::game::ClientTurn,
-                             id: u32,
+                             id: i32,
                              kind: &str| {
-                    let kind = game.res.mob_types().get(kind).unwrap().clone();
-                    let mob = Mob::new(kind, 0.0);
-                    let at = Vec3::new(4.5, 100.0, 6.5);
-                    let key = game.admit_object_replica(
-                        lp,
-                        id,
-                        mob.kind.type_key,
-                        at,
-                        [0.0, 0.0],
-                        mob.bounds_at(at),
-                    );
-                    lp.common.lv.bodies.mobs.clear();
-                    lp.common.lv.bodies.mobs.insert(key, mob);
-                    key
+                    game.spawn_entity(lp, id, kind, [4.5, 100.0, 6.5], [0.0; 3]);
+                    game.client.replicas.key_by_wire_i32(id).unwrap()
                 };
                 let patched = |item: &str, component: Option<Option<&str>>| {
                     let mut stack = ItemStack::new(item, 1);
@@ -666,6 +670,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     lp.common.pl.inventory[lp.common.pl.selected] = Some(stack);
                     while peer.recv().is_ok() {}
                     lp.common.pl.swing = Default::default();
+                    game.refresh_client_pick(lp, 1.0);
                     game.remote_use(lp, mod_api::InteractionAttempt::Press);
                     let mut sent = Vec::new();
                     while let Ok((id, bytes)) = peer.recv() {
@@ -686,26 +691,26 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                 };
 
                 let saddle = || ItemStack::new("minecraft:saddle", 1);
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 assert_eq!(answer(game, lp, pig, saddle()), "Some(Equip)");
                 assert_eq!(
                     do_click(game, lp, saddle()),
                     (vec!["interact"], Some((Hand::Main, 1, 6))),
                     "the equip swings and ends the click"
                 );
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 assert_eq!(
                     answer(game, lp, pig, saddle_patched("minecraft:stick", Some(None))),
                     "Some(Equip)",
                     "a stick the server made a saddle"
                 );
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 assert_eq!(
                     answer(game, lp, pig, saddle_patched("minecraft:saddle", None)),
                     "None",
                     "a saddle without its equippable"
                 );
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 assert_eq!(
                     answer(
                         game,
@@ -716,7 +721,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "None",
                     "one only cows may wear"
                 );
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 lp.common.lv.bodies.mobs.get_mut(pig).unwrap().extra.age = -24000;
                 assert_eq!(
                     answer(game, lp, pig, saddle()),
@@ -724,7 +729,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "a baby pig can't wear it"
                 );
 
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 lp.common
                     .lv
                     .bodies
@@ -738,13 +743,21 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "Some(Mob(Success))",
                     "a saddled pig nobody rides is ridden"
                 );
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
+                lp.common
+                    .lv
+                    .bodies
+                    .mobs
+                    .get_mut(pig)
+                    .unwrap()
+                    .extra
+                    .set_saddled(true);
                 let rider_kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
                 let rider_mob = Mob::new(rider_kind, 0.0);
                 let rider_at = Vec3::new(4.5, 100.0, 6.5);
                 let rider = game.admit_object_replica(
                     lp,
-                    8,
+                    71,
                     rider_mob.kind.type_key,
                     rider_at,
                     [0.0, 0.0],
@@ -763,7 +776,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "the occupied slot takes nothing"
                 );
 
-                let pig = place(game, lp, 7, "minecraft:pig");
+                let pig = place(game, lp, 70, "minecraft:pig");
                 assert_eq!(
                     answer(
                         game,
@@ -780,7 +793,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "Animal.mobInteract's food is CONSUME: no swing"
                 );
 
-                let parrot = place(game, lp, 7, "minecraft:parrot");
+                let parrot = place(game, lp, 70, "minecraft:parrot");
                 let mut cookie = ItemStack::new("minecraft:cookie", 2);
                 cookie.data_mut().set_other(
                     "minecraft:interact_animation",
@@ -794,7 +807,7 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     "Some(Mob(Success))",
                     "a cookie poisons any parrot"
                 );
-                place(game, lp, 7, "minecraft:parrot");
+                place(game, lp, 70, "minecraft:parrot");
                 assert_eq!(
                     do_click(game, lp, cookie),
                     (vec!["interact"], Some((Hand::Main, 2, 9))),
@@ -827,14 +840,14 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                         }],
                     },
                 );
-                let cube = place(game, lp, 7, "minecraft:sulfur_cube");
+                let cube = place(game, lp, 70, "minecraft:sulfur_cube");
                 let patched_stick = patched("minecraft:stick", Some(None));
                 assert_eq!(
                     answer(game, lp, cube, patched_stick),
                     "Some(Mob(SuccessServer))",
                     "swallowable wins over equip-on-interact"
                 );
-                place(game, lp, 7, "minecraft:sulfur_cube");
+                place(game, lp, 70, "minecraft:sulfur_cube");
                 assert_eq!(
                     do_click(game, lp, patched("minecraft:stick", Some(None))),
                     (vec!["interact"], None),
@@ -847,16 +860,26 @@ fn a_mob_answers_first_and_then_the_stacks_own_equippable() {
                     None,
                     "the swallowed stick is consumed on the client"
                 );
-                let cube = place(game, lp, 7, "minecraft:sulfur_cube");
+                let cube = place(game, lp, 70, "minecraft:sulfur_cube");
                 assert_eq!(
                     answer(game, lp, cube, patched("minecraft:stone", Some(None))),
                     "None",
                     "server tag removal stops stone from being swallowed or equipped"
                 );
+                // Not swappable: `Item.use` would put it on the player's own body slot otherwise.
+                let mut stone = ItemStack::new("minecraft:stone", 1);
+                stone.data_mut().set_other(
+                    "minecraft:equippable",
+                    Some(Tag::compound([
+                        ("slot", Tag::String("body".into())),
+                        ("equip_on_interact", Tag::Byte(1)),
+                        ("swappable", Tag::Byte(0)),
+                    ])),
+                );
                 assert_eq!(
-                    do_click(game, lp, patched("minecraft:stone", Some(None))),
-                    (vec!["interact", "use_item"], None),
-                    "a non-swallowable stone with equip_on_interact no longer swings"
+                    do_click(game, lp, stone),
+                    (vec!["interact", "use_item", "interact"], None),
+                    "a non-swallowable stone with equip_on_interact passes both hands without a swing"
                 );
             });
         });
