@@ -1323,7 +1323,6 @@ impl ServerGame<'_> {
                 }
                 lp.common.pl.equipment.set(slot as usize, updated);
                 if let Some(ref broken) = broken {
-                    self.award_stat(lp, "broken", &broken.item, 1);
                     self.player_equipment_broke(lp, world_equipment_slot(slot), broken);
                     self.player_item_destroyed(lp, &stack, None);
                 }
@@ -1336,7 +1335,6 @@ impl ServerGame<'_> {
         }
         *cell = updated;
         if let Some(ref broken) = broken {
-            self.award_stat(lp, "broken", &broken.item, 1);
             self.player_equipment_broke(lp, world_equipment_slot(slot), broken);
             self.player_item_destroyed(lp, &stack, slot_hand(slot));
             if armor_index(slot).is_some() {

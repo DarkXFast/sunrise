@@ -2231,6 +2231,7 @@ sunrise-client cut_layout::game::setblock_order_tests::a_torch_that_stays_connec
 sunrise-client cut_layout::game::setblock_order_tests::editing_a_command_block_marks_its_chunk lib daily resources
 sunrise-client cut_layout::game::client_side::shelf::shelf_compass_tests::a_compass_on_a_shelf_points_from_that_shelf lib daily resources
 sunrise-client cut_layout::game::server_side::shield::blocked_hit_use_tests::a_blocked_hit_counts_the_shield_as_used lib daily resources
+sunrise-client cut_layout::game::server_side::shield::blocked_hit_use_tests::a_shield_broken_by_a_block_counts_as_broken_once lib daily resources
 sunrise-client cut_layout::game::server_side::shield::durability_tests::a_damage_item_part_changes_the_wear_of_a_blocking_shield lib daily resources
 sunrise-client cut_layout::game::server_side::shield::durability_tests::shield_break_clears_the_active_use lib daily resources
 sunrise-client cut_layout::game::server_side::shield::ram_tests::a_shield_halves_the_push_of_a_ram lib daily resources

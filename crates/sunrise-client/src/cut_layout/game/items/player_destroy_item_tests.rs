@@ -483,6 +483,7 @@ fn run_isolated() {
                 game.damage_player_equipment(lp, mod_api::EquipmentSlot::Head, 1);
                 assert!(lp.common.pl.armor[0].is_none());
                 take_notice(&observer, None, "minecraft:iron_helmet", 164);
+                assert_eq!(lp.common.pl.stats.get("broken", "minecraft:iron_helmet"), 1);
 
                 // Equipping into an empty armour slot moves the stack: nothing is used up.
                 lp.common.pl.offhand = Some(named_stack("minecraft:iron_helmet", 1));

@@ -180,7 +180,6 @@ impl ServerGame<'_> {
                         &stack,
                         self.common.item_slot_hand(&lp.common, slot),
                     );
-                    self.award_stat(lp, "broken", &broken.item, 1);
                     return;
                 }
             }

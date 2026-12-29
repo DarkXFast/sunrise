@@ -91,6 +91,13 @@ pub(crate) mod tests {
                 assert_eq!(rod.count, 1);
                 assert_eq!(rod.damage, 0, "the rod starts whole");
                 assert_eq!(rod.custom_name().as_deref(), Some("Old Nag"));
+                assert_eq!(
+                    lp.common
+                        .pl
+                        .stats
+                        .get("broken", "minecraft:carrot_on_a_stick"),
+                    1
+                );
             });
         });
     }
