@@ -49,9 +49,8 @@ pub fn resume_anger(m: &mut Mob, base: &EntityBase, game_time: i64) {
 /// while the mob is not ticked. So the end stays as it is while the countdown
 /// is what the end time says (`anger_left`), or the countdown has not changed
 /// since the end was last read or written (`anger_stamp`: the mob has not
-/// ticked, or does not count its anger down: NoAI but for an iron golem, an
-/// enderman). Only a
-/// countdown the gameplay set otherwise moves the end to `game_time` plus it,
+/// ticked, or does not count its anger down: a zombified piglin without AI, an
+/// enderman). Only a countdown the gameplay set otherwise moves the end to `game_time` plus it,
 /// or to -1 for anger the gameplay stopped.
 pub fn settle_anger_end(
     m: &mut Mob,
@@ -63,7 +62,7 @@ pub fn settle_anger_end(
     let untouched = m.extra.anger_stamp.is_some_and(|(stamped, age)| {
         stamped == anger
             && (age == base.tick_count
-                || synced.no_ai() && m.species() != Species::IronGolem
+                || synced.no_ai() && m.species() == Species::ZombifiedPiglin
                 || m.species() == Species::Enderman)
     });
     if anger != anger_left(m.extra.anger_end, game_time) && !untouched {
