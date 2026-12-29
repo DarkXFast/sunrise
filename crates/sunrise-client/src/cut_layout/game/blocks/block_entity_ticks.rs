@@ -1242,8 +1242,12 @@ pub(crate) mod own_block_entity_tests {
                     game.items(),
                 );
                 assert!(sunrise_client::block_entity_nbt::canonical(&saved).is_some());
-                let (at, decoded) =
-                    sunrise_client::save::decode_block_entity_for_block(&saved, kind).unwrap();
+                let (at, decoded) = sunrise_client::save::decode_block_entity_for_block(
+                    &saved,
+                    kind,
+                    &Default::default(),
+                )
+                .unwrap();
                 assert_eq!(at, pos);
                 assert!(matches!(decoded, BlockEntity::Mod(ref native) if native.id() == kind));
                 game.world.block_entities.insert(pos, decoded);
