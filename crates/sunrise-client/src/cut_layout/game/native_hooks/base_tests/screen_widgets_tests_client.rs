@@ -5973,21 +5973,50 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
     });
 }
 
-/// Per-screen instance identity (#8514): minted on open, stable across a
-/// window resize and widget rebuild, `None` once closed, and distinct on
-/// reopen and for an overlay over the screen.
+/// Per-screen instance identity (#8514): stable across a resize, `None` once closed, distinct on
+/// reopen, and given back when an overlay closes, with and without screen-change listeners.
 #[test]
 #[ignore = "daily"]
 fn current_screen_instance_mints_stable_across_resize_and_distinct_on_reopen() {
-    use mod_api::prelude::ScreensClientHost;
-    with_mods(Vec::new().into(), || {
+    const CASE: &str = "SUNRISE_SCREEN_INSTANCE_CHILD";
+    if run_fresh_cases(
+        "cut_layout::game::client_side::native_hooks_client::base::screen_widgets_tests::current_screen_instance_mints_stable_across_resize_and_distinct_on_reopen",
+        CASE,
+        &["hooked", "unhooked"],
+    ) {
+        return;
+    }
+
+    struct OpeningListener;
+    #[mod_api::__subscriptions]
+    impl Hooks for OpeningListener {
+        fn screen_opening(
+            &self,
+            _host: &dyn ClientHost,
+            _event: &mut ScreenOpeningEvent<'_>,
+        ) -> Option<ScreenOpening> {
+            None
+        }
+    }
+    struct InitListener;
+    #[mod_api::__subscriptions]
+    impl Hooks for InitListener {
+        fn screen_init_post(&self, _host: &dyn ClientHost, _event: &mut ScreenInitPostEvent<'_>) {}
+    }
+
+    let listener: Box<dyn Hooks> = match std::env::var(CASE).as_deref() {
+        Ok("hooked") => Box::new(OpeningListener),
+        _ => Box::new(InitListener),
+    };
+    let mods: Arc<[ModEntry]> = vec![ModEntry::new("screen_instance_mod", listener)].into();
+    with_mods(mods, || {
         with_client_game(|game| {
             game.with_here(|game, lp| {
                 let (_event_loop, win_id) = attach_offscreen_window(game, lp);
                 let read =
                     |game: &sunrise_client_gameplay::game::ClientGame<'_>,
                      lp: &sunrise_client_gameplay::game::ClientTurn| {
-                        ScreensClientHost::current_screen_instance(&game.at_ref(lp))
+                        game.at_ref(lp).current_screen_instance()
                     };
                 game.client.screen = Screen::Playing;
                 assert_eq!(read(game, lp), None);
@@ -6010,6 +6039,7 @@ fn current_screen_instance_mints_stable_across_resize_and_distinct_on_reopen() {
                 game.observe_screen(lp);
                 let second = read(game, lp).expect("reopened inventory instance");
                 assert_ne!(second, first);
+
                 game.open_screen_overlay(lp, "link_prompt", |game, _lp| {
                     game.client.link_prompt = Some("https://example.com".into());
                 });
@@ -6018,8 +6048,51 @@ fn current_screen_instance_mints_stable_across_resize_and_distinct_on_reopen() {
                 game.client.link_prompt = None;
                 game.observe_screen(lp);
                 let revealed = read(game, lp).expect("revealed inventory instance");
-                assert_ne!(revealed, overlay);
-                assert_ne!(revealed, second);
+                assert_eq!(revealed, second);
+
+                // Overlay over overlay: each layer gets its own identity back.
+                let dialog = sunrise_command::snbt::parse_fully(
+                    r#"{type:"minecraft:notice",title:"Notice"}"#,
+                )
+                .unwrap();
+                game.show_dialog(lp, &dialog);
+                let lower = read(game, lp).expect("dialog instance");
+                assert_ne!(lower, second);
+                assert_ne!(lower, overlay);
+                game.open_screen_overlay(lp, "link_prompt", |game, _lp| {
+                    game.client.link_prompt = Some("https://example.com".into());
+                });
+                let upper = read(game, lp).expect("upper overlay instance");
+                assert_ne!(upper, lower);
+                game.client.link_prompt = None;
+                game.observe_screen(lp);
+                assert_eq!(read(game, lp), Some(lower));
+                game.close_dialogs();
+                game.observe_screen(lp);
+                assert_eq!(read(game, lp), Some(second));
+
+                // Overlays closed and opened with no observation between them.
+                game.show_dialog(lp, &dialog);
+                game.close_dialogs();
+                game.open_screen_overlay(lp, "link_prompt", |game, _lp| {
+                    game.client.link_prompt = Some("https://example.com".into());
+                });
+                game.client.link_prompt = None;
+                game.observe_screen(lp);
+                assert_eq!(read(game, lp), Some(second));
+
+                // A screen of the same kind that replaced the covered one is a new opening.
+                game.open_screen_overlay(lp, "link_prompt", |game, _lp| {
+                    game.client.link_prompt = Some("https://example.com".into());
+                });
+                let covering = read(game, lp).expect("covering overlay instance");
+                game.set_screen(lp, Screen::Playing);
+                game.set_screen(lp, Screen::Inventory);
+                game.client.link_prompt = None;
+                game.observe_screen(lp);
+                let replaced = read(game, lp).expect("replacement inventory instance");
+                assert_ne!(replaced, second);
+                assert_ne!(replaced, covering);
             });
         });
     });

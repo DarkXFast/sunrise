@@ -319,10 +319,15 @@ pub trait ScreensClientHost {
     /// again. Read it in `screen_init_post` to key per-screen state, or live
     /// from a tick, input, or render hook; inside `screen_opening` it still
     /// names the screen being left, and inside `screen_closing` the screen
-    /// being closed. An overlay opening over a screen mints its own value,
-    /// and the covered screen reads as a new instance when it is revealed
-    /// again. The read is a plain field read: no work runs for mods that do
-    /// not call it.
+    /// being closed. An overlay (a prompt, server dialog, book or sign editor)
+    /// opening over a screen mints its own value, and the covered screen reads
+    /// its original value again when the overlay closes; a screen that replaced
+    /// it under the overlay reads a new one.
+    ///
+    /// Known limit: a child screen opened by a normal transition (options from
+    /// the pause menu, for example) is not an overlay, so returning from it
+    /// gives the parent a new value, although vanilla may show the same
+    /// `Screen` object again.
     #[decline_unavailable]
     fn current_screen_instance(&self) -> Option<ScreenInstanceId>;
     /// Side: client.

@@ -309,13 +309,15 @@ pub struct FakeHost {
     pub client_side: bool,
     /// Identity of the fake's open screen instance, read through
     /// `ScreensClientHost::current_screen_instance`; `None` while no fake
-    /// screen is open. Mint and close it with
-    /// [`FakeHost::open_screen_instance`] and [`FakeHost::close_screen_instance`]
+    /// screen is open. Mint and close it with [`FakeHost::open_screen_instance`],
+    /// [`FakeHost::open_overlay_instance`] and [`FakeHost::close_screen_instance`]
     /// so a mod test sees the game's mint, stable-read, and invalidation
     /// semantics.
     pub screen_instance: Option<crate::ScreenInstanceId>,
     /// Next raw screen instance identity the fake mints.
     next_screen_instance: u64,
+    /// Identities under the open fake overlays, the topmost last.
+    covered_screen_instances: Vec<Option<crate::ScreenInstanceId>>,
     /// Open world folder returned by [`crate::prelude::ConfigServerHost::world_dir`] (`None` until set; never created on disk).
     pub world_dir: Option<std::path::PathBuf>,
     scratch: scratch::FakeScratch,
@@ -328,19 +330,31 @@ impl FakeHost {
     }
     /// Open a fake screen, minting a fresh instance identity distinct from
     /// every earlier opening, and return it. Opening over an open fake
-    /// screen replaces it, as the game's screen transition does.
+    /// screen or overlay replaces it, as the game's screen transition does.
     pub fn open_screen_instance(&mut self) -> crate::ScreenInstanceId {
+        self.covered_screen_instances.clear();
+        self.mint_screen_instance()
+    }
+
+    /// Open a fake overlay over what is open, minting its own identity; closing
+    /// it gives the covered screen its original identity back.
+    pub fn open_overlay_instance(&mut self) -> crate::ScreenInstanceId {
+        self.covered_screen_instances.push(self.screen_instance);
+        self.mint_screen_instance()
+    }
+
+    fn mint_screen_instance(&mut self) -> crate::ScreenInstanceId {
         self.next_screen_instance = self.next_screen_instance.wrapping_add(1);
         let instance = crate::ScreenInstanceId::from_raw(self.next_screen_instance);
         self.screen_instance = Some(instance);
         instance
     }
 
-    /// Close the fake screen, invalidating its instance identity:
-    /// `current_screen_instance` reads `None` until the next opening, which
-    /// mints a different value.
+    /// Close the fake screen or topmost overlay, invalidating its identity:
+    /// `current_screen_instance` reads the covered screen's original value, or
+    /// `None` until the next opening, which mints a different value.
     pub fn close_screen_instance(&mut self) {
-        self.screen_instance = None;
+        self.screen_instance = self.covered_screen_instances.pop().flatten();
     }
     /// Freeze the current load's entity-type table after declaring the fake world's entities.
     /// Includes requested mod keys, the player type and every kind in this host's level.

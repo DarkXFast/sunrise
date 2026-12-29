@@ -995,7 +995,9 @@ pub struct ScreenId {
 ///
 /// Compare it only for equality: the same value means the same opening of a
 /// screen, surviving resize and widget rebuilds, and a different value means
-/// a different opening, even of the same screen kind. A mod keys per-screen
+/// a different opening, even of the same screen kind. A screen keeps its value
+/// while an overlay covers it, but gets a new one when it is returned to from a
+/// child screen opened by a normal transition. A mod keys per-screen
 /// state by this value (for example a recipe overlay that resets on a new
 /// inventory opening but survives resize) instead of by screen kind, which
 /// leaks state across reopen. The value is opaque, session-scoped, and never
