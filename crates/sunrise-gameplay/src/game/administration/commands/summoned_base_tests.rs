@@ -12,7 +12,10 @@ use sunrise_core::position::ChunkPos;
 use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 use sunrise_gameplay_common::game::commands_common::{CommandsCommonGameExt2 as _, Target};
-use sunrise_sim::store::base::SHARED_FLAG_GLOWING;
+use sunrise_sim::store::{
+    base::SHARED_FLAG_GLOWING, classes_generated::OminousItemSpawnerC, entity_store::SyncBits,
+    occupant::ServerOccupant,
+};
 
 fn tags(tag: Option<&Tag>) -> Vec<String> {
     let Some(Tag::List(tags)) = tag else {
@@ -261,6 +264,92 @@ fn a_block_attached_entity_stands_at_its_place_on_the_block_it_is_sent_to() {
                     assert_eq!(saved.get("Pos"), Some(&place), "{kind} saved");
                 }
                 assert!(game.as_console(lp, |g, lp| g.run_command(lp, "kill @e[tag=sent]")));
+            }
+        });
+    });
+}
+
+/// `EntityDataAccessor.setData`: `Entity.load` runs on the live entity, for the kinds that rest too.
+#[test]
+#[ignore = "daily"]
+fn data_merge_loads_resting_entities() {
+    let root = crate::prepared_test_root::prepared_root(&[WORLDGEN_INPUTS, SERVER_INPUTS]);
+    let kinds = [
+        ("end_crystal", "", "beam_target", "[I;1,2,3]"),
+        ("ender_dragon", "NoAI:1b,", "Health", "20f"),
+        ("cushion", "", "color", "\"red\""),
+        (
+            "ominous_item_spawner",
+            r#"item:{id:"minecraft:stone"},"#,
+            "spawn_item_after_ticks",
+            "300L",
+        ),
+    ];
+    let base = [
+        ("Motion", "[0.1d,0.2d,0.3d]"),
+        ("Rotation", "[30f,12f]"),
+        ("Glowing", "1b"),
+        ("TicksFrozen", "12"),
+        ("fall_distance", "2.5d"),
+        ("PortalCooldown", "44"),
+        ("Pos", "[5.5d,201.0d,6.5d]"),
+        ("Tags", "[\"merged\"]"),
+    ];
+    with_game_at(root, |game| {
+        game.options.dedicated = Some(Vec::new());
+        game.with_turn(|game, lp| {
+            game.build_registries();
+            for (kind, own, field, value) in kinds {
+                let t = game
+                    .summon_with_nbt(
+                        lp,
+                        &format!("minecraft:{kind}"),
+                        [4.5, 200.0, 4.5],
+                        &format!("{{{own}Air:77s}}"),
+                    )
+                    .unwrap()
+                    .expect("it is live");
+                let key = entity_key(lp, t.entity_id().unwrap()).unwrap();
+                let rest = lp.common.lv.store.level_at_rest().unwrap();
+                lp.common.lv.store.ack_sync(&rest, key, SyncBits::NEEDS);
+                let fields: Vec<_> = base
+                    .into_iter()
+                    .chain([(field, value)])
+                    .map(|(name, value)| (name, format!("{name}:{value}")))
+                    .collect();
+                let list = fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>();
+                let command = format!(
+                    "data merge entity @e[type={kind},limit=1] {{{},bogus:1b}}",
+                    list.join(",")
+                );
+                assert!(
+                    game.as_console(lp, |g, lp| g.run_command(lp, &command)),
+                    "{command}"
+                );
+                let sync = lp.common.lv.store.sync(key).unwrap();
+                assert!(sync.contains(SyncBits::NEEDS), "{kind} sends its pose");
+                let (shown, saved) = shown_and_saved(game, lp, t);
+                let want = sunrise_core::nbt::parse_snbt(&format!("{{{}}}", list.join(",")))
+                    .unwrap()
+                    .0;
+                for tag in [Some(shown), saved].into_iter().flatten() {
+                    for (name, _) in &fields {
+                        assert_eq!(tag.get(name), want.get(name), "{kind}: {name}");
+                    }
+                    assert_eq!(tag.get("Air"), Some(&Tag::Short(77)), "{kind}");
+                    assert_eq!(tag.get("bogus"), None, "{kind}");
+                }
+                if kind == "ominous_item_spawner" {
+                    let command = format!(
+                        r#"data merge entity @e[type={kind},limit=1] {{item:{{id:"minecraft:dirt",count:5}}}}"#
+                    );
+                    assert!(game.as_console(lp, |g, lp| g.run_command(lp, &command)));
+                    let mut edit = game.edit_server(lp);
+                    let mut synced = edit.synced(ServerOccupant::Entity(key)).unwrap();
+                    let view = synced.view::<OminousItemSpawnerC>().unwrap();
+                    let shown = view.get_identified(OminousItemSpawnerC::DATA_ITEM);
+                    assert_eq!(shown.value().count(), 5, "setItem shows the new item");
+                }
             }
         });
     });
