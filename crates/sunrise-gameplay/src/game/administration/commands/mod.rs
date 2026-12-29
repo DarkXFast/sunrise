@@ -1384,9 +1384,11 @@ impl crate::game::ServerGame<'_> {
         // The command clears the old block entity without its side effects
         // (UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS); the new block gets a fresh one.
         let key = (pos[0], pos[1], pos[2]);
-        if old != new {
+        if old != new
+            && let Some(sunrise_level::containers::BlockEntity::Jukebox(_)) =
+                lp.common.lv.world.block_entities.remove(&key)
+        {
             self.jukebox_removed(lp, pos);
-            lp.common.lv.world.block_entities.remove(&key);
         }
         if strict {
             self.with_level(lp, |b, level, ticks| {
