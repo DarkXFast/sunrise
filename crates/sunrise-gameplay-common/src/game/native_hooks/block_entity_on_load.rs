@@ -54,6 +54,11 @@ pub fn authoritative_world_for_mods(
     world.block_entities.set_mod_containers(containers);
     world.block_entities.set_mod_fluids(fluids);
     world.block_entities.set_mod_energy(energy);
+    if mod_api::__private::has_part_hook(mod_api::HookId::SetRemoved) {
+        world.block_entities.set_removed_filter(Some(|kind| {
+            mod_api::__private::block_entity_key_listens(mod_api::HookId::SetRemoved, kind)
+        }));
+    }
     world.authoritative_group_lifetime(resources.rest().behaviours.clone());
     world
 }

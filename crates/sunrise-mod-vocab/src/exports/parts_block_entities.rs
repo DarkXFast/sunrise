@@ -5,8 +5,8 @@ mod __private {
         BlockEntityImplicitHooks, BlockEntityTickerSelector, RegisteredBlockEntityImplicitHooks,
         RegisteredBlockEntityTickerSelector, RegisteredBlockEntityTransform,
         block_entity_block_listens, block_entity_implicit_components, block_entity_implicit_hooks,
-        block_entity_ticker_selectors, block_entity_transforms, block_entity_type_listens,
-        block_entity_types,
+        block_entity_key_listens, block_entity_ticker_selectors, block_entity_transforms,
+        block_entity_type_listens, block_entity_types,
     };
     pub use crate::parts::{RegisteredBlockEntityMenuTitle, block_entity_menu_title};
 }
