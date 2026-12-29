@@ -1,4 +1,37 @@
 // Included in entity_nbt.rs to retain its private scope.
+/// `DropChances.CODEC`'s partial result (a rejected entry keeps its siblings) and its problems.
+fn read_drop_chances(value: &Tag) -> ([f32; 8], Vec<String>) {
+    use crate::mobs::drops::{DEFAULT_DROP_CHANCE, SLOTS};
+    use sunrise_world::datafix::dynamic::{Number, as_number};
+    let mut chances = [DEFAULT_DROP_CHANCE; 8];
+    let Tag::Compound(entries) = value else {
+        let problem = format!("not a map: {}", crate::snbt::to_snbt(value));
+        return (chances, vec![problem]);
+    };
+    let mut problems = Vec::new();
+    for (key, value) in entries.iter() {
+        let key = key.to_string_lossy();
+        let slot = SLOTS.iter().position(|slot| *slot == key);
+        // `ExtraCodecs.NON_NEGATIVE_FLOAT` compares as `Float.compareTo`, so -0.0 and NaN fail.
+        let chance = as_number(value)
+            .map(Number::float_value)
+            .filter(|v| v.is_finite() && v.is_sign_positive());
+        let reason = match (slot, chance) {
+            (Some(slot), Some(chance)) => {
+                chances[slot] = chance;
+                continue;
+            }
+            (None, _) => "unknown equipment slot",
+            (Some(_), None) => "not a non-negative float",
+        };
+        problems.push(format!(
+            "{reason}: {key:?}: {}",
+            crate::snbt::to_snbt(value)
+        ));
+    }
+    (chances, problems)
+}
+
 fn mob_from_nbt_at(
     tag: &Tag,
     kind: Arc<MobType>,
@@ -267,15 +300,16 @@ fn mob_from_nbt_at(
     );
     synced.set_left_handed(fields.left_handed);
     if let Some(value) = tag.get("drop_chances") {
-        // `DropChances.CODEC`: an entry `NON_NEGATIVE_FLOAT` rejects is skipped, the rest are kept.
-        m.extra.drop_chances = Some(Box::new(crate::mobs::drops::SLOTS.map(|slot| {
-            value
-                .get(slot)
-                .and_then(sunrise_world::datafix::dynamic::as_number)
-                .map(sunrise_world::datafix::dynamic::Number::float_value)
-                .filter(|v| v.is_finite() && v.is_sign_positive())
-                .unwrap_or(crate::mobs::drops::DEFAULT_DROP_CHANCE)
-        })));
+        let (chances, problems) = read_drop_chances(value);
+        if !problems.is_empty() {
+            log::warn!(
+                "Sunrise: {} at {:?}: failed to decode field 'drop_chances', using the default for each rejected entry: {}",
+                m.kind.id,
+                base.position(),
+                problems.join("; ")
+            );
+        }
+        m.extra.drop_chances = Some(Box::new(chances));
     }
     if saves_age(m.species()) {
         m.extra.age = tag.get("Age").and_then(int_value).unwrap_or(0);

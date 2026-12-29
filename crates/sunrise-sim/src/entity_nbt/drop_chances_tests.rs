@@ -57,3 +57,25 @@ fn not_a_finite_float_is_rejected() {
         assert_eq!(load_tag(&tag), [D; 8], "{value}");
     }
 }
+
+fn problems(chances: &str) -> Vec<String> {
+    let mut problems = read_drop_chances(&sunrise_core::nbt::parse_snbt(chances).unwrap().0).1;
+    problems.sort();
+    problems
+}
+
+#[test]
+fn every_rejected_entry_is_reported_with_its_key_and_value() {
+    assert_eq!(
+        problems("{mainhand:-1,feet:\"2\",head:0.5f,nose:1.0f}"),
+        [
+            "not a non-negative float: \"feet\": \"2\"",
+            "not a non-negative float: \"mainhand\": -1",
+            "unknown equipment slot: \"nose\": 1.0f",
+        ]
+    );
+    assert_eq!(problems("5"), ["not a map: 5"]);
+    for valid in ["{}", "{mainhand:2b,saddle:0.0f}"] {
+        assert_eq!(problems(valid), [""; 0], "{valid}");
+    }
+}
