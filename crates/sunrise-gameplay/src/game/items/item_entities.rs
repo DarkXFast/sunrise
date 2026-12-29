@@ -3,6 +3,7 @@ use super::*;
 use crate::game::deflect::with_flag;
 use crate::game::server_side::lan_entities::advance_entity_id_counter;
 use sunrise_gameplay_common::game::creatures;
+use sunrise_gameplay_common::game::transactions::LevelKey;
 use sunrise_sim::store::{
     base::{BaseFlags, EntityBase, RemovalReason, SHARED_FLAG_ON_FIRE},
     classes_generated::{EntityC, ExperienceOrbC, ItemEntityC},
@@ -450,6 +451,7 @@ impl crate::game::ServerGame<'_> {
             return;
         }
         let area = me.bounds_at(pos).inflate(Vec3::new(0.5, 0.0, 0.5));
+        let level = LevelKey::of(&lp.common.lv);
         let mut near = Vec::new();
         lp.common.lv.store.visit(
             area,
@@ -504,6 +506,12 @@ impl crate::game::ServerGame<'_> {
             } else {
                 (that, this, that_max)
             };
+            if let Some(journal) = self.common.transactions.level_mut(level) {
+                for (key, item) in [(to_key, &*to), (from_key, &*from)] {
+                    let kept = journal.item_entities.entry(key).or_default();
+                    kept.keep_merged(item);
+                }
+            }
             let room = i64::from(to_max.min(64)) - i64::from(to.stack.count);
             let moved = room.min(i64::from(from.stack.count));
             let (delay, from_age, to_age) = (
@@ -520,7 +528,11 @@ impl crate::game::ServerGame<'_> {
             let emptied = from.stack.count == 0;
             self.sync_item_slots(lp, to_key, true);
             if emptied {
-                self.discard_item_body(lp, from_key, "discarded");
+                let gone = self.discard_item_body(lp, from_key, "discarded");
+                if let Some(journal) = self.common.transactions.level_mut(level) {
+                    let kept = journal.item_entities.entry(from_key).or_default();
+                    kept.merged_away = gone.map(Box::new);
+                }
             } else {
                 self.sync_item_slots(lp, from_key, true);
             }
