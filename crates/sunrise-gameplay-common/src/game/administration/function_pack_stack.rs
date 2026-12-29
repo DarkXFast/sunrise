@@ -1,6 +1,16 @@
 use std::sync::Arc;
 use sunrise_level::datapack::{DataPack, DataPacks};
 
+/// The world's data packs did not load, and why: a start in safe mode may still open the world.
+#[derive(Debug)]
+pub struct PacksRefused(pub String);
+impl std::fmt::Display for PacksRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PacksRefused {}
+
 /// The world's pack stack: the built-in pack (unless disabled), the packs
 /// of `<world>/datapacks` and the resources root's feature packs, with the
 /// enabled ids from `datapacks.json` (`PackRepository.reload`).
