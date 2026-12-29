@@ -894,7 +894,7 @@ pub trait SharedGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         }
         let registry = self.pack.assets.registry;
         let mut blocks = FxHashMap::default(); // LOOKUP
-        let states = (0..registry.len() as u32)
+        let stateful: Vec<bool> = (0..registry.len() as u32)
             .map(|id| {
                 let Some(state) = registry.state(BlockStateId(id)) else {
                     return false;
@@ -909,11 +909,25 @@ pub trait SharedGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 })
             })
             .collect();
+        let mut stock = FxHashMap::default(); // LOOKUP
+        let entityless = (0..registry.len() as u32)
+            .map(|id| {
+                registry.state(BlockStateId(id)).is_some_and(|state| {
+                    let name = state.name.as_str();
+                    !stateful[id as usize]
+                        && name.starts_with("minecraft:")
+                        && *stock.entry(name).or_insert_with(|| {
+                            sunrise_game_data::block_entity_types::type_for(name).is_none()
+                                && BlockEntity::for_block(name).is_none()
+                        })
+                })
+            })
+            .collect();
         lp.common
             .lv
             .world
             .block_entities
-            .set_stateful_entities(states);
+            .set_entity_states(stateful, entityless);
     }
     /// Create a block entity from an actual state using the level's creation hook.
     fn new_block_entity_for_state(
@@ -921,6 +935,11 @@ pub trait SharedGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         lp: &mut crate::game::Turn<Self::TurnSide>,
         state: BlockStateId,
     ) -> Option<BlockEntity> {
+        self.ensure_stateful_entity_table(lp);
+        // Most blocks: nothing to ask, so no level to build.
+        if lp.common.lv.world.block_entities.entityless(state.0) {
+            return None;
+        }
         self.with_level(lp, |_, level, _| level.new_block_entity_for_state(state))
     }
     /// Fill any missing or unreadable side of a loaded content sign from its declared
