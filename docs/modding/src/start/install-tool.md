@@ -22,7 +22,7 @@ it uses the `openssl.exe` that Git for Windows installs.
 These blocks install the Nightly's tool. If your mod targets a Dev build, you need the tool from that build instead.
 Replace `RELEASE=nightly` with `RELEASE=sdk-` plus the build's full 40-character hash, for example
 `RELEASE=sdk-814d486a73389a36d02a4e5b1e04e43edd13a439`. On Windows, change `$Release = "nightly"` the same way:
-`$Release = "sdk-<full hash>"`. With the wrong tool, the build can refuse your mod. 
+`$Release = "sdk-<full hash>"`. With the wrong tool, the build can refuse your mod.
 
 ### Linux (x86_64)
 
