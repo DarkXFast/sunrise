@@ -274,6 +274,40 @@ fn state_light_from_native_declarations_invalidates_the_content_cache() {
     fs::remove_dir_all(base.parent().unwrap()).unwrap();
 }
 
+#[test]
+fn declared_effects_and_creative_tabs_change_the_stamp() {
+    use sunrise_mod_package::content::{CreativeTabOrder, EffectCategory, MobEffect};
+    let scratch = tempfile::tempdir().unwrap();
+    let base = resources(scratch.path());
+    let mut mods = mod_in(scratch.path(), &tag_files(""));
+    let at = |mods: &[ContentMod]| {
+        stamp(&base, &base.join("jars"), mods, &fixture_inventory(mods)).unwrap()
+    };
+    let plain = at(&mods);
+    mods[0].content.effects.push(MobEffect {
+        id: "testmod:glow".into(),
+        category: EffectCategory::Beneficial,
+        color: 0x94A061,
+        sort_order: None,
+        attribute_modifiers: Vec::new(),
+    });
+    let with_effect = at(&mods);
+    assert_ne!(with_effect, plain);
+    mods[0].content.effects[0].color = 0x112233;
+    assert_ne!(at(&mods), with_effect);
+    mods[0].content.effects.clear();
+    mods[0].content.creative_tabs.push(declared_tab(
+        "testmod:gems",
+        "Gems",
+        "minecraft:stone",
+        CreativeTabOrder::After("minecraft:building_blocks".into()),
+    ));
+    let with_tab = at(&mods);
+    assert_ne!(with_tab, plain);
+    mods[0].content.creative_tabs[0].title = "Jewels".into();
+    assert_ne!(at(&mods), with_tab);
+}
+
 /// The prepared resources, a mod's files, and a game folder's link to them.
 fn tag_files(values: &str) -> Vec<(&'static str, String)> {
     vec![
