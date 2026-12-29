@@ -188,7 +188,9 @@ mod tests {
             Arc::from([mod_api::ModEntry::new("occlude_test", Box::new(TestMod))]);
         mod_platform::__private::install(mods.clone());
         sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
-        let base = std::path::PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
+        let base = crate::prepared_test_root::prepared_root(&[
+            sunrise_core::prepared_test_support::SERVER_INPUTS,
+        ]);
         let root = sunrise_gameplay_common::game::mods::content_root(&base, &Default::default())
             .unwrap()
             .prepared()
