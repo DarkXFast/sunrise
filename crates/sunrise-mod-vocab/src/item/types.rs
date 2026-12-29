@@ -191,15 +191,16 @@ impl FoodEffectView {
 
 /// A stack's effective food properties (`FoodProperties` plus the consumable timing
 /// and apply-effects entries), read through `ItemsHost::food_properties` for held or
-/// hovered stack previews. `saturation` is vanilla's saturation modifier: eating adds
-/// `nutrition * saturation * 2.0` saturation, capped at the food level.
+/// hovered stack previews. `saturation` is the final amount eating adds before the cap at the
+/// food level, not the modifier `player_feed` takes: do not pass it there.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct FoodPropertiesView {
     /// Hunger points restored (`FoodProperties.nutrition`).
     pub nutrition: i32,
-    /// Saturation modifier (`FoodProperties.saturation`); see `saturation_gain`.
+    /// Saturation points eating adds, before the cap at the food level (`FoodProperties.saturation`).
+    /// Already `nutrition * modifier * 2`, so do not pass it to `player_feed`, which takes the modifier.
     pub saturation: f32,
     /// Whether it can be eaten at full hunger (`FoodProperties.canAlwaysEat`).
     pub always_edible: bool,
@@ -210,7 +211,13 @@ pub struct FoodPropertiesView {
 }
 impl FoodPropertiesView {
     /// Construct a food properties view.
-    pub fn new(nutrition: i32, saturation: f32, always_edible: bool, eat_seconds: f32, effects: Vec<FoodEffectView>) -> Self {
+    pub fn new(
+        nutrition: i32,
+        saturation: f32,
+        always_edible: bool,
+        eat_seconds: f32,
+        effects: Vec<FoodEffectView>,
+    ) -> Self {
         Self {
             nutrition,
             saturation,
@@ -218,10 +225,6 @@ impl FoodPropertiesView {
             eat_seconds,
             effects,
         }
-    }
-    /// Saturation points eating adds before the food-level cap: `nutrition * saturation * 2.0`.
-    pub fn saturation_gain(&self) -> f32 {
-        self.nutrition as f32 * self.saturation * 2.0
     }
 }
 

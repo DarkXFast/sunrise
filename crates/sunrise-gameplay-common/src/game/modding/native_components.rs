@@ -418,22 +418,12 @@ pub(crate) fn resolve_food_properties(
     items: &sunrise_items::items::Items,
 ) -> Option<mod_api::FoodPropertiesView> {
     let info = items.get(&stack.item);
-    let data = stack.data();
-    if data.is_some_and(|d| d.other("!minecraft:food").is_some()) {
-        return None;
-    }
-    let (nutrition, saturation, always_edible) =
-        if let Some(food) = data.and_then(|d| d.other("minecraft:food")) {
-            (
-                sunrise_world::datafix::dynamic::as_int(food.get("nutrition"), 0),
-                sunrise_world::datafix::dynamic::as_float(food.get("saturation"), 0.0),
-                sunrise_world::datafix::dynamic::as_bool(food.get("can_always_eat"), false),
-            )
-        } else {
-            let info = info?;
-            let (nutrition, saturation) = info.food?;
-            (nutrition as i32, saturation, info.can_always_eat)
-        };
+    let (nutrition, saturation) =
+        sunrise_sim::item_sync::food(stack, info.and_then(|info| info.food))?;
+    let always_edible = match stack.data().and_then(|d| d.other("minecraft:food")) {
+        Some(food) => sunrise_world::datafix::dynamic::as_bool(food.get("can_always_eat"), false),
+        None => info.is_some_and(|info| info.can_always_eat),
+    };
     let consumable = stack.consumable(info);
     let eat_seconds = consumable.map_or(1.6, |c| c.seconds);
     let mut effects = Vec::new();
@@ -445,25 +435,40 @@ pub(crate) fn resolve_food_properties(
             } = effect
             {
                 for spec in specs {
-                    if let Ok(id) = mod_api::Identifier::parse(&spec.id) {
-                        effects.push(mod_api::FoodEffectView::new(
+                    match mod_api::Identifier::parse(&spec.id) {
+                        Ok(id) => effects.push(mod_api::FoodEffectView::new(
                             id,
                             spec.duration,
                             spec.amplifier,
                             *probability,
-                        ));
+                        )),
+                        Err(_) => warn_bad_food_effect(&stack.item, &spec.id),
                     }
                 }
             }
         }
     }
     Some(mod_api::FoodPropertiesView::new(
-        nutrition,
+        nutrition as i32,
         saturation,
         always_edible,
         eat_seconds,
         effects,
     ))
+}
+
+/// Logs a food effect whose id does not parse, once per item and id: a tooltip reads it every frame.
+#[cold]
+fn warn_bad_food_effect(item: &str, effect: &str) {
+    static WARNED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    let mut warned = WARNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if warned.iter().any(|(i, e)| i == item && e == effect) {
+        return;
+    }
+    log::warn!("Sunrise: food_properties of {item} leaves out an effect with a bad id: {effect:?}");
+    warned.push((item.to_owned(), effect.to_owned()));
 }
 
 fn jukebox_song_info(
@@ -695,7 +700,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("items.json"),
-            r#"{"minecraft:apple":{"minecraft:food":{"nutrition":4,"saturation":0.3,"can_always_eat":true},"minecraft:consumable":{"consume_seconds":0.8,"on_consume_effects":[{"type":"minecraft:apply_effects","probability":0.5,"effects":[{"id":"minecraft:regeneration","duration":100,"amplifier":1}]}]}},"minecraft:stick":{}}"#,
+            r#"{"minecraft:apple":{"minecraft:food":{"nutrition":4,"saturation":2.4,"can_always_eat":true},"minecraft:consumable":{"consume_seconds":0.8,"on_consume_effects":[{"type":"minecraft:apply_effects","probability":0.5,"effects":[{"id":"minecraft:regeneration","duration":100,"amplifier":1}]}]}},"minecraft:stick":{}}"#,
         )
         .unwrap();
         let defaults = sunrise_world::item_defaults::read(dir.path()).unwrap();
@@ -709,10 +714,9 @@ mod tests {
         let apple = ItemStack::new("minecraft:apple", 1);
         let food = resolve_food_properties(&apple, &items).expect("apple food");
         assert_eq!(food.nutrition, 4);
-        assert_eq!(food.saturation, 0.3);
+        assert_eq!(food.saturation, 2.4);
         assert!(food.always_edible);
         assert_eq!(food.eat_seconds, 0.8);
-        assert!((food.saturation_gain() - 2.4).abs() < 1e-6);
         assert_eq!(food.effects.len(), 1);
         let effect = &food.effects[0];
         assert_eq!(effect.effect.as_str(), "minecraft:regeneration");

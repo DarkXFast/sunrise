@@ -2,7 +2,6 @@ ids = [
     "method:prelude::ItemsHost::food_properties",
     "type:FoodPropertiesView",
     "handle:FoodPropertiesView::new",
-    "handle:FoodPropertiesView::saturation_gain",
     "type:FoodPropertiesView.nutrition",
     "type:FoodPropertiesView.saturation",
     "type:FoodPropertiesView.always_edible",
