@@ -3599,6 +3599,7 @@ client = [
     "EntityStanceBackend::entity_is_sprinting",
     "EntityStanceBackend::entity_spectator",
     "ItemParticlesClientHost::item_particle_options",
+    "ItemsBackend::fluid_resource_tooltip",
     "ItemsBackend::item_resource_tooltip",
     "LevelChunksBackend::level_visit_surface_heights",
     "LevelCollisionBackend::level_visit_block_shape",
