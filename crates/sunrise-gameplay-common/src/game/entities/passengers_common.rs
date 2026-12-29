@@ -1,8 +1,11 @@
 //! Common passenger attachment and seating helpers shared by server and client.
 use crate::game::tnt_common::tnt_seat;
 use mod_api::{__private::entity_types as vt, EntityTypeKey};
-use sunrise_core::geometry::Vec3;
-use sunrise_sim::{mobs::riders, store::riding_authority::is_boat_kind};
+use sunrise_core::{geometry::Vec3, mth::wrap_degrees_f32};
+use sunrise_sim::{
+    mobs::{Mob, riders},
+    store::riding_authority::is_boat_kind,
+};
 
 /// Primed TNT's box is 0.98 wide.
 const TNT_BOX_WIDTH: f32 = 0.98;
@@ -111,6 +114,15 @@ pub fn boat_seat_facing(
     (boat_yaw + turn, boat_previous_yaw + turn)
 }
 
+/// `AbstractBoat.positionRider`'s turn of the mob `m`: its head turns `delta` with the boat, its body faces `body` and `Mob.clampHeadRotationToBody` keeps the head near it.
+pub fn turn_mob_in_boat(m: &mut Mob, delta: f32, body: f32) {
+    let head = m.head_yaw + delta;
+    m.body_yaw = body;
+    let limit = m.kind.max_head_y_rot;
+    let off = wrap_degrees_f32(body - head);
+    m.head_yaw = head + off - off.clamp(-limit, limit);
+}
+
 /// `Player`'s passenger attachment for synced pose `pose` (the `Pose` id): the top of its box in `Player.POSES`, at the player's scale.
 pub fn player_box_top(pose: u8, scale: f64) -> f64 {
     let height: f32 = match pose {
@@ -123,4 +135,28 @@ pub fn player_box_top(pose: u8, scale: f64) -> f64 {
         _ => 1.8,
     };
     f64::from(height * scale as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_mob_in_boat;
+    use crate::game::creatures::render_fixture;
+    use sunrise_sim::mobs::Species;
+
+    /// `Mob.clampHeadRotationToBody` returns `head + off - clamped`, left to right in floats: the head can move by a last digit though nothing is clamped. Each expected head is what Java prints for it.
+    #[test]
+    fn a_boat_clamps_a_seated_head_in_javas_float_order() {
+        for (head, body, expected) in [
+            (0.1, 30.0, 0.100_000_38),
+            (12.3, 47.9, 12.299_999),
+            (0.3, 120.0, 45.0),
+            (10.7, -120.0, -45.0),
+        ] {
+            let mut mob = render_fixture::mob("minecraft:pig", Species::Pig, 0.9, 0.9);
+            mob.head_yaw = head;
+            turn_mob_in_boat(&mut mob, 0.0, body);
+            assert_eq!(mob.body_yaw, body);
+            assert_eq!(mob.head_yaw, expected, "head {head} over body {body}");
+        }
+    }
 }

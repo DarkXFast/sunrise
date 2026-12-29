@@ -456,6 +456,7 @@ impl crate::game::ServerGame<'_> {
     /// `rideTick`'s end: the vehicle positions the passenger it just ticked.
     fn ride_tick_leave(&mut self, lp: Lp<'_>, vehicle: ServerOccupant, at: ServerOccupant) {
         self.position_passenger(lp, vehicle, at);
+        self.turn_boat_mob(lp, vehicle, at);
     }
 
     /// `Entity.baseTick` for an entity and a player; the store detaches riders and each family's body runs the other parts.
