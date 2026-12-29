@@ -1106,7 +1106,14 @@ pub trait ScreenWidgets {
     /// added on that registrar can be set; engine children return `false` there, so use live
     /// [`ClientHost::screen_widgets`] for dialog fields.
     ///
-    /// Does not submit, press a button, close the screen, move focus, or fire a change callback.
+    /// When the stored value of a mounted mod field changes, its [`TextField::on_change`] runs
+    /// once with the new value before this returns, as it does for typing. Writing the value the
+    /// field already holds does not run it. From inside a field's own callback, setting that same
+    /// field returns `false`. While the field is only staged (on the registrar that added it,
+    /// before the screen mounts it), the value is written as its starting value and `on_change`
+    /// does not run, then or on mounting. Dialog inputs have no mod callback.
+    ///
+    /// Does not itself submit, press a button, close the screen, or move focus.
     /// There is deliberately no value read-back: a password stays write-only through this API.
     fn set_text_value(&mut self, id: ScreenWidgetId, value: &str) -> bool;
 

@@ -397,10 +397,7 @@ fn screen_widget_defaults_and_registrar_ids_work() {
     assert!(reg.set_text_value(f, "secret"));
     assert!(!reg.set_text_value(b, "x"));
     assert!(!reg.set_text_value(ScreenWidgetId::from_raw(99), "x"));
-    assert_eq!(
-        reg.text_values,
-        vec![(f, String::from("secret"))]
-    );
+    assert_eq!(reg.text_values, vec![(f, String::from("secret"))]);
     assert!(reg.set_text_value(f, ""));
     assert_eq!(reg.text_values, vec![(f, String::new())]);
     assert!(reg.set_position(b, 5.0, 6.0));

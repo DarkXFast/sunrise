@@ -5849,10 +5849,11 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
             }
             let change_log = self.log.clone();
             let field =
-                TextField::new([40.0, 80.0, 80.0, 18.0], 8).on_change(move |_text, _host| {
-                    change_log.lock().unwrap().push("mounted_change".to_owned());
+                TextField::new([40.0, 80.0, 80.0, 18.0], 8).on_change(move |text, _host| {
+                    change_log.lock().unwrap().push(text.to_owned());
                 });
             let field_id = event.widgets.add_text_field(field);
+            assert!(event.widgets.set_text_value(field_id, "staged"));
             let readonly_id = event
                 .widgets
                 .add_text_field(TextField::new([40.0, 104.0, 80.0, 18.0], 8).editable(false));
@@ -5947,11 +5948,11 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
                 assert_eq!(input_value("user"), "alice");
                 assert_eq!(input_value("pass"), "secr", "max_length truncates");
 
+                assert!(log.lock().unwrap().is_empty(), "a staged write fires no on_change");
                 assert!(game.at(lp).screen_widgets().unwrap().set_text_value(mounted_ids[0], "mounted-value-over"));
-                assert!(
-                    !log.lock().unwrap().iter().any(|entry| entry == "mounted_change"),
-                    "set_text_value must not fire on_change"
-                );
+                assert_eq!(*log.lock().unwrap(), ["mounted-"], "one on_change with the stored value");
+                assert!(game.at(lp).screen_widgets().unwrap().set_text_value(mounted_ids[0], "mounted-"));
+                assert_eq!(log.lock().unwrap().len(), 1, "an unchanged value fires no on_change");
                 assert!(!game.at(lp).screen_widgets().unwrap().set_text_value(mounted_ids[1], "x"));
 
                 assert!(game.at(lp).screen_widgets().unwrap().set_text_value(pass_id, ""));

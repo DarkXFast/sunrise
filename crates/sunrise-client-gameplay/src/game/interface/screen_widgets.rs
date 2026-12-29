@@ -1123,6 +1123,7 @@ impl ScreenWidgets for ScreenWidgetMount {
         self.stage_widget_op(id, WidgetOp::Message(message, engine_text))
     }
 
+    /// Writes a staged field's starting value; `on_change` does not fire before the field mounts.
     fn set_text_value(&mut self, id: ScreenWidgetId, value: &str) -> bool {
         match self.entries.iter_mut().find(|entry| entry.id == id) {
             Some(entry) => match &mut entry.kind {
@@ -4361,11 +4362,11 @@ impl ScreenWidgets for crate::game::client_side::ClientAt<'_, '_> {
 
     fn set_text_value(&mut self, id: ScreenWidgetId, value: &str) -> bool {
         enum Action {
-            Mounted,
+            Mounted(usize),
             Dialog(u64),
         }
         let action = {
-            let mut inner = self.g.client.screen_state.0.widgets.inner.borrow_mut();
+            let inner = self.g.client.screen_state.0.widgets.inner.borrow();
             if !inner.order.contains(&id) {
                 return false;
             }
@@ -4374,17 +4375,7 @@ impl ScreenWidgets for crate::game::client_side::ClientAt<'_, '_> {
                 .iter()
                 .position(|entry| entry.as_ref().is_some_and(|e| e.id == id));
             if let Some(idx) = mounted_index {
-                let entry = inner.entries[idx].as_mut().expect("mounted entry");
-                if entry.disabled || !entry.owner.is_enabled() {
-                    return false;
-                }
-                match &mut entry.kind {
-                    MountedWidgetKind::TextField { edit_box, .. } if edit_box.editable => {
-                        edit_box.set_value(value);
-                        Action::Mounted
-                    }
-                    _ => return false,
-                }
+                Action::Mounted(idx)
             } else {
                 let Some(slot) = inner.engine_children.iter().find(|s| s.id == id) else {
                     return false;
@@ -4407,9 +4398,49 @@ impl ScreenWidgets for crate::game::client_side::ClientAt<'_, '_> {
             }
         };
         match action {
-            Action::Mounted => {
-                self.g.sync_children_cache();
-                true
+            Action::Mounted(idx) => {
+                let written = self
+                    .g
+                    .with_mounted_widget(idx, |game, entry| {
+                        let MountedWidgetKind::TextField {
+                            edit_box,
+                            on_change,
+                            ..
+                        } = &mut entry.kind
+                        else {
+                            return false;
+                        };
+                        if !edit_box.editable {
+                            return false;
+                        }
+                        let before = edit_box.value.clone();
+                        edit_box.set_value(value);
+                        if edit_box.value != before
+                            && let Some(callback) = on_change.as_mut()
+                        {
+                            let value = edit_box.value.as_str();
+                            call_owner(
+                                &entry.owner,
+                                &mut entry.disabled,
+                                "text_field_change",
+                                || {
+                                    callback(
+                                        value,
+                                        &mut crate::game::client_side::ClientAt {
+                                            g: &mut *game,
+                                            lp: &mut *self.lp,
+                                        },
+                                    )
+                                },
+                            );
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if written {
+                    self.g.sync_children_cache();
+                }
+                written
             }
             Action::Dialog(tag) => self.g.dialog_open() && self.g.set_dialog_text_value(tag, value),
         }
