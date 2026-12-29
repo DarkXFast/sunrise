@@ -20,6 +20,23 @@ pub enum ToastKind {
     Mod,
 }
 
+/// The source of a client toast offered to `toast_add`.
+// no wire: a borrowed local toast-admission hook argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ToastSource<'a> {
+    /// An engine toast. The family is also available as `ToastAddEvent.kind`.
+    Engine(ToastKind),
+    /// A notification submitted through `ClientHost::add_toast`.
+    Mod {
+        /// The native mod that submitted the request, or `None` for an engine-owned request
+        /// using the mod-toast queue.
+        mod_id: Option<&'static str>,
+        /// The request's optional replacement token, borrowed for this admission call.
+        kind: Option<&'a Identifier>,
+    },
+}
+
 /// The optional 16×16 GUI icon of a [`ModToast`].
 // no wire: part of a local ClientHost::add_toast argument, not a wire field.
 #[derive(Clone, Debug)]
