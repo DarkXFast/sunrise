@@ -243,12 +243,17 @@ pub(crate) enum Subject {
     NotApplicable { message: String },
 }
 
+/// What `cargo sunrise-mod` checks against a build: the project in the current directory, or an archive.
+const CHECK_PROJECT: &str = "check";
+const CHECK_ARCHIVE: &str = "check <file.smod>";
+
 /// Explains the source's portability using only the metadata already available to the command.
-fn nightly_hint(pin: &str, restriction: Result<(), String>) -> String {
+/// `check` is the command that judges the same source against a build.
+fn nightly_hint(pin: &str, restriction: Result<(), String>, check: &str) -> String {
     let nightly = crate::default_nightly_tag();
     match restriction {
         Ok(()) => format!(
-            "Nightly rebuild: source can carry forward while the API items and declared game code it uses stay unchanged. Native binaries must be rebuilt for the target SDK. Run `cargo sunrise-mod check --build {nightly}` to check a specific build."
+            "Nightly rebuild: source can carry forward while the API items and declared game code it uses stay unchanged. Native binaries must be rebuilt for the target SDK. Run `cargo sunrise-mod {check} --build {nightly}` to check a specific build."
         ),
         Err(reason) => {
             let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -300,7 +305,7 @@ fn package_rebuild_hint(path: &Path, manifest: &Manifest) -> Option<String> {
         sunrise_native_build::api::Project::parse(&bundle, cargo).map_err(|err| err.to_string())?;
         Ok(())
     };
-    Some(nightly_hint(pin, validate()))
+    Some(nightly_hint(pin, validate(), CHECK_ARCHIVE))
 }
 
 fn exact_rebuild_hint(pin: &str, reason: &str) -> String {
@@ -309,9 +314,15 @@ fn exact_rebuild_hint(pin: &str, reason: &str) -> String {
     )
 }
 
+/// The hint for the mod archive at `path`: none for a content mod, and why there is none for one
+/// that cannot be read. Only for mods: another kind of package is not read as one.
 pub(crate) fn archived_rebuild_hint(path: &Path) -> Option<String> {
-    let package = Package::read(path).ok()?;
-    package_rebuild_hint(path, &package.manifest)
+    match Package::read(path) {
+        Ok(package) => package_rebuild_hint(path, &package.manifest),
+        Err(error) => Some(format!(
+            "Nightly rebuild: portability could not be determined: {error}"
+        )),
+    }
 }
 
 /// What the package at `path` gives `fits` to judge.
@@ -915,7 +926,10 @@ fn check_mod_with_fetch(
             if show_uses {
                 print!("{}", uses_table::list(&uses));
             }
-            eprintln!("note: {}", nightly_hint(&native.sunrise, Ok(())));
+            eprintln!(
+                "note: {}",
+                nightly_hint(&native.sunrise, Ok(()), CHECK_PROJECT)
+            );
         }
         Scanned::Exact(reason) => {
             println!(
@@ -1044,7 +1058,19 @@ mod tests {
             std::fs::write(&path, Package::write_files(&manifest, &entries).unwrap()).unwrap();
             let hint = package_rebuild_hint(&path, &parsed).unwrap();
             assert!(hint.contains(expected), "{hint}");
+            assert_eq!(archived_rebuild_hint(&path), Some(hint));
         }
+        let hint = nightly_hint(BUILD, Ok(()), CHECK_ARCHIVE);
+        assert!(hint.contains("`cargo sunrise-mod check <file.smod> --build "));
+        let hint = nightly_hint(BUILD, Ok(()), CHECK_PROJECT);
+        assert!(hint.contains("`cargo sunrise-mod check --build "));
+        let broken = dir.path().join("broken.smod");
+        std::fs::write(&broken, "not an archive").unwrap();
+        let hint = archived_rebuild_hint(&broken).unwrap();
+        assert!(
+            hint.contains("portability could not be determined"),
+            "{hint}"
+        );
         assert!(!dir.path().join(".sunrise").exists());
         let content = manifest.split("[native]").next().unwrap();
         assert!(package_rebuild_hint(&path, &Manifest::parse(content).unwrap()).is_none());

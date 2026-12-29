@@ -201,7 +201,7 @@ pub fn check_release(
     let mut report = inspect(&copy, kind)?;
     report.attestation = Some(attested);
     report.signed = true;
-    if show_rebuild_hint {
+    if show_rebuild_hint && matches!(report.kind, Kind::Mod | Kind::NativeMod) {
         report.rebuild_hint = crate::sdk_cmds::archived_rebuild_hint(&copy);
     }
     Ok(report)
