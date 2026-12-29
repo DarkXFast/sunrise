@@ -1591,6 +1591,13 @@ impl crate::game::ServerGame<'_> {
         let Some(c) = lp.common.lv.bodies.crystals.get(key).cloned() else {
             return;
         };
+        let removed = lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .map(sunrise_sim::health::DamageEntity::from);
+        self.score_destroyed_vehicle_once(lp, c.id);
         self.discard_crystal(lp, key);
         crate::game::record_departure!(
             lp.common.lv.dim(),
@@ -1630,11 +1637,13 @@ impl crate::game::ServerGame<'_> {
                 6.0,
                 interaction,
                 false,
-                super::explosion::ExplosionSource::default().with_damage_direct(
-                    c.id,
-                    Some("minecraft:end_crystal"),
-                    sunrise_sim::health::DirectEntity::Other,
-                ),
+                super::explosion::ExplosionSource::default()
+                    .with_removed(removed)
+                    .with_damage_direct(
+                        c.id,
+                        Some("minecraft:end_crystal"),
+                        sunrise_sim::health::DirectEntity::Other,
+                    ),
             );
             lp.pl.combat.0.explosion_direct = None;
             lp.pl.combat.0.explosion_in_water = false;
@@ -4900,6 +4909,12 @@ impl crate::game::ServerGame<'_> {
                 .find(|(_, c)| c.position.distance_squared(p) < 0.01)
                 .map(|(key, c)| (key, c.clone()));
             if let Some((key, c)) = found {
+                let removed = lp
+                    .common
+                    .lv
+                    .store
+                    .base(key)
+                    .map(sunrise_sim::health::DamageEntity::from);
                 self.discard_crystal(lp, key);
                 crate::game::record_departure!(
                     lp.common.lv.dim(),
@@ -4918,6 +4933,7 @@ impl crate::game::ServerGame<'_> {
                     super::explosion::BlockInteraction::Keep,
                     false,
                     super::explosion::ExplosionSource::default()
+                        .with_removed(removed)
                         .with_silence(self.entity_silent(lp, c.id))
                         .with_entity(
                             c.id,

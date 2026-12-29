@@ -197,7 +197,10 @@ fn death_drops_start_at_the_feet() {
                 let ty = game.res.mob_types().get(kind).unwrap().clone();
                 let mut victim = Mob::new(ty.clone(), 0.0);
                 victim.ai.last_hurt_by_player = 100;
-                victim.last_damage = Some((Damage::player([0.0; 3]), 0));
+                victim.last_damage = Some(sunrise_sim::health::CommittedBlow::synthetic(
+                    Damage::player([0.0; 3]),
+                    0,
+                ));
                 let (victim, base, synced) = admit_stored(game, lp, id, &ty, victim);
                 let key = sunrise_gameplay_common::game::resident_memory::resolve_entity_key(
                     &lp.common.lv.store,
