@@ -1013,7 +1013,8 @@ public final class VanillaCommandExecOracle {
                         var entity = level.getEntity(UUID.fromString(op.get("uuid").getAsString()));
                         if (entity == null) throw new IllegalStateException("entity click: missing entity");
                         player.connection.handleInteract(new net.minecraft.network.protocol.game.ServerboundInteractPacket(
-                            entity.getId(), net.minecraft.world.InteractionHand.MAIN_HAND,
+                            entity.getId(), op.has("off_hand") ? net.minecraft.world.InteractionHand.OFF_HAND
+                                : net.minecraft.world.InteractionHand.MAIN_HAND,
                             net.minecraft.world.phys.Vec3.ZERO, false));
                     }
                     case "player_command" -> {

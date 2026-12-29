@@ -692,17 +692,31 @@ impl crate::game::ServerGame<'_> {
                 return MenuOpen::Stale;
             }
         }
-        let players = ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
-        let Some(items) = self
-            .server
-            .lan
-            .as_ref()
-            .and_then(|host| host.hub.guest(conn))
-            .and_then(|g| slots.read(&lp.common.lv.world, guest_view(g, &players)))
-        else {
-            return MenuOpen::Refused;
-        };
         self.guest_replace_menu(lp, conn, false, |game, lp| {
+            // The window that closed may have been over this vehicle: its stand-in left with it.
+            if !lp.common.lv.world.block_entities.contains_key(&pos) {
+                let bodies = &lp.common.lv.bodies;
+                let items = vehicle.and_then(|key| {
+                    let cart = bodies.carts.get(key).map(|cart| &cart.items);
+                    cart.or_else(|| bodies.boats.get(key).map(|boat| &boat.items))
+                });
+                let Some(items) = items.cloned() else {
+                    return MenuOpen::Stale;
+                };
+                let stand_in = BlockEntity::Chest(items);
+                lp.common.lv.world.block_entities.insert(pos, stand_in);
+            }
+            let players =
+                ServerPlayers::new(&mut game.server.players, &mut lp.common.pl, &mut lp.pl);
+            let Some(items) = game
+                .server
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn))
+                .and_then(|g| slots.read(&lp.common.lv.world, guest_view(g, &players)))
+            else {
+                return MenuOpen::Refused;
+            };
             if game
                 .with_lan_records(lp, |host, players, _, world| {
                     host.hub.open_menu_window(

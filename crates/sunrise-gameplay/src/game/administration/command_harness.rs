@@ -1150,7 +1150,7 @@ impl ServerGame<'_> {
                             .get();
                         let packet = sunrise_protocol::packets::play::Interact {
                             id: id as i32,
-                            hand: 0,
+                            hand: i32::from(op["off_hand"] == true),
                             location: [0.0; 3],
                             secondary: false,
                         };

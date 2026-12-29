@@ -87,7 +87,12 @@ def groups():
             if mode == 'survival' and 'minecart' not in kind:
                 ops.append(cmd('/kill @e[tag=seen]', label))
                 continue
-            ops += [{'op': 'entity_interact', 'uuid': str(who)}] + after(label)
+            click = {'op': 'entity_interact', 'uuid': str(who)}
+            ops += [click] + after(label)
+            # A spectator's client sends one click for each hand, and the second window replaces the first.
+            both = label + ', both hands'
+            ops += [click] + look(both + ', first') + [dict(click, off_hand=True)] + look(both)
+            ops += [{'op': 'tick', 'n': 2}] + after(both + ', two ticks later')
             ops += [cmd('/data get entity @e[tag=seen,limit=1] LootTable', label), cmd('/execute on vehicle run say riding', label),
                     cmd('/kill @e[tag=seen]', label), {'op': 'tick', 'n': 1}]
     return [('container spectator', ops)]
