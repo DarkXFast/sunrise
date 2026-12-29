@@ -8,6 +8,7 @@ use sunrise_gameplay_common::game::Hit;
 use sunrise_gameplay_common::game::transactions::{After, TransactionsGameExt as _};
 use sunrise_items::items::ItemStack;
 use sunrise_level::chunk::Chunk;
+use sunrise_world::chunk::BlockState;
 
 const POS: [i32; 3] = [2, 64, 2];
 
@@ -31,11 +32,9 @@ fn with_tool(
             );
             bind_local_player(game, lp, 20, 123);
             *game.common.held_mut(&mut lp.common) = Some(tool.clone());
-            lp.common
-                .lv
-                .world
-                .chunks
-                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let mut chunk = Chunk::empty(0, 0);
+            chunk.lit = true; // a FULL read of a hand-made column finds it ready
+            lp.common.lv.world.chunks.insert((0, 0), Arc::new(chunk));
             let state = game.pack.assets.registry.default_state(block).unwrap();
             let [x, y, z] = POS;
             lp.common.lv.world.set(x, y, z, state).unwrap();
@@ -140,4 +139,51 @@ fn a_transform_to_the_state_already_there_still_acts_and_wears_the_tool() {
         assert_eq!(game.common.held(&lp.common).unwrap().damage, 2);
         assert_eq!(lp.common.pl.stats.get("used", "minecraft:iron_hoe"), 1);
     });
+}
+
+/// Uses `axe` on `state` and tells whether `advancement` is done after it.
+fn axe_grants(state: BlockState, advancement: &str) -> bool {
+    let axe = ItemStack::new("minecraft:iron_axe", 1);
+    let mut done = false;
+    with_tool(&axe, &state.name, |game, lp| {
+        let old = game.pack.assets.registry.resolve(&state).unwrap();
+        lp.common.lv.world.set(POS[0], POS[1], POS[2], old).unwrap();
+        let is_done = |game: &ServerGame<'_>, lp: &ServerTurn| {
+            let tree = &game.common.adv.tree;
+            let wanted = tree.list.iter().find(|a| a.id == advancement);
+            (lp.common.pl.adv_progress).done(wanted.expect("the use loads the advancements"))
+        };
+        let granted: Result<_, ()> = game.storage_transaction(lp, |game, lp, _| {
+            assert!(game.use_block_transformer(lp, &axe, &hit()).unwrap());
+            Ok(is_done(game, lp))
+        });
+        assert_eq!(granted, Ok(false), "the grant waits for the commit");
+        assert_ne!(lp.common.lv.world.block(POS[0], POS[1], POS[2]), old);
+        done = is_done(game, lp);
+    });
+    done
+}
+
+fn block(name: &str, properties: &[(&str, &str)]) -> BlockState {
+    BlockState {
+        name: name.into(),
+        properties: (properties.iter())
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect(),
+    }
+}
+
+/// Both advancements check the clicked block with `location_check`, before `setBlock`.
+#[test]
+#[ignore = "daily"]
+fn an_axe_grants_wax_off_and_lighten_up_by_the_block_it_scraped() {
+    let waxed = block("minecraft:waxed_copper_block", &[]);
+    assert!(axe_grants(waxed, "minecraft:husbandry/wax_off"));
+    let bulb = |lit| {
+        let properties = [("lit", lit), ("powered", "false")];
+        block("minecraft:exposed_copper_bulb", &properties)
+    };
+    let lighten_up = "minecraft:adventure/lighten_up";
+    assert!(axe_grants(bulb("true"), lighten_up));
+    assert!(!axe_grants(bulb("false"), lighten_up));
 }

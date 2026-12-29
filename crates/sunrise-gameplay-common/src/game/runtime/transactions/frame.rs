@@ -1,3 +1,4 @@
+use super::super::advancements_common::MatchedCriteria;
 use super::super::maps::MapData;
 use super::*;
 use indexmap::{IndexMap, IndexSet};
@@ -929,9 +930,8 @@ impl After {
 pub struct BlockTransformUse {
     pub player: Option<PlayerRef>,
     pub hand: mod_api::Hand,
-    pub stack: ItemStack,
-    pub pos: [i32; 3],
-    pub old: BlockStateId,
+    /// The `item_used_on_block` criteria met while the old block still stood.
+    pub criteria: Option<MatchedCriteria>,
     pub drops: Vec<super::super::spill_common::Spawn>,
     pub durability_trigger: Option<(ItemStack, i32)>,
     pub broke_tool: Option<(ItemStack, ItemStack)>,

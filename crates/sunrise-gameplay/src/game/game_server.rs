@@ -2460,6 +2460,12 @@ impl crate::game::ServerGame<'_> {
                     let state = new
                         .try_into_api()
                         .map_err(|_| Some(TransformError::Unavailable))?;
+                    // `transformBlock` triggers this before `setBlock`: a `location_check` reads the
+                    // old block. Only the grant waits for the commit. A block that cannot be read
+                    // is already logged.
+                    let criteria = game
+                        .block_use_criteria(lp, "minecraft:item_used_on_block", pos, Some(stack))
+                        .unwrap_or_default();
                     let drops = if let Some(table) = &loot {
                         game.journal_block_loot_random(lp);
                         let actor = game.acting_loot_facts(lp);
@@ -2484,9 +2490,7 @@ impl crate::game::ServerGame<'_> {
                     let mut used = BlockTransformUse {
                         player,
                         hand,
-                        stack: stack.clone(),
-                        pos,
-                        old,
+                        criteria,
                         drops,
                         durability_trigger: None,
                         broke_tool: None,
@@ -2605,13 +2609,9 @@ impl crate::game::ServerGame<'_> {
         let player = used.player;
         let mut publish = |game: &mut Self, lp: &mut crate::game::server_side::ServerTurn| {
             game.with_hand(lp, used.hand, |game, lp| {
-                let _ = game.trigger_block_use_state(
-                    lp,
-                    "minecraft:item_used_on_block",
-                    used.pos,
-                    Some(&used.stack),
-                    Some(used.old),
-                );
+                if let Some(criteria) = used.criteria.take() {
+                    game.grant_matched_criteria(lp, criteria);
+                }
                 game.publish_block_spawns(lp, std::mem::take(&mut used.drops), Vec::new());
                 if let Some((before, damage)) = &used.durability_trigger {
                     game.trigger_item_durability(lp, before, *damage)
