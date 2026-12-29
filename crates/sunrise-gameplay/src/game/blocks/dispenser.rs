@@ -2384,7 +2384,7 @@ pub mod tests {
         };
         let saved = save(&shot);
         let loaded = entity_nbt::throwable_from_nbt(&saved, None)
-            .or_else(|| entity_nbt::fireball_from_nbt(&saved, None))
+            .or_else(|| entity_nbt::fireball_from_nbt(&saved, None, &items))
             .unwrap();
         assert_eq!(save(&loaded).get("Item"), saved.get("Item"));
         saved.get("Item").unwrap().clone()
@@ -2407,12 +2407,13 @@ pub mod tests {
                     Tag::compound([("mark", Tag::Int(7))]),
                 ),
             ]);
-            let stack = sunrise_items::item_nbt::item_from_nbt(&Tag::compound([
+            let saved = Tag::compound([
                 ("id", Tag::String(id.into())),
                 ("count", Tag::Int(5)),
                 ("components", components.clone()),
-            ]))
-            .unwrap();
+            ]);
+            let stack =
+                sunrise_items::item_nbt::item_from_nbt(&saved, &Default::default()).unwrap();
             let item = dispensed_item_tag(kind.clone(), &stack);
             assert_eq!(item.get("id"), Some(&Tag::String(id.into())));
             assert_eq!(item.get("count"), Some(&Tag::Int(1)), "{id}");

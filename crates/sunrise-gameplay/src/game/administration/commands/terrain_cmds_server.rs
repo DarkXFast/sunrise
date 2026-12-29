@@ -67,9 +67,9 @@ impl crate::game::ServerGame<'_> {
                 let (generation, table_id) = if inline {
                     let (tag, _) = sunrise_core::nbt::parse_snbt(&table)
                         .map_err(|e| err("argument.nbt.invalid", &[&e]))?;
-                    let json = sunrise_game_data::scoreboard::tag_to_json(&tag);
+                    let json = sunrise_game_data::scoreboard::codec_tag_to_json(&tag);
                     bound = self
-                        .bind_command_loot(lp, InlineKind::Table, &json, "loot_table")
+                        .bind_command_loot(lp, InlineKind::Table, &json, Some(&tag), "loot_table")
                         .map_err(|e| err("argument.nbt.invalid", &[&e]))?;
                     let InlineRoot::Table(table_id) = bound.root else {
                         return Err(err("argument.nbt.invalid", &[&"not a loot table"]));
@@ -216,7 +216,9 @@ impl crate::game::ServerGame<'_> {
                 let recorded = if !lp.common.lv.world.block_entities.contains_key(&key)
                     && let Some(saved) = self.block_entity_nbt(lp, p)
                 {
-                    self.common.pending.record_saved(p, &saved, state);
+                    self.common
+                        .pending
+                        .record_saved(p, &saved, state, self.common.res.items());
                     true
                 } else {
                     false
@@ -411,15 +413,7 @@ impl crate::game::ServerGame<'_> {
         drops: &[ItemStack],
         used: &mut Vec<ItemStack>,
     ) -> R<usize> {
-        // A pot keeps its item in the chunk's saved tag, not in `block_entities`.
-        let state = lp.common.lv.world.block(p[0], p[1], p[2]);
-        let pot = &*self.common.res.facts().get(state).name == "minecraft:decorated_pot";
-        let size = if pot {
-            Some(1)
-        } else {
-            self.block_container_size(lp, p)
-        };
-        let Some(size) = size else {
+        let Some(size) = self.block_container_size(lp, p) else {
             return Err(err(
                 "commands.item.target.not_a_container",
                 &[&p[0], &p[1], &p[2]],
@@ -432,12 +426,7 @@ impl crate::game::ServerGame<'_> {
             let index = start + i;
             let slot = Slot::Block(p, index);
             let item = drops.get(i).filter(|drop| drop.count > 0);
-            let placed = if pot {
-                if index == 0 {
-                    self.pot_set_item(lp, p, item.cloned());
-                }
-                true
-            } else if index < size {
+            let placed = if index < size {
                 self.slot_accepts(lp, &slot, item)
                     && self.slot_set_by_command(lp, &slot, item.cloned())
             } else {
@@ -462,8 +451,12 @@ impl crate::game::ServerGame<'_> {
         slot: &Slot,
         item: Option<&ItemStack>,
     ) -> R<bool> {
+        // `ContainerSingleItem` reads any other slot as empty and ignores a write to it.
+        if self.is_decorated_pot(lp, p) {
+            return Ok(true);
+        }
         match lp.common.lv.world.block_entities.get(&(p[0], p[1], p[2])) {
-            // `ContainerSingleItem` reads any other slot as empty and ignores a write to it.
+            // The other `ContainerSingleItem`.
             Some(BlockEntity::Jukebox(_)) => Ok(self.slot_accepts(lp, slot, item)),
             // These refuse a wrong item before they read the slot.
             Some(BlockEntity::Brewing(_) | BlockEntity::ChiseledBookshelf(_))
@@ -511,12 +504,14 @@ impl crate::game::ServerGame<'_> {
                 Some(Err(e)) => return Err(CommandError::new(Text::literal(e))),
                 None => (0, None),
             };
-            return Ok(Some(ItemStack {
+            let mut tool = ItemStack {
                 item: p.id.as_str().into(),
                 count: 1,
                 damage,
                 extra,
-            }));
+            };
+            tool.settle(self.items());
+            return Ok(Some(tool));
         }
         let entity = self
             .server

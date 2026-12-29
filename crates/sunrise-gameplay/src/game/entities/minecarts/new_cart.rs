@@ -40,7 +40,10 @@ impl crate::game::ServerGame<'_> {
         let mut raw = None;
         if tag != own {
             let mut loaded = cart.clone();
-            if let Some((to, motion)) = loaded.load(&tag).filter(|(to, _)| to.is_finite()) {
+            if let Some((to, motion)) = loaded
+                .load(&tag, self.items())
+                .filter(|(to, _)| to.is_finite())
+            {
                 sunrise_gameplay_common::game::minecarts::forget_unreadable_display(
                     &mut loaded,
                     |state| self.state_from_nbt(state).is_some(),

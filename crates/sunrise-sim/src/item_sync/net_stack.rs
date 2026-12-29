@@ -1295,7 +1295,7 @@ mod tests {
                     ),
                 ),
             ]);
-            let actual = sunrise_items::item_nbt::item_from_nbt(&input).unwrap();
+            let actual = sunrise_items::item_nbt::item_from_nbt_as_written(&input).unwrap();
             assert!(actual.data().unwrap().other(&format!("!{name}")).is_some());
             let sent = stack_to_network(|_| 1, |_, _| None, &Some(actual)).unwrap();
             assert_eq!(sent.removed, [kind]);
@@ -1400,7 +1400,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             received.component(component::LORE),
-            Some(&Component::Lore(lines))
+            Some(&Component::Lore(vec![
+                // The codec writes a plain text as its string.
+                Tag::String("Buy 400".into()),
+                lines[1].clone(),
+            ]))
         );
     }
 

@@ -556,12 +556,13 @@ impl crate::game::ServerGame<'_> {
             Some(Err(e)) => return Err(CommandError::new(Text::literal(e))),
             None => (0, None),
         };
-        let prototype = ItemStack {
+        let mut prototype = ItemStack {
             item: id.as_str().into(),
             count: 1,
             damage,
             extra,
         };
+        prototype.settle(self.items());
         let count = Self::int(ctx, "count").unwrap_or(1);
         let targets = self.entities(lp, ctx, "targets", true)?;
         let max_stack = self.items().get(&id).map_or(64, |i| i.max_stack) as i32;
@@ -1218,6 +1219,12 @@ impl crate::game::ServerGame<'_> {
         let look_at =
             |this: &Self, lp: &crate::game::server_side::ServerTurn, t: Target, at: [f64; 3]| {
                 let f = facing?;
+                // It looks once it is there, and a frame, painting or knot stands at its place on the block.
+                let stands = t
+                    .non_player_entity_id()
+                    .and_then(|id| entity_key_of(&lp.common.lv.store, id as u32))
+                    .and_then(|key| Self::place_on_block(lp, key, Vec3::new(at[0], at[1], at[2])));
+                let at = stands.map_or(at, |(at, _)| [at.x, at.y, at.z]);
                 let eye = if anchored_eyes {
                     at[1] + this.server_target_eye_height(lp, t)
                 } else {

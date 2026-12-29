@@ -35,6 +35,7 @@ impl ServerGame<'_> {
                 .common
                 .data_block_name(&lp.common, [pos.0, pos.1, pos.2]),
             lp.common.lv.world.block_entities.get(&pos),
+            self.common.res.items(),
         )?;
         sunrise_gameplay_common::game::jukebox_common::settle_loaded_song(
             &mut entity,

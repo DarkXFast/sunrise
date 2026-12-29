@@ -3293,9 +3293,10 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let owner = host.owner.as_ref();
+        let items = self.common.res.shared_items();
         let mut records =
             ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
-        let (player, mut body, mut progress, mut mode) =
+        let (mut player, mut body, mut progress, mut mode) =
             records.all(key).expect("a joining guest has a record");
         let Some(admission) = host.hub.update_guest(conn, |g| {
             if let Some(ownership) = root.ownership() {
@@ -3318,7 +3319,7 @@ impl crate::game::ServerGame<'_> {
                 Some(o) => playerdata::load_owner_checked(
                     root,
                     g,
-                    player,
+                    player.reborrow(),
                     &mut body,
                     &mut progress,
                     mode.reborrow(),
@@ -3327,7 +3328,7 @@ impl crate::game::ServerGame<'_> {
                 None => playerdata::load_checked(
                     root,
                     g,
-                    player,
+                    player.reborrow(),
                     &mut body,
                     &mut progress,
                     mode.reborrow(),
@@ -3345,6 +3346,7 @@ impl crate::game::ServerGame<'_> {
                     false
                 }
             };
+            player.settle_stacks(&items);
             // `PrepareSpawnTask.start`: a saved level the world no longer has is the world
             // spawn's (the Overworld when that one is gone too); the saved position and
             // rotation stay.
@@ -6243,9 +6245,7 @@ pub(in crate::game) mod merchant_packet_tests {
     //! the last outbound offer packet. No sockets, server loop or world generation.
 
     use mod_api::HostTransaction;
-    use sunrise_gameplay_common::game::{
-        chat_common::ChatCommonGameExt1 as _, tables::GameItems as _,
-    };
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 
     pub(in crate::game) struct ReplaceOnTradeVoice {
         buyer: mod_api::PlayerRef,
@@ -6659,16 +6659,6 @@ pub(in crate::game) mod merchant_packet_tests {
                 session.xp = 69;
                 session.level = 2;
                 session.profession = "minecraft:cleric".into();
-                let sequences = Session::sequences_needed(
-                    &game.stations().trades,
-                    &session.profession,
-                    session.level,
-                );
-                assert!(!sequences.is_empty(), "prepared cleric trade sets exist");
-                for id in sequences {
-                    let random = sunrise_sim::merchant::sequence_random(0, &id);
-                    session.sequences.insert(id, random);
-                }
                 let buyer = game.server.lan.as_ref().unwrap().hub.guests[0].player;
                 let record = game.server.players.get_mut(buyer).unwrap();
                 record.common.inventory[0] = Some(ItemStack::new("minecraft:emerald", 8));

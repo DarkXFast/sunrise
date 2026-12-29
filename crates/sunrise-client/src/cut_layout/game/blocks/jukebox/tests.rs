@@ -91,7 +91,8 @@ fn load_saved(
          RecordItem:{{id:\"minecraft:music_disc_11\",count:1,}},{clock}}}"
     ))
     .unwrap();
-    let (pos, mut model) = sunrise_sim::save::decode_block_entity(&tag).unwrap();
+    let (pos, mut model) =
+        sunrise_sim::save::decode_block_entity(&tag, &Default::default()).unwrap();
     sunrise_gameplay_common::game::jukebox_common::settle_loaded_song(
         &mut model,
         None,
@@ -565,7 +566,10 @@ fn only_a_saved_clock_brings_a_song_back() {
              RecordItem:{{id:\"minecraft:music_disc_11\",count:1,}},{clock}}}"
         ))
         .unwrap();
-        match sunrise_sim::save::decode_block_entity(&tag).unwrap().1 {
+        match sunrise_sim::save::decode_block_entity(&tag, &Default::default())
+            .unwrap()
+            .1
+        {
             BlockEntity::Jukebox(j) => j,
             other => panic!("not a jukebox: {other:?}"),
         }

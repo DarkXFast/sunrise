@@ -571,7 +571,8 @@ fn loot_replace_block_counts_every_stack_offered_to_a_pot() {
                     [4, 200, 4],
                 )
                 .and_then(|tag| {
-                    sunrise_sim::save::item_from_nbt(tag.get("item")?).map(|s| s.item.to_string())
+                    sunrise_sim::save::item_from_nbt(tag.get("item")?, game.res.items())
+                        .map(|s| s.item.to_string())
                 })
             };
             assert!(game.run_command(lp, "setblock 4 200 4 decorated_pot"));
