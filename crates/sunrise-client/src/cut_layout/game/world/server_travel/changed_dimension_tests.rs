@@ -1381,7 +1381,7 @@ fn death_respawn_starts_a_new_player_tick_count() {
 #[ignore = "daily"]
 fn a_player_closes_an_end_gateway_a_tick_before_it_goes_through() {
     let role = ExecutionRole::DedicatedServer;
-    with_server(role, |game| {
+    with_prepared_server(role, |game| {
         game.with_turn(|game, lp| {
             game.build_registries();
             prepare_end_exit(game, lp, true);
@@ -1407,7 +1407,7 @@ fn a_player_closes_an_end_gateway_a_tick_before_it_goes_through() {
 #[ignore = "daily"]
 fn an_end_gateway_removed_after_the_player_entered_takes_it_nowhere() {
     let role = ExecutionRole::DedicatedServer;
-    with_server(role, |game| {
+    with_prepared_server(role, |game| {
         game.with_turn(|game, lp| {
             game.build_registries();
             prepare_end_exit(game, lp, true);
