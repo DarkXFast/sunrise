@@ -321,7 +321,7 @@ impl crate::game::ServerGame<'_> {
             .as_ref()
             .map_or(lp.common.lv.dim(), |s| s.dim());
         // The coordinates, from the command's own source, before any level moves.
-        let position = |name: &str| -> R<[i32; 3]> {
+        let mut position = |name: &str| -> R<[i32; 3]> {
             let c = self
                 .coords(ctx, name)
                 .ok_or_else(|| err("argument.pos.missing.int", &[]))?;
@@ -1201,13 +1201,8 @@ impl crate::game::ServerGame<'_> {
                 // EntityAnchorArgument.Anchor.apply: the feet, or the eyes.
                 let eyes = matches!(ctx.get("facingAnchor"), Some(Arg::Anchor(true)));
                 facing_entity = Some((e, eyes));
-                let eye_height = if eyes {
-                    self.server_target_eye_height(lp, e)
-                } else {
-                    0.0
-                };
-                self.target_position(lp, e)
-                    .map(|p| [p[0], p[1] + eye_height, p[2]])
+                self.anchored_at(lp, e)
+                    .map(|(p, height)| [p[0], if eyes { p[1] + height } else { p[1] }, p[2]])
             }
             _ => None,
         };
@@ -1251,7 +1246,10 @@ impl crate::game::ServerGame<'_> {
             let Some(pos) = self.teleport_command_target(lp, t, source_level, pos) else {
                 continue;
             };
-            let looked = look_at(self, lp, t, pos);
+            // An entity that goes to another level is a new one there, which is not turned.
+            let stays =
+                t.is_player() || self.resident_target_dimension(lp, t) == Some(source_level);
+            let looked = stays.then(|| look_at(self, lp, t, pos)).flatten();
             let turn_riders = looked.is_none();
             let rotation = looked.or_else(|| {
                 let (angles, relative) = rotation?;
@@ -2095,13 +2093,17 @@ impl crate::game::ServerGame<'_> {
     }
     /// LocalCoordinates use the anchored position; world coordinates the position.
     pub(in crate::game) fn resolve_coords(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
         c: &Coordinates,
     ) -> [f64; 3] {
-        let origin = match (c, &self.server.command_source) {
-            (Coordinates::Local(_), Some(s)) => self.anchor_position(lp, s),
-            _ => self.source_position(lp),
+        let anchored = match c {
+            Coordinates::Local(_) => self.server.command_source.clone(),
+            _ => None,
+        };
+        let origin = match anchored {
+            Some(s) => self.anchor_position(lp, &s),
+            None => self.source_position(lp),
         };
         c.position(origin, self.source_rotation(lp))
     }
