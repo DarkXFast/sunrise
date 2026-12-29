@@ -2,6 +2,7 @@
 use std::sync::mpsc::Receiver;
 
 use sunrise_core::equipment_slot::EquipmentSlot;
+use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 use sunrise_items::items::ItemStack;
 use sunrise_protocol::buf::Reader;
 use sunrise_protocol::entity_data::Value;
@@ -253,5 +254,31 @@ fn drawing_and_releasing_a_bow_tells_the_living_flags_in_that_tick() {
         );
         assert_eq!(flags(&own), [0], "the archer, as the arrow leaves");
         assert_eq!(flags(&seen), [0], "the watcher, as the arrow leaves");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_use_started_after_the_chunk_map_pass_leaves_the_hub_pass_no_stale_flags() {
+    with_tracked_archer(0, |game, lp, archer, watcher| {
+        game.tick_chunk_map(lp);
+        assert!(
+            game.as_player(lp, ARCHER, |game, lp| game.start_using_item(lp))
+                .unwrap()
+        );
+        // This pass only pairs: it takes the dirty mark and sends no changes.
+        game.tick_lan(lp, false);
+        let host = game.server.lan.as_ref().unwrap();
+        let record = game.server.players.by_conn_mut(host, ARCHER).unwrap();
+        let parts = record.body_parts();
+        assert!(!parts.presence.living_flags_dirty, "the mark is consumed");
+        let entity = parts.body.state().entity().unwrap();
+        assert_eq!(entity.synced_slots().living.data_living_entity_flags, 1);
+        assert_eq!(flags(&received(archer)), Vec::<i8>::new());
+        assert_eq!(flags(&received(watcher)), Vec::<i8>::new());
+
+        game.tick_chunk_map(lp);
+        assert_eq!(flags(&received(archer)), [1]);
+        assert_eq!(flags(&received(watcher)), [1]);
     });
 }

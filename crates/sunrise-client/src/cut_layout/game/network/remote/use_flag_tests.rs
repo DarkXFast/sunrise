@@ -125,7 +125,6 @@ fn same_tick_use_stop_and_restart_still_sends_living_flags() {
                 }
             })
             .unwrap();
-            srv.lan_living_flags();
             srv.tick_lan(lp, false);
             let _ = packets(&actor_rx);
             let _ = packets(&observer_rx);
@@ -135,7 +134,6 @@ fn same_tick_use_stop_and_restart_still_sends_living_flags() {
                 srv.as_player(lp, 12, |srv, lp| srv.start_using_item(lp))
                     .unwrap()
             );
-            srv.lan_living_flags();
             srv.tick_lan(lp, false);
             assert_eq!(living_flags_for(&packets(&actor_rx), 12), [1]);
             assert_eq!(living_flags_for(&packets(&observer_rx), 12), [1]);
@@ -151,7 +149,6 @@ fn same_tick_use_stop_and_restart_still_sends_living_flags() {
                 })
                 .unwrap()
             );
-            srv.lan_living_flags();
             srv.tick_lan(lp, false);
             let actor_pkts = packets(&actor_rx);
             assert!(actor_pkts.iter().any(|packet| matches!(
@@ -162,7 +159,6 @@ fn same_tick_use_stop_and_restart_still_sends_living_flags() {
             assert_eq!(living_flags_for(&packets(&observer_rx), 12), [1]);
 
             // Tick 3: steady use without stop/start -> no redundant field 8 packet.
-            srv.lan_living_flags();
             srv.tick_lan(lp, false);
             assert!(living_flags_for(&packets(&actor_rx), 12).is_empty());
             assert!(living_flags_for(&packets(&observer_rx), 12).is_empty());
@@ -175,7 +171,6 @@ fn same_tick_use_stop_and_restart_still_sends_living_flags() {
                 })
                 .unwrap()
             );
-            srv.lan_living_flags();
             srv.tick_lan(lp, false);
             assert_eq!(living_flags_for(&packets(&actor_rx), 12), [1]);
             assert_eq!(living_flags_for(&packets(&observer_rx), 12), [1]);
