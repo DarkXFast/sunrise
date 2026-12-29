@@ -283,9 +283,7 @@ impl Source {
 
     fn extras_owner<'a>(&self, path: &'a str) -> &'a str {
         let owner = path.split("::").next().expect("a crate");
-        self.layout
-            .domain(owner)
-            .map_or(self.layout.runtime.key, |domain| domain.key)
+        self.layout.domain(owner).map_or(owner, |domain| domain.key)
     }
 
     /// The source layout (`legacy` or `split`).
@@ -1150,15 +1148,16 @@ pub fn generate_for_main_sdk(
     )
 }
 
-/// Copy SDK patches using the source layout marker; a missing marker means legacy.
+/// Copy SDK patches using the source layout marker. Legacy SDK identities may omit it.
 pub fn generate_for_sdk(
     root: &Path,
     krate: &str,
     targets: &[String],
     extras: &Extras,
     index: &crate::functions::FunctionIndex,
+    allow_legacy_layout: bool,
 ) -> Result<PatchCrate, Vec<Refusal>> {
-    let layout = SourceLayout::read_for_sdk(root).map_err(|why| {
+    let layout = SourceLayout::read_for_sdk(root, allow_legacy_layout).map_err(|why| {
         vec![Refusal {
             target: root.display().to_string(),
             code: "E_MIXIN_SOURCE",
@@ -2570,6 +2569,79 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn indexed_lower_module_and_bridge_use_the_lower_patch_crate() {
+        use crate::functions::{CrateModules, FunctionIndex, ModuleFile, sha256};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let marker = root.join(crate::source::MARKER);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(marker, "split\n").unwrap();
+
+        let module_file = "crates/sunrise-mod-render/src/render.rs";
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+            vec![ModuleFile {
+                path: path.into(),
+                cfg: Vec::new(),
+                sha256: sha256(text.as_bytes()),
+                include_cfg: None,
+            }]
+        };
+        let index = FunctionIndex {
+            crates: BTreeMap::from([(
+                "sunrise_mod_render".into(),
+                CrateModules {
+                    library: "mod_render".into(),
+                    modules: BTreeMap::from([
+                        (
+                            "sunrise_mod_render".into(),
+                            write("crates/sunrise-mod-render/src/lib.rs", "pub mod render;\n"),
+                        ),
+                        (
+                            "sunrise_mod_render::render".into(),
+                            write(module_file, "pub struct Frame { pub count: u32 }\n"),
+                        ),
+                    ]),
+                },
+            )]),
+            ..FunctionIndex::default()
+        };
+        let extras = Extras {
+            modules: vec![SupportModule {
+                id: "support".into(),
+                file: module_file.into(),
+                name: "test_support".into(),
+                text: "pub fn helper() {}".into(),
+                public: false,
+            }],
+            bridges: vec![Bridge {
+                id: "count".into(),
+                method: "frame_count".into(),
+                kind: "GET_MUT".into(),
+                target: "sunrise_mod_render::render::Frame".into(),
+                member: Some("count".into()),
+            }],
+            ..Extras::default()
+        };
+
+        let generated = generate(root, "sunrise_patch", &[], &extras, &index).unwrap();
+        let [(name, body)] = generated.libs.as_slice() else {
+            panic!("expected one patch crate");
+        };
+        assert_eq!(
+            generated.owners.get(name).map(String::as_str),
+            Some("sunrise_mod_render")
+        );
+        let tokens = body.replace(char::is_whitespace, "");
+        assert!(tokens.contains("pubuse::mod_render::render::Frame;"));
+        assert!(tokens.contains("modtest_support{pubfnhelper()"));
+        assert!(tokens.contains("pubusecrate::render::__Fnr_Bridge_frame_count;"));
     }
 
     const AUTOSAVE_INTERVAL: &str = "sunrise_gameplay::game::server_side::autosave_server::crate::game::ServerGame<'_>::next_autosave_interval";

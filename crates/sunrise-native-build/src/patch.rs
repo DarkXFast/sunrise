@@ -512,7 +512,14 @@ pub fn prepare<'a>(
                 });
         }
     }
-    let generated = api_gen::patch::generate_for_sdk(&source, CRATE, &targets, &extras, &index);
+    let generated = api_gen::patch::generate_for_sdk(
+        &source,
+        CRATE,
+        &targets,
+        &extras,
+        &index,
+        sdk.runtime_role().is_none(),
+    );
     let refusals: Vec<String> = match &generated {
         Ok(_) => Vec::new(),
         Err(refused) => refused
@@ -1005,9 +1012,15 @@ mod refusal_tests {
             )]),
             ..api_gen::functions::FunctionIndex::default()
         };
-        let generated =
-            api_gen::patch::generate_for_sdk(source.path(), super::CRATE, &[], &extras, &index)
-                .unwrap();
+        let generated = api_gen::patch::generate_for_sdk(
+            source.path(),
+            super::CRATE,
+            &[],
+            &extras,
+            &index,
+            false,
+        )
+        .unwrap();
 
         assert_eq!(
             generated.owners.values().next().map(String::as_str),
