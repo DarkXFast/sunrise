@@ -254,19 +254,6 @@ fn part_list<'a>(
     )
 }
 
-/// The value of `component` on the item a type's block entity is picked into or placed from: a
-/// mod type uses its own prototype, since vanilla defaults only apply to the vanilla parts.
-fn default_of(
-    component: &str,
-    mapped: &[(String, String)],
-    defaults: Option<&Compound>,
-) -> Option<Tag> {
-    if mapped.iter().any(|(_, c)| c == component) {
-        return defaults.and_then(|d| d.get_str(component)).cloned();
-    }
-    item_default(component)
-}
-
 /// The component a part reads, and what it holds for `tag` (None: unset).
 fn collect<'a>(part: Part<'a>, tag: &Tag) -> Option<(&'a str, Option<Tag>)> {
     Some(match part {
@@ -351,28 +338,6 @@ fn container_slot(slot: i32, mut item: Compound) -> Tag {
         item.remove(&JavaString::from("count"));
     }
     Tag::compound([("slot", Tag::Int(slot)), ("item", Tag::Compound(item))])
-}
-
-/// The value of `component` on the clone item of a type that collects it: a
-/// picked item leaves it out of its patch, and a placed item without it in its
-/// patch gives it to the block entity.
-fn item_default(component: &str) -> Option<Tag> {
-    Some(match component {
-        CONTAINER | "minecraft:bees" | "minecraft:banner_patterns" => Tag::List(Vec::new()),
-        "minecraft:pot_decorations" => {
-            let brick = || Tag::compound([("id", Tag::String("minecraft:brick".into()))]);
-            Tag::compound([
-                ("back", brick()),
-                ("front", brick()),
-                ("left", brick()),
-                ("right", brick()),
-            ])
-        }
-        "minecraft:sign_text_front" | "minecraft:sign_text_back" => {
-            block_entity_nbt::sign_side(None)
-        }
-        _ => return None,
-    })
 }
 
 const SIGN_TEXT: [&str; 2] = ["minecraft:sign_text_front", "minecraft:sign_text_back"];
@@ -464,13 +429,14 @@ pub fn pick_block_with_hooks(
 }
 
 /// `addBlockDataToItem`: the component patch Ctrl + Pick Block gives the clone
-/// item of the block entity saved as `saved` (a full, canonical compound).
+/// item of the block entity saved as `saved` (a full, canonical compound), when the
+/// item's prototype holds none of the collected components.
 pub fn pick(saved: &Tag) -> Compound {
     pick_with_defaults(saved, None)
 }
 
-/// [`pick`] for a clone item whose prototype holds `defaults` (its default components): a
-/// mod type's declared component equal to the prototype's is no change to the patch.
+/// [`pick`] for a clone item whose prototype holds `defaults` (its default components):
+/// `PatchedDataComponentMap.set` leaves a value equal to the prototype's out of the patch.
 pub fn pick_with_defaults(saved: &Tag, defaults: Option<&Compound>) -> Compound {
     pick_with_hooks(saved, defaults, None)
 }
@@ -529,13 +495,7 @@ fn pick_with_inner(
     let mut collected = collected_with(saved, id, mapped);
     merge_hook_output(&mut collected, output);
     for (component, value) in collected {
-        if defaults
-            .and_then(|d| d.get(&component))
-            .cloned()
-            .or_else(|| default_of(&component.to_string_lossy(), mapped, defaults))
-            .as_ref()
-            == Some(&value)
-        {
+        if defaults.and_then(|d| d.get(&component)) == Some(&value) {
             patch.remove(&component);
         } else {
             patch.insert(component, value);
@@ -554,7 +514,7 @@ pub fn place(saved: &Tag, components: &Compound, game_master: bool) -> Tag {
 
 /// Returns the placed tag and whether the placement loaded custom data: `TypedEntityData.loadInto`
 /// applied some, or a mod type's declared implicit component changed the block entity. `defaults`
-/// are the item prototype's default components, which a mod type's declared component falls back to.
+/// are the item prototype's default components, which a component missing from the patch falls back to.
 pub fn place_with_load_result(
     saved: &Tag,
     components: &Compound,
@@ -632,7 +592,7 @@ fn place_with_inner(
     let get = |c: &str| match components.get(&JavaString::from(c)) {
         Some(v) => Some(v.clone()),
         None if components.contains_key(&JavaString::from(format!("!{c}").as_str())) => None,
-        None => default_of(c, mapped, defaults),
+        None => defaults.and_then(|d| d.get_str(c)).cloned(),
     };
     let mut mapped_changed = false;
     let mut set = |key: &str, value: Option<Tag>, declared: bool| {
@@ -988,8 +948,97 @@ mod tests {
         // Placing it back gives the same chest.
         let empty = saved("{id:\"minecraft:chest\",x:1,y:2,z:3}");
         assert_eq!(place(&empty, &patch, false), chest);
-        // An empty chest has nothing to carry.
-        assert!(pick(&empty).is_empty());
+        // An empty chest has nothing its item does not already hold.
+        let Tag::Compound(prototype) = snbt("{\"minecraft:container\":[]}") else {
+            unreachable!()
+        };
+        assert!(pick_with_defaults(&empty, Some(&prototype)).is_empty());
+    }
+
+    /// `PatchedDataComponentMap.set` drops a value from the patch only when the item's own
+    /// prototype equals it: `Items.CHEST` has an empty container, `Items.COPPER_CHEST` none.
+    #[test]
+    fn an_empty_container_stays_on_an_item_without_that_default() {
+        let empty = saved("{id:\"minecraft:chest\",x:1,y:2,z:3}");
+        let copper = patch("{\"minecraft:max_stack_size\":64}");
+        let picked = pick_with_defaults(&empty, Some(&copper));
+        assert_eq!(picked, patch("{\"minecraft:container\":[]}"));
+        let (placed, _) = place_with_load_result(&empty, &picked, false, Some(&copper));
+        assert_eq!(placed, empty);
+        let (bare, _) = place_with_load_result(&empty, &Compound::new(), false, Some(&copper));
+        assert_eq!(bare, empty);
+
+        // A prototype with items in it keeps the empty list as a change too.
+        let stocked = patch("{\"minecraft:container\":[{slot:0,item:{id:\"minecraft:stone\"}}]}");
+        assert_eq!(pick_with_defaults(&empty, Some(&stocked)), picked);
+        assert!(pick_with_defaults(&empty, Some(&picked)).is_empty());
+    }
+
+    /// Every vanilla item that places a block entity, against its exported prototype.
+    #[test]
+    #[ignore = "daily"]
+    fn exported_prototypes_decide_which_empty_values_a_pick_keeps() {
+        let root = crate::prepared_test_root::prepared_root(&[&["items.json"]]);
+        let defaults = sunrise_world::item_defaults::read(&root).expect("items.json");
+        let prototypes =
+            sunrise_world::loot::copy::component_defaults(&defaults).expect("prototypes");
+        let picked = |item: &str, kind: &str| {
+            let empty = saved(&format!("{{id:\"minecraft:{kind}\",x:0,y:0,z:0}}"));
+            let prototype = &prototypes[&format!("minecraft:{item}")];
+            pick_with_defaults(&empty, Some(prototype))
+        };
+        for (item, kind) in [
+            ("chest", "chest"),
+            ("trapped_chest", "trapped_chest"),
+            ("barrel", "barrel"),
+            ("shulker_box", "shulker_box"),
+            ("red_shulker_box", "shulker_box"),
+            ("hopper", "hopper"),
+            ("dispenser", "dispenser"),
+            ("dropper", "dropper"),
+            ("furnace", "furnace"),
+            ("blast_furnace", "blast_furnace"),
+            ("smoker", "smoker"),
+            ("brewing_stand", "brewing_stand"),
+            ("chiseled_bookshelf", "chiseled_bookshelf"),
+            ("crafter", "crafter"),
+            ("campfire", "campfire"),
+            ("soul_campfire", "campfire"),
+            ("oak_shelf", "shelf"),
+            ("decorated_pot", "decorated_pot"),
+            ("beehive", "beehive"),
+            ("bee_nest", "beehive"),
+            ("white_banner", "banner"),
+            ("oak_sign", "sign"),
+            ("oak_hanging_sign", "hanging_sign"),
+        ] {
+            let kept = picked(item, kind);
+            for component in [
+                CONTAINER,
+                "minecraft:bees",
+                "minecraft:banner_patterns",
+                "minecraft:sign_text_front",
+                "minecraft:sign_text_back",
+            ] {
+                assert_eq!(kept.get_str(component), None, "{item} {component}");
+            }
+        }
+        for item in [
+            "copper_chest",
+            "exposed_copper_chest",
+            "weathered_copper_chest",
+            "oxidized_copper_chest",
+            "waxed_copper_chest",
+            "waxed_exposed_copper_chest",
+            "waxed_weathered_copper_chest",
+            "waxed_oxidized_copper_chest",
+        ] {
+            assert_eq!(
+                picked(item, "chest"),
+                patch("{\"minecraft:container\":[]}"),
+                "{item}"
+            );
+        }
     }
 
     #[test]
@@ -1415,7 +1464,9 @@ mod tests {
             "{id:\"minecraft:sign\",x:0,y:0,z:0,is_waxed:1b,\
              front_text:{messages:[\"a\",\"b\",\"\",\"\"]}}",
         );
-        let patch = pick(&sign);
+        let blank = snbt("{messages:[\"\",\"\",\"\",\"\"],color:\"black\",has_glowing_text:0b}");
+        let prototype = Compound::from(SIGN_TEXT.map(|side| (side.into(), blank.clone())));
+        let patch = pick_with_defaults(&sign, Some(&prototype));
         let keys: Vec<String> = patch.keys().map(|k| k.to_string_lossy()).collect();
         assert_eq!(keys, ["minecraft:sign_text_front", "minecraft:waxed"]);
         let fresh = saved("{id:\"minecraft:sign\",x:0,y:0,z:0}");

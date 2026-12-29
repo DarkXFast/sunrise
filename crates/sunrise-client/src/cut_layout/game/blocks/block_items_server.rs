@@ -199,6 +199,52 @@ pub(crate) mod tests {
         });
     }
 
+    /// `Items.COPPER_CHEST` declares no default `minecraft:container`, so an empty one's
+    /// Ctrl + Pick Block keeps `minecraft:container: []`; `Items.CHEST` declares it.
+    #[test]
+    #[ignore = "daily"]
+    fn an_empty_copper_chest_picks_with_its_empty_container() {
+        use sunrise_core::nbt::Tag;
+        use sunrise_gameplay::game::native_entity_refs::tests::with_game_at;
+        use sunrise_gameplay_common::game::block_items::components;
+        use sunrise_items::items::ItemStack;
+        let root = crate::prepared_test_root::prepared_root(&[&["items.json"]]);
+        with_game_at(root, |game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                lp.common.lv.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                );
+                let level = game.level(lp, lp.common.lv.dim().id()).unwrap();
+                let container =
+                    |stack: &ItemStack| components(stack).get_str("minecraft:container").cloned();
+                for (x, block, kept) in [
+                    (1, "minecraft:copper_chest", Some(Tag::List(Vec::new()))),
+                    (
+                        4,
+                        "minecraft:waxed_oxidized_copper_chest",
+                        Some(Tag::List(Vec::new())),
+                    ),
+                    (7, "minecraft:chest", None),
+                    (10, "minecraft:barrel", None),
+                ] {
+                    let state = game.pack.assets.registry.default_state(block).unwrap();
+                    let flags = mod_api::BlockUpdateFlags::NONE;
+                    assert_eq!(
+                        game.level_set_block(lp, level, [x, 64, 0], state, flags),
+                        Ok(true)
+                    );
+                    let picked = game.picked_stack(lp, [x, 64, 0], true).expect("picked");
+                    assert_eq!(&*picked.item, block);
+                    assert_eq!(container(&picked), kept, "{block}");
+                    let plain = game.picked_stack(lp, [x, 64, 0], false).expect("picked");
+                    assert_eq!(container(&plain), None, "{block} without data");
+                }
+            });
+        });
+    }
+
     /// A content block's `pick_item` is what pick-block takes (`getCloneItemStack`),
     /// whatever the block's own item is: a crop with no item of its own picks its seed,
     /// a block with an item picks another, and one that declares nothing keeps
