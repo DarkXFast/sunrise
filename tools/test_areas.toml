@@ -535,6 +535,7 @@ paths = [
   "crates/sunrise-gameplay/src/game/modding/native_living_shield.rs",
   "crates/sunrise-gameplay-common/src/projectile_world.rs",
   "crates/sunrise-sim/src/collision_parts.rs",
+  "crates/sunrise-gameplay/src/game/native_hooks/exp_drop_tests.rs",
   "crates/sunrise-mod-*", "crates/cargo-sunrise-mod/*", "crates/sunrise-native-build/*", "tools/fixtures/cross-line-proof/*",
   "crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs/parked_entities_tests.rs",
   "crates/sunrise-client/src/cut_layout/game/modding/native_datapack_values_tests.rs",
