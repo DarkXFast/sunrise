@@ -335,6 +335,10 @@ fn a_combined_handler_forwards_the_stack_limit_and_aborts_nested_writes() {
     let refused: Result<(), _> =
         host.transaction(|host, tx| Err(combined.set_max_stack_size(host, tx, 16)));
     assert_eq!(refused, Err(TransactionError::Aborted(Ok(false))));
+    // A refusal the caller commits past keeps no part of the limit either.
+    let host: &mut dyn ServerHost = &mut fake;
+    let committed = host.transaction(|host, tx| combined.set_max_stack_size(host, tx, 16));
+    assert_eq!(committed, Ok(false));
     let host: &mut dyn ServerHost = &mut fake;
     let went = host.transaction(|host, tx| combined.insert_at(host, tx, 0, stone, 64));
     assert_eq!(went, Ok(64));

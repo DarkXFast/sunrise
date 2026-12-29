@@ -27,7 +27,8 @@ use std::ops::Range;
 /// Listing the same backing storage twice aliases its indices, and because both entries see the
 /// same state a transfer cannot double-count its capacity or contents, so prefer listing it once.
 /// Zero-amount insert and extract, indexed or not, are no-ops that do not touch backing handlers.
-/// `set_max_stack_size` forwards to every backing handler.
+/// `set_max_stack_size` forwards to every backing handler and is all or nothing: when one
+/// refuses, none keeps the new limit.
 // no wire: a mod-side handler, invoked where it was built; never crosses the boundary.
 #[non_exhaustive]
 pub struct CombinedResourceHandler<R> {
@@ -127,15 +128,29 @@ impl<R> ResourceHandler<R> for CombinedResourceHandler<R> {
         if !host.transaction_matches(Some(tx)) {
             return Err(TransactionError::InvalidContext);
         }
-        let mut all_true = !self.handlers.is_empty();
-        // A false after an earlier true leaves that earlier write in the caller's transaction,
-        // so aborting undoes it.
-        for (handler, _) in &self.handlers {
-            if !handler.set_max_stack_size(host, tx, limit)? {
-                all_true = false;
-            }
+        if self.handlers.is_empty() {
+            return Ok(false);
         }
-        Ok(all_true)
+        // All or nothing: the first refusal aborts this nested transaction, which undoes the
+        // limits the earlier handlers took, whatever the caller does with its own.
+        let set = host.transaction(|host, tx| {
+            for (handler, _) in &self.handlers {
+                match handler.set_max_stack_size(host, tx, limit) {
+                    Ok(true) => {}
+                    Ok(false) => return Err(None),
+                    Err(error) => return Err(Some(error)),
+                }
+            }
+            Ok(())
+        });
+        match set {
+            Ok(()) => Ok(true),
+            Err(TransactionError::Aborted(None)) => Ok(false),
+            Err(TransactionError::Aborted(Some(error))) => Err(error),
+            Err(TransactionError::InvalidContext) => Err(TransactionError::InvalidContext),
+            Err(TransactionError::Unavailable) => Err(TransactionError::Unavailable),
+            Err(TransactionError::CommitRefused) => Err(TransactionError::CommitRefused),
+        }
     }
     fn next_transfer_index(
         &self,
