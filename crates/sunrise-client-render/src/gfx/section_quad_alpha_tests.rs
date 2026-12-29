@@ -305,17 +305,17 @@ fn translucent_section_quad_multiplies_sprite_alpha_without_affecting_vanilla_or
         "expected blended alpha ≈ {expected_alpha}, got {px:?}"
     );
 
-    // 2. Translucent mod quad with 0 alpha is discarded, leaving background untouched.
+    // 2. Translucent mod quad with 0 alpha is discarded: replace blending would show any write.
     let invisible = pack_mod_quad_vertices(&fullscreen_quad(0x00FF_FFFF, true), 1);
     let px = draw_quad(
         "fs_translucent",
-        wgpu::BlendState::ALPHA_BLENDING,
+        wgpu::BlendState::REPLACE,
         wgpu::ColorWrites::ALL,
         [0.0, 0.0, 1.0, 1.0],
         invisible,
     );
     assert!(
-        (px[0] - 0.0).abs() < 0.01 && (px[2] - 1.0).abs() < 0.01,
+        px[0].abs() < 0.01 && (px[2] - 1.0).abs() < 0.01 && (px[3] - 1.0).abs() < 0.01,
         "0-alpha translucent mod quad should discard, got {px:?}"
     );
 
