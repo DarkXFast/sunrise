@@ -1,6 +1,18 @@
 use super::*;
 use sunrise_items::creative_catalog::{item_group_key, mod_item_group_key};
 
+fn creative_scrollbar_cursor(
+    over: bool,
+    can_scroll: bool,
+    scrolling: bool,
+) -> Option<sunrise_client::widgets::Cursor> {
+    (over && can_scroll).then_some(if scrolling {
+        sunrise_client::widgets::Cursor::ResizeNs
+    } else {
+        sunrise_client::widgets::Cursor::PointingHand
+    })
+}
+
 impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn creative_origin(batch: &HudBatch) -> (f32, f32) {
         Self::creative_origin_in(batch.size())
@@ -490,6 +502,15 @@ impl crate::game::ClientGame<'_> {
                 15.0,
                 u32::MAX,
             );
+            let creative = &self.client.creative_screen.0;
+            let local_cursor = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
+            if let Some(cursor) = creative_scrollbar_cursor(
+                creative.inside_scrollbar(local_cursor.0, local_cursor.1),
+                shown.can_scroll(),
+                creative.scrolling,
+            ) {
+                sunrise_client::widgets::request_cursor(cursor);
+            }
         }
         let effect_tip = self.draw_inventory_effects(lp, batch, (ox, oy), Creative::WIDTH as i32);
         let arrows = self.client.creative_screen.0.has_page_arrows();
@@ -699,6 +720,20 @@ mod page_arrow_tests {
         .unwrap();
         creative.set_page(page);
         creative
+    }
+
+    #[test]
+    fn creative_scrollbar_cursor_tracks_hover_and_drag() {
+        assert_eq!(
+            creative_scrollbar_cursor(true, true, false),
+            Some(Cursor::PointingHand)
+        );
+        assert_eq!(
+            creative_scrollbar_cursor(true, true, true),
+            Some(Cursor::ResizeNs)
+        );
+        assert_eq!(creative_scrollbar_cursor(false, true, false), None);
+        assert_eq!(creative_scrollbar_cursor(true, false, false), None);
     }
 
     #[test]
