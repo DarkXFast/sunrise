@@ -14,24 +14,24 @@ the machine, and the named menu, items and recipe exist:
 ```rust,ignore
 use mod_api::{ItemStack, RecipeBookCategory, RecipeBookDisplay, RecipeBookDisplayEntry, RecipeSlotDisplay};
 
-event.categories.push(RecipeBookCategory {
-    id: "mymod:crushing".into(),
-    recipe_type: "mymod:crusher".into(),
-    icon: ItemStack::of(crusher),
-    secondary_icon: None,
-    target_menu: "mymod:crusher".into(),
-    book: book.clone(),
-    search_group: "mymod:crusher_search".into(),
-    displays: vec![RecipeBookDisplayEntry {
-        recipe: "mymod:crushed_stone".into(),
-        displays: vec![RecipeBookDisplay::Shapeless {
-            ingredients: vec![RecipeSlotDisplay::Item("minecraft:stone".into())],
-            result: RecipeSlotDisplay::Item("minecraft:gravel".into()),
-            station: RecipeSlotDisplay::Item("mymod:crusher".into()),
-        }],
-        placement: None,
+let mut category = RecipeBookCategory::new(
+    "mymod:crushing",
+    "mymod:crusher",
+    ItemStack::of(crusher),
+    "mymod:crusher",
+    book.clone(),
+    "mymod:crusher_search",
+);
+category.displays = vec![RecipeBookDisplayEntry {
+    recipe: "mymod:crushed_stone".into(),
+    displays: vec![RecipeBookDisplay::Shapeless {
+        ingredients: vec![RecipeSlotDisplay::Item("minecraft:stone".into())],
+        result: RecipeSlotDisplay::Item("minecraft:gravel".into()),
+        station: RecipeSlotDisplay::Item("mymod:crusher".into()),
     }],
-});
+    placement: None,
+}];
+event.categories.push(category);
 ```
 
 ## Declaration rules

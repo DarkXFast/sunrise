@@ -1534,19 +1534,17 @@ fn a_spectators_mod_menu_draws_the_recipe_book_button() {
                     game.client.title.0 = None;
                     let (book, _, layout) =
                         mod_api::RecipeBookLayout::registered("bound:menu").unwrap();
-                    let category = mod_api::RecipeBookCategory {
-                        id: "bound:all".into(),
-                        recipe_type: "bound:recipe".into(),
-                        icon: mod_api::ItemStack::of(
+                    let category = mod_api::RecipeBookCategory::new(
+                        "bound:all",
+                        "bound:recipe",
+                        mod_api::ItemStack::of(
                             mod_api::__private::item_key("minecraft:stone")
                                 .expect("stone is registered"),
                         ),
-                        secondary_icon: None,
-                        target_menu: "bound:menu".into(),
-                        book: book.clone(),
-                        search_group: "bound:search".into(),
-                        displays: Vec::new(),
-                    };
+                        "bound:menu",
+                        book.clone(),
+                        "bound:search",
+                    );
                     receive(game, lp, Message::Ready);
                     receive(
                         game,

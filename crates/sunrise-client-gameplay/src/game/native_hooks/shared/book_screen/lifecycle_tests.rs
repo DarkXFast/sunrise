@@ -17,18 +17,9 @@ impl mod_api::Hooks for BookMod {
         _: mod_api::HostSide,
         event: &mut mod_api::RecipeBookCategoriesEvent<'_>,
     ) {
-        event.categories.push(mod_api::RecipeBookCategory {
-            id: "geometry:initial".into(),
-            recipe_type: "geometry:crafting".into(),
-            icon: mod_api::ItemStack::of(
+        event.categories.push(mod_api::RecipeBookCategory::new("geometry:initial", "geometry:crafting", mod_api::ItemStack::of(
                 mod_api::__private::item_key("minecraft:stone").expect("stone is registered"),
-            ),
-            secondary_icon: None,
-            target_menu: "geometry:menu".into(),
-            book: KEY.get().unwrap().clone(),
-            search_group: "geometry:search".into(),
-            displays: Vec::new(),
-        });
+            ), "geometry:menu", KEY.get().unwrap().clone(), "geometry:search"));
     }
 }
 pub fn receive(

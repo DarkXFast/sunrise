@@ -43,19 +43,21 @@ fn wire_icon() -> mod_api::ItemStack {
 fn batch(info: Option<PlacementInfo>) -> Vec<RecipeBookCategory> {
     let mut wire = mod_api::wire::Writer::new();
     wire.put(&"demo:book".to_owned());
-    vec![RecipeBookCategory {
-        id: "demo:category".into(),
-        recipe_type: "demo:cooking".into(),
-        icon: crate::recipe_book::test_icon(0),
-        secondary_icon: None,
-        target_menu: "demo:pot".into(),
-        book: mod_api::wire::Reader::decode(wire.bytes()).unwrap(),
-        search_group: "demo:search".into(),
-        displays: vec![RecipeBookDisplayEntry {
+    vec![{
+        let mut category = RecipeBookCategory::new(
+            "demo:category",
+            "demo:cooking",
+            crate::recipe_book::test_icon(0),
+            "demo:pot",
+            mod_api::wire::Reader::decode(wire.bytes()).unwrap(),
+            "demo:search",
+        );
+        category.displays = vec![RecipeBookDisplayEntry {
             recipe: "demo:soup".into(),
             displays: vec![],
             placement: info,
-        }],
+        }];
+        category
     }]
 }
 fn info() -> PlacementInfo {

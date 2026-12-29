@@ -1198,29 +1198,29 @@ mod tests {
         book_wire.put(&"demo:book".to_owned());
         let book: mod_api::RecipeBookTypeKey =
             mod_api::wire::Reader::decode(book_wire.bytes()).unwrap();
-        let make_category =
-            |id: &str, icon: mod_api::ItemStack, sec: Option<mod_api::ItemStack>| {
-                RecipeBookCategory {
-                    id: id.into(),
-                    recipe_type: "demo:type".into(),
-                    icon,
-                    secondary_icon: sec,
-                    target_menu: "demo:menu".into(),
-                    book: book.clone(),
-                    search_group: "demo:search".into(),
-                    displays: vec![mod_api::RecipeBookDisplayEntry {
-                        recipe: format!("{id}_recipe"),
-                        displays: vec![mod_api::RecipeBookDisplay::Shapeless {
-                            ingredients: vec![mod_api::RecipeSlotDisplay::Item(
-                                "minecraft:dirt".into(),
-                            )],
-                            result: mod_api::RecipeSlotDisplay::Item("minecraft:dirt".into()),
-                            station: mod_api::RecipeSlotDisplay::Empty,
-                        }],
-                        placement: None,
-                    }],
-                }
-            };
+        let make_category = |id: &str,
+                             icon: mod_api::ItemStack,
+                             sec: Option<mod_api::ItemStack>| {
+            let mut category = RecipeBookCategory::new(
+                id,
+                "demo:type",
+                icon,
+                "demo:menu",
+                book.clone(),
+                "demo:search",
+            );
+            category.secondary_icon = sec;
+            category.displays = vec![mod_api::RecipeBookDisplayEntry {
+                recipe: format!("{id}_recipe"),
+                displays: vec![mod_api::RecipeBookDisplay::Shapeless {
+                    ingredients: vec![mod_api::RecipeSlotDisplay::Item("minecraft:dirt".into())],
+                    result: mod_api::RecipeSlotDisplay::Item("minecraft:dirt".into()),
+                    station: mod_api::RecipeSlotDisplay::Empty,
+                }],
+                placement: None,
+            }];
+            category
+        };
         let mut declarations = vec![make_category(
             "demo:a_tank",
             primary.clone(),

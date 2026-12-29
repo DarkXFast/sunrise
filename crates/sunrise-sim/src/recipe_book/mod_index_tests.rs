@@ -65,22 +65,20 @@ impl DisplayResources for Resources {
     }
 }
 fn category(book: &str, id: &str) -> RecipeBookCategory {
-    RecipeBookCategory {
-        id: id.into(),
-        recipe_type: "demo:cooking".into(),
-        icon: stack(0),
-        secondary_icon: None,
-        target_menu: book.into(),
-        book: {
+    RecipeBookCategory::new(
+        id,
+        "demo:cooking",
+        stack(0),
+        book,
+        {
             // The key is opaque outside registration. Decode its owned id as a fixture;
             // Resources models the frozen registry consulted by the load boundary.
             let mut wire = mod_api::wire::Writer::new();
             wire.put(&book.to_owned());
             mod_api::wire::Reader::decode(wire.bytes()).unwrap()
         },
-        search_group: format!("{book}_search"),
-        displays: Vec::new(),
-    }
+        format!("{book}_search"),
+    )
 }
 fn item() -> Slot {
     Slot::Item("minecraft:stone".into())

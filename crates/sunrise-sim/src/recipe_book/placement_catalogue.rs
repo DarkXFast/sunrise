@@ -358,30 +358,31 @@ impl TryFrom<WireIconStack> for mod_api::ItemStack {
 impl TryFrom<Category> for RecipeBookCategory {
     type Error = super::Refusal;
     fn try_from(value: Category) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            recipe_type: value.recipe_type,
-            icon: value.icon.try_into()?,
-            secondary_icon: value.secondary_icon.map(TryInto::try_into).transpose()?,
-            target_menu: value.target_menu,
-            book: value.book,
-            search_group: value.search_group,
-            displays: value
-                .displays
-                .into_iter()
-                .map(|entry| RecipeBookDisplayEntry {
-                    recipe: entry.recipe,
-                    displays: entry.displays,
-                    placement: entry.placement.map(|info| PlacementInfo {
-                        cells: info
-                            .cells
-                            .into_iter()
-                            .map(|cell| cell.map(Into::into))
-                            .collect(),
-                        shape: info.shape,
-                    }),
-                })
-                .collect(),
-        })
+        let mut category = Self::new(
+            value.id,
+            value.recipe_type,
+            value.icon.try_into()?,
+            value.target_menu,
+            value.book,
+            value.search_group,
+        );
+        category.secondary_icon = value.secondary_icon.map(TryInto::try_into).transpose()?;
+        category.displays = value
+            .displays
+            .into_iter()
+            .map(|entry| RecipeBookDisplayEntry {
+                recipe: entry.recipe,
+                displays: entry.displays,
+                placement: entry.placement.map(|info| PlacementInfo {
+                    cells: info
+                        .cells
+                        .into_iter()
+                        .map(|cell| cell.map(Into::into))
+                        .collect(),
+                    shape: info.shape,
+                }),
+            })
+            .collect();
+        Ok(category)
     }
 }

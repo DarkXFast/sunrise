@@ -112,20 +112,20 @@ fn key(id: &str) -> RecipeBookTypeKey {
     mod_api::wire::Reader::decode(writer.bytes()).unwrap()
 }
 fn category(book: &str, id: &str, recipe: &str) -> RecipeBookCategory {
-    RecipeBookCategory {
-        id: id.into(),
-        book: key(book),
-        target_menu: "demo:menu".into(),
-        search_group: format!("{book}_search"),
-        icon: crate::recipe_book::test_icon(0),
-        secondary_icon: None,
-        recipe_type: "demo:type".into(),
-        displays: vec![mod_api::RecipeBookDisplayEntry {
-            recipe: recipe.into(),
-            displays: layouts(),
-            placement: None,
-        }],
-    }
+    let mut category = RecipeBookCategory::new(
+        id,
+        "demo:type",
+        crate::recipe_book::test_icon(0),
+        "demo:menu",
+        key(book),
+        format!("{book}_search"),
+    );
+    category.displays = vec![mod_api::RecipeBookDisplayEntry {
+        recipe: recipe.into(),
+        displays: layouts(),
+        placement: None,
+    }];
+    category
 }
 #[test]
 fn five_layouts_have_independent_expected_cells() {
@@ -373,22 +373,20 @@ fn stock_changes_only_materialize_visible_previews() {
 }
 
 fn empty_category(book: &str, id: &str, icon: &str) -> RecipeBookCategory {
-    RecipeBookCategory {
-        id: id.into(),
-        book: key(book),
-        target_menu: "demo:menu".into(),
-        search_group: format!("{book}_search"),
-        icon: crate::recipe_book::test_icon(match icon {
+    RecipeBookCategory::new(
+        id,
+        "demo:type",
+        crate::recipe_book::test_icon(match icon {
             "demo:i0" => 2,
             "demo:i1" => 3,
             "demo:i2" => 4,
             "demo:i3" => 5,
             _ => panic!("unexpected icon"),
         }),
-        secondary_icon: None,
-        recipe_type: "demo:type".into(),
-        displays: Vec::new(),
-    }
+        "demo:menu",
+        key(book),
+        format!("{book}_search"),
+    )
 }
 
 fn category_with_recipe(
@@ -398,18 +396,17 @@ fn category_with_recipe(
     recipe: &str,
     result_item: &str,
 ) -> RecipeBookCategory {
-    RecipeBookCategory {
-        displays: vec![mod_api::RecipeBookDisplayEntry {
-            recipe: recipe.into(),
-            displays: vec![Display::Stonecutter {
-                input: item("a"),
-                result: item(result_item),
-                station: item("station"),
-            }],
-            placement: None,
+    let mut category = empty_category(book, id, icon);
+    category.displays = vec![mod_api::RecipeBookDisplayEntry {
+        recipe: recipe.into(),
+        displays: vec![Display::Stonecutter {
+            input: item("a"),
+            result: item(result_item),
+            station: item("station"),
         }],
-        ..empty_category(book, id, icon)
-    }
+        placement: None,
+    }];
+    category
 }
 
 #[test]

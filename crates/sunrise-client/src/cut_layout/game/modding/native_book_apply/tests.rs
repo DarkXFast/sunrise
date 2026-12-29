@@ -769,17 +769,19 @@ impl mod_api::Hooks for BackedRouterMod {
         _: mod_api::HostSide,
         event: &mut mod_api::RecipeBookCategoriesEvent<'_>,
     ) {
-        event.categories.push(mod_api::RecipeBookCategory {
-            id: "review:cat".into(),
-            recipe_type: "review:furnace".into(),
-            icon: mod_api::ItemStack::of(
-                mod_api::__private::item_key("minecraft:furnace").expect("furnace is registered"),
-            ),
-            secondary_icon: None,
-            target_menu: "review:menu".into(),
-            book: self.book.lock().unwrap().clone().unwrap(),
-            search_group: "review:search".into(),
-            displays: vec![mod_api::RecipeBookDisplayEntry {
+        event.categories.push({
+            let mut category = mod_api::RecipeBookCategory::new(
+                "review:cat",
+                "review:furnace",
+                mod_api::ItemStack::of(
+                    mod_api::__private::item_key("minecraft:furnace")
+                        .expect("furnace is registered"),
+                ),
+                "review:menu",
+                self.book.lock().unwrap().clone().unwrap(),
+                "review:search",
+            );
+            category.displays = vec![mod_api::RecipeBookDisplayEntry {
                 recipe: "review:recipe".into(),
                 displays: vec![router_display(
                     "minecraft:iron_ore",
@@ -792,7 +794,8 @@ impl mod_api::Hooks for BackedRouterMod {
                     ]))],
                     shape: None,
                 }),
-            }],
+            }];
+            category
         });
     }
 }
@@ -1176,19 +1179,17 @@ impl mod_api::Hooks for TabOrderMod {
         event: &mut mod_api::RecipeBookCategoriesEvent<'_>,
     ) {
         for id in DECLARED_TABS {
-            event.categories.push(mod_api::RecipeBookCategory {
-                id: id.into(),
-                recipe_type: "review:furnace".into(),
-                icon: mod_api::ItemStack::of(
+            event.categories.push(mod_api::RecipeBookCategory::new(
+                id,
+                "review:furnace",
+                mod_api::ItemStack::of(
                     mod_api::__private::item_key("minecraft:furnace")
                         .expect("furnace is registered"),
                 ),
-                secondary_icon: None,
-                target_menu: "review:menu".into(),
-                book: self.0.lock().unwrap().clone().unwrap(),
-                search_group: "review:search".into(),
-                displays: Vec::new(),
-            });
+                "review:menu",
+                self.0.lock().unwrap().clone().unwrap(),
+                "review:search",
+            ));
         }
     }
 }
@@ -1296,17 +1297,19 @@ impl mod_api::Hooks for RouterMod {
         _: mod_api::HostSide,
         event: &mut mod_api::RecipeBookCategoriesEvent<'_>,
     ) {
-        event.categories.push(mod_api::RecipeBookCategory {
-            id: "review:cat".into(),
-            recipe_type: "review:furnace".into(),
-            icon: mod_api::ItemStack::of(
-                mod_api::__private::item_key("minecraft:furnace").expect("furnace is registered"),
-            ),
-            secondary_icon: None,
-            target_menu: "review:menu".into(),
-            book: self.0.lock().unwrap().clone().unwrap(),
-            search_group: "review:search".into(),
-            displays: vec![mod_api::RecipeBookDisplayEntry {
+        event.categories.push({
+            let mut category = mod_api::RecipeBookCategory::new(
+                "review:cat",
+                "review:furnace",
+                mod_api::ItemStack::of(
+                    mod_api::__private::item_key("minecraft:furnace")
+                        .expect("furnace is registered"),
+                ),
+                "review:menu",
+                self.0.lock().unwrap().clone().unwrap(),
+                "review:search",
+            );
+            category.displays = vec![mod_api::RecipeBookDisplayEntry {
                 recipe: "review:recipe".into(),
                 displays: vec![
                     router_display("minecraft:iron_ore", "minecraft:iron_ingot", 0.7),
@@ -1318,7 +1321,8 @@ impl mod_api::Hooks for RouterMod {
                     ]))],
                     shape: None,
                 }),
-            }],
+            }];
+            category
         });
     }
 }
