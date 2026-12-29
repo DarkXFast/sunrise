@@ -950,6 +950,7 @@ fn refreshes_selection(pause: Option<&Pause>) -> bool {
         pause,
         Some(
             Pause::AfterDamage(_)
+                | Pause::RunningEffects { .. }
                 | Pause::Equipment { .. }
                 | Pause::RegisterBehaviors { .. }
                 | Pause::Stab { .. }
@@ -2417,6 +2418,17 @@ impl crate::game::ServerGame<'_> {
         let was_removed = rows.row(key).is_some_and(|r| r.is_removed());
         let progress =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match st.resume.take() {
+                Some(Pause::RunningEffects { known_speed, .. }) => {
+                    sunrise_sim::mobs::riders::resume_after_running_effects(
+                        &mut *rows,
+                        key,
+                        &w,
+                        &mut *level,
+                        known_speed,
+                        &mut st.events,
+                        &mut st.movement,
+                    )
+                }
                 Some(Pause::Breathing { air, known_speed }) => {
                     sunrise_sim::mobs::riders::resume_after_breathing(
                         &mut *rows,
@@ -2851,6 +2863,9 @@ impl crate::game::ServerGame<'_> {
                 }
                 Pause::Drink { stack, .. } => {
                     self.finish_mob_drink(lp, id, stack);
+                }
+                Pause::RunningEffects { pos, state, .. } => {
+                    self.mob_running_effects(lp, key, id, *pos, *state)
                 }
                 Pause::Breathing { air, .. } => {
                     st.air_answer = self.ask_mob_breath(lp, air);
