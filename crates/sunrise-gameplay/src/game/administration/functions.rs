@@ -597,6 +597,7 @@ impl crate::game::ServerGame<'_> {
             store.slot_sources = copy(tables.loot.slot_sources());
         }
         self.sync_enchantment_registries();
+        self.sync_pack_registries();
         // A function's `loot ... loot <id>` names the reloaded packs' tables.
         self.sync_loot_table_ids();
         // `ReloadableServerRegistries.reload` binds the packs' tags before
@@ -1936,13 +1937,10 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
+    /// The player reads that the reload failed; why is for the log.
     fn reload_failure(error: ReloadStageError) -> sunrise_command::CommandError {
-        let diagnostic = error.diagnostic();
-        log::warn!("Sunrise: {diagnostic}");
-        sunrise_command::CommandError::new(
-            Text::translate("commands.reload.failure", &[])
-                .append(Text::literal(format!("\n{diagnostic}"))),
-        )
+        log::warn!("Failed to execute reload: {}", error.diagnostic());
+        sunrise_command::CommandError::new(Text::translate("commands.reload.failure", &[]))
     }
 
     // ---- predicates -------------------------------------------------------------------
@@ -2550,7 +2548,7 @@ mod tests {
     }
 
     #[test]
-    fn reload_failure_formats_nested_listener_error_source_chain() {
+    fn a_reload_failure_says_why_in_the_log_and_not_in_the_chat() {
         #[derive(Debug)]
         struct Inner;
         impl std::fmt::Display for Inner {
@@ -2590,17 +2588,21 @@ mod tests {
             mod_api::Identifier::parse("test_mod:machine").unwrap(),
             Outer(Middle(Inner)),
         );
-        let reply = crate::game::ServerGame::reload_failure(ReloadStageError::Listener {
+        let error = ReloadStageError::Listener {
             listener: mod_api::Identifier::parse("test_mod:listener").unwrap(),
             source,
-        })
-        .message
-        .plain();
+        };
+        let logged = error.diagnostic();
         assert!(
-            reply.contains(
+            logged.contains(
                 "reload listener test_mod:listener: test_mod:machine: outer cause: middle cause: inner cause"
             ),
-            "{reply}"
+            "{logged}"
+        );
+        let reply = crate::game::ServerGame::reload_failure(error).message;
+        assert_eq!(
+            reply.component(),
+            Text::translate("commands.reload.failure", &[]).component()
         );
     }
 
