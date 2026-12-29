@@ -1,7 +1,7 @@
 use super::*;
 use crate::game::client_side::native_net::PlaySend;
 use sunrise_gameplay_common::game::item_abilities::{ItemAbilitiesGameExt1 as _, ability};
-use sunrise_gameplay_common::game::minecarts::{CartKind, MinecartRailGameExt as _};
+use sunrise_gameplay_common::game::minecarts::{CartType, MinecartRailGameExt as _};
 use sunrise_gameplay_common::game::powder_snow::FilledResultGameExt as _;
 
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt;
@@ -974,6 +974,22 @@ impl crate::game::ClientGame<'_> {
                 }
                 return true;
             }
+            item if CartType::placed_by(item).is_some() => {
+                // MinecartItem.useOn: FAIL off the rails or on another cart, without a swing; SUCCESS shrinks the stack and swings. Both end the click. A client never loads the item's entity data.
+                let bare = CartType::placed_by(item).is_some_and(CartType::placed_bare);
+                if self.minecart_item_position(lp, hit.pos).is_some_and(|at| {
+                    let store = self.client.replica_store.view();
+                    let bounds = self.plain_new_cart_bounds(lp, at);
+                    bare || !self.minecart_box_blocked(lp, bounds, |key| store.bounds(key))
+                }) {
+                    self.with_hand(lp, hand, |g, lp| {
+                        g.consume_placed(lp, stack);
+                        g.client_apply_after_use_components(lp, stack);
+                    });
+                    self.with_hand(lp, hand, |g, lp| g.swing_hand(lp, hand, animation));
+                }
+                return true;
+            }
             "minecraft:brush" => {
                 // BrushItem.useOn starts brushing (CONSUME, no swing); the
                 // server brushes and the dust is this client's own.
@@ -1018,22 +1034,6 @@ impl crate::game::ClientGame<'_> {
             "minecraft:compass" if &*self.block_name(lp, hit.pos) == "minecraft:lodestone" => {
                 // CompassItem.useOn on a lodestone: SUCCESS on the client too, swing and end the click.
                 self.with_hand(lp, hand, |g, lp| g.swing_hand(lp, hand, animation));
-                return true;
-            }
-            item if CartKind::from_id(item).is_some() => {
-                // MinecartItem.useOn: FAIL off the rails or on another cart, without a swing; SUCCESS shrinks the stack and swings. Both end the click. A client never loads the item's entity data.
-                let fits = self.minecart_item_position(lp, hit.pos).is_some_and(|at| {
-                    let store = self.client.replica_store.view();
-                    let bounds = self.plain_new_cart_bounds(lp, at);
-                    !self.minecart_box_blocked(lp, bounds, |key| store.bounds(key))
-                });
-                if fits {
-                    self.with_hand(lp, hand, |g, lp| {
-                        g.consume_placed(lp, stack);
-                        g.client_apply_after_use_components(lp, stack);
-                    });
-                    self.with_hand(lp, hand, |g, lp| g.swing_hand(lp, hand, animation));
-                }
                 return true;
             }
             "minecraft:potion"
@@ -1146,7 +1146,7 @@ use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1 as _
 
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1;
 
-use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
