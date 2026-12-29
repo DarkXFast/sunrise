@@ -260,10 +260,6 @@ mod tests {
                 8.0
             );
             assert_eq!(
-                mod_vocab::__private::sound_event_attenuation_distance("demo:chime", 16.0),
-                8.0
-            );
-            assert_eq!(
                 mod_vocab::__private::sound_event_hearing_range("minecraft:ui.button.click", 0.5),
                 16.0
             );

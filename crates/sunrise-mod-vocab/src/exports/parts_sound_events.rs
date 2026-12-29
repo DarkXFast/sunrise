@@ -2,8 +2,7 @@
 pub use parts::{SoundEventHandle, SoundEventRange};
 mod __private {
     pub use crate::parts::{
-        SoundEventDeclaration, declared_fixed_sound_range, sound_event_attenuation_distance,
-        sound_event_declaration, sound_event_declarations, sound_event_handle,
-        sound_event_hearing_range,
+        SoundEventDeclaration, declared_fixed_sound_range, sound_event_declaration,
+        sound_event_declarations, sound_event_handle, sound_event_hearing_range,
     };
 }

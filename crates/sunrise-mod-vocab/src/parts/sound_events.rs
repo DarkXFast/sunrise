@@ -4,12 +4,11 @@ use super::*;
 /// Vanilla `SoundEvent` range: a variable event uses `16 * max(volume, 1)`,
 /// a fixed event uses the stored distance (`SoundEvent.getRange`).
 ///
-/// A declared [`Fixed`](Self::Fixed) range is the server hearing range and,
-/// on the client, the attenuation distance of the identifier that actually
-/// plays. Variable events keep the vanilla volume formula on the server and
-/// the `sounds.json` attenuation on the client.
+/// The range decides which players the server sends a level sound to. The
+/// client attenuates every event by its `sounds.json` distance, and
+/// `/playsound` always uses the variable formula, as vanilla does.
 #[derive(Clone, Copy, Debug, PartialEq)]
-// no wire: local sound-event range; playback uses this declaration when Fixed.
+// no wire: local sound-event range; only the server reads it.
 // exhaustive: Variable and Fixed cover vanilla's two constructors
 pub enum SoundEventRange {
     /// `SoundEvent.createVariableRangeEvent`: range follows volume.
@@ -147,7 +146,7 @@ pub fn sound_event_declaration(id: &str) -> Option<&'static SoundEventDeclaratio
 ///
 /// A declared event uses [`SoundEventRange::range`]. An undeclared event
 /// uses the vanilla variable formula.
-// hidden: server broadcast and `/playsound` hearing range.
+// hidden: server broadcast hearing range.
 #[doc(hidden)]
 pub fn sound_event_hearing_range(id: &str, volume: f32) -> f32 {
     sound_event_declaration(id)
@@ -163,19 +162,6 @@ pub fn declared_fixed_sound_range(id: &str) -> Option<f32> {
     match sound_event_declaration(id).map(|declaration| declaration.range) {
         Some(SoundEventRange::Fixed(range)) => Some(range),
         Some(SoundEventRange::Variable) | None => None,
-    }
-}
-
-/// Client attenuation distance for the identifier that actually plays.
-///
-/// A declared [`SoundEventRange::Fixed`] distance replaces the `sounds.json`
-/// value. Variable and undeclared events keep `sounds_json`.
-// hidden: client sound engine attenuation and subtitle notify distance.
-#[doc(hidden)]
-pub fn sound_event_attenuation_distance(id: &str, sounds_json: f32) -> f32 {
-    match sound_event_declaration(id).map(|declaration| declaration.range) {
-        Some(SoundEventRange::Fixed(range)) => range,
-        Some(SoundEventRange::Variable) | None => sounds_json,
     }
 }
 
@@ -219,10 +205,10 @@ pub trait SoundEventsRegistrar {
     /// refused at join by the content identity check. A vanilla client cannot
     /// join a server whose mods declare sound events.
     ///
-    /// [`SoundEventRange::Fixed`] drives the server hearing range and the
-    /// client attenuation of the identifier that actually plays, including
-    /// after a `play_sound` rename. Variable events keep the vanilla server
-    /// formula and the `sounds.json` attenuation. Provide the event in
+    /// [`SoundEventRange::Fixed`] is the hearing range of sounds the server
+    /// plays through the event, regardless of volume. `/playsound` ignores it
+    /// and uses the variable formula, and the client attenuates by the
+    /// `sounds.json` distance, as vanilla does. Provide the event in
     /// `assets/<namespace>/sounds.json` if the client should play it.
     /// `sounds.json` resolution itself is unchanged. There is no unregister.
     ///

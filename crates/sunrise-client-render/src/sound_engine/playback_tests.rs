@@ -239,7 +239,7 @@ fn a_source_scale_reaches_playing_channels_and_keeps_apart_from_the_gain() {
 }
 
 #[test]
-fn a_declared_fixed_range_sets_linear_attenuation_and_leaves_none_alone() {
+fn a_declared_fixed_range_leaves_attenuation_to_sounds_json() {
     struct Declare;
     #[mod_api::__subscriptions]
     impl mod_api::Hooks for Declare {
@@ -264,14 +264,11 @@ fn a_declared_fixed_range_sets_linear_attenuation_and_leaves_none_alone() {
         (backend.attenuation[&channel], engine.notifications[0].range)
     };
 
-    let sounds_json = 16.0 * 0.25f32.max(1.0);
-    assert_eq!(play(Attenuation::Linear), (Some(sounds_json), sounds_json));
-    assert_eq!(play(Attenuation::None), (None, sounds_json));
-
     let mods: mod_api::Mods = vec![mod_api::ModEntry::new("test", Box::new(Declare))].into();
     mod_platform::testing::with_registered_mods(mods, || {
-        assert_eq!(play(Attenuation::Linear), (Some(8.0), 8.0));
-        assert_eq!(play(Attenuation::None), (None, 8.0));
+        assert!(mod_api::__private::sound_event_declaration("test:beep").is_some());
+        assert_eq!(play(Attenuation::Linear), (Some(16.0), 16.0));
+        assert_eq!(play(Attenuation::None), (None, 16.0));
     })
     .unwrap();
 }

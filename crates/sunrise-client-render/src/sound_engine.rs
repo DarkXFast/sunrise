@@ -1589,10 +1589,7 @@ impl SoundEngine {
         };
         let instance = self.instances.get_mut(&id).expect("present");
         let instance_volume = instance.volume_with(base_volume);
-        let attenuation_distance = mod_api::__private::sound_event_attenuation_distance(
-            &instance.identifier,
-            sound.attenuation_distance(instance_volume),
-        );
+        let attenuation_distance = sound.attenuation_distance(instance_volume);
         if self.listening {
             self.notify(id, subtitle, attenuation_distance);
         }
@@ -1776,11 +1773,7 @@ impl SoundEngine {
                 && let (Some(sound), Some(subtitle)) =
                     (instance.sound.clone(), instance.event.clone())
             {
-                let instance_volume = instance.volume_with(base_volume);
-                let distance = mod_api::__private::sound_event_attenuation_distance(
-                    &instance.identifier,
-                    sound.attenuation_distance(instance_volume),
-                );
+                let distance = sound.attenuation_distance(instance.volume_with(base_volume));
                 self.notify(id, subtitle, distance);
             }
         }

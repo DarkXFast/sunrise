@@ -1428,9 +1428,9 @@ sound packets carry the registered numeric id. The content identity check refuse
 lacks the declaring mod, including a vanilla client joining a server whose mods declare sound
 events. There is no unregister.
 
-`SoundEventRange::Fixed` is the server hearing range of that event, regardless of volume, and the
-client attenuation distance of the identifier that actually plays, including after a `play_sound`
-rename. Variable events keep the vanilla server formula and the `sounds.json` attenuation.
+`SoundEventRange::Fixed` is the hearing range of sounds the server plays through that event,
+regardless of volume. `/playsound` ignores it and always uses the variable formula, and the client
+attenuates every event by its `sounds.json` `attenuation_distance`, as vanilla does.
 Provide the event in `assets/<namespace>/sounds.json` if the client should play it: declaration
 does not change `sounds.json` resolution, and a missing entry still plays nothing.
 
