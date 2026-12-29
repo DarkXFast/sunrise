@@ -1,4 +1,4 @@
-//! `AbstractMinecart.createMinecart`: a cart an item makes is configured and snapped in no level, and joins one once.
+//! A cart an item makes: configured and snapped in no level, then put into one once.
 use super::*;
 use sunrise_core::nbt::Tag;
 use sunrise_sim::store::codec::{BaseCodec as _, EntityBaseCodec};
@@ -19,7 +19,7 @@ impl NewCart {
 }
 
 impl crate::game::ServerGame<'_> {
-    /// `AbstractMinecart.createMinecart` at `at`: the cart takes the data of `stack`, then under `minecart_improvements` starts on the rail it is over, turned along it.
+    /// The cart an item makes at `at`: it takes the data of `stack`, then under `minecart_improvements` starts on the rail it is over, turned along it.
     pub(in crate::game::server_side) fn create_minecart(
         &self,
         lp: &ServerTurn,
@@ -80,7 +80,7 @@ impl crate::game::ServerGame<'_> {
         }
     }
 
-    /// `MinecartItem.useOn`'s overlap test.
+    /// Another cart is in the new cart's box, which refuses the item under `minecart_improvements`.
     pub(super) fn new_cart_blocked(&self, lp: &ServerTurn, new: &NewCart) -> bool {
         let store = &lp.common.lv.store;
         self.minecart_box_blocked(lp, new.cart.bounds_at(new.position()), |other| {
@@ -99,7 +99,7 @@ impl crate::game::ServerGame<'_> {
     }
 }
 
-/// `Entity.load`'s generic fields of `tag` for a cart that ends up at `position`, and `tag` as the cart keeps it: no riders, its own UUID.
+/// The fields every entity loads from `tag`, for a cart that ends up at `position`, and `tag` as the cart keeps it: no riders, its own UUID.
 fn read_loaded_base(
     tag: &mut Tag,
     position: Vec3,

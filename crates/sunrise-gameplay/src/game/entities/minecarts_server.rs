@@ -469,7 +469,7 @@ impl crate::game::ServerGame<'_> {
         let position = Self::adjust_to_rails(c, old, velocity, pos, shape);
         self.put_body_position(lp, key, position);
     }
-    /// `NewMinecartBehavior.adjustToRails` for a cart at `old` moving at `velocity`: turns `c` and records its step. Returns where it goes.
+    /// [`Shape::snap`] for a cart at `old` moving at `velocity`: turns `c` and records its step. Returns where it goes.
     fn adjust_to_rails(
         c: &mut Minecart,
         old: Vec3,
