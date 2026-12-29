@@ -24,6 +24,9 @@ use sunrise_level::chunk::Chunk;
 use sunrise_mod_runtime::attachments::Holder;
 use sunrise_sim::motion::PlayerMotion;
 
+#[path = "native_fishing_hook_tests/mid_reel.rs"]
+mod mid_reel;
+
 fn api_rod() -> mod_api::ItemStack {
     test_snapshot(&ItemStack::new("minecraft:fishing_rod", 1))
 }

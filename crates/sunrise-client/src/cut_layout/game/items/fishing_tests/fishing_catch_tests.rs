@@ -19,7 +19,7 @@ use sunrise_world::rows::{RegistryRows, RowRegistry};
 // Included as fishing's child so fixtures can construct its private hook state.
 use std::sync::Arc;
 
-struct NoSources;
+pub(crate) struct NoSources;
 impl RegistryRows for NoSources {
     fn row(&self, _: RowRegistry, _: &sunrise_core::identifier::Identifier) -> Option<u32> {
         None

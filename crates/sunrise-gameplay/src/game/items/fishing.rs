@@ -199,6 +199,21 @@ fn hook_random(lp: &mut ServerTurn, key: EntityKey) -> &mut EntityRandom {
         .expect("a live hook has its random")
 }
 
+/// One draw for a reel-in: from the hook's random while it is stored, else from `held`, its last known state.
+fn reel_draw<R>(
+    lp: &mut ServerTurn,
+    key: EntityKey,
+    held: &mut EntityRandom,
+    draw: impl FnOnce(&mut EntityRandom) -> R,
+) -> R {
+    let Some(own) = lp.common.lv.store.random_mut(key) else {
+        return draw(held);
+    };
+    let drawn = draw(own);
+    held.clone_from(own);
+    drawn
+}
+
 /// `LootContextParamSets.FISHING`: the hook is THIS_ENTITY, the rod the TOOL, its owner the attacking entity.
 struct FishingRoll<'a> {
     table: &'a str,
@@ -359,9 +374,13 @@ impl crate::game::ServerGame<'_> {
         };
         let _id = base.id.wire() as u32;
         let mut edit = self.edit_server(lp);
-        edit.remove(key, RemovalReason::Discarded);
+        let removed = edit.remove(key, RemovalReason::Discarded).is_some();
         drop(edit);
         lp.common.lv.bodies.hooks.remove(key);
+        // Whatever took it out first has told its leave.
+        if !removed {
+            return;
+        }
         self.native_entity_left(lp, _id);
         crate::game::record_departure!(
             lp.common.lv.dim(),
@@ -904,11 +923,15 @@ impl crate::game::ServerGame<'_> {
             if let Some(hooked) = hooked {
                 self.trigger_fishing_rod_hooked(lp, rod, &hooked, &[]);
             }
-            // The reeled-in player's own client pulls itself on this event.
-            self.lan_entity_event(lp, id as i32, 31, [pos.x, pos.y, pos.z]);
+            // The reeled-in player's own client pulls itself on this event; a hook the trigger removed has no trackers left.
+            if lp.common.lv.store.is_live(key) {
+                self.lan_entity_event(lp, id as i32, 31, [pos.x, pos.y, pos.z]);
+            }
             // `hookedIn instanceof ItemEntity ? 3 : 5`.
             damage = if hooked_item { 3 } else { 5 };
         } else if nibble > 0 {
+            // The mods and the trigger's reward function may remove the hook, whose random still values the orbs.
+            let mut held = hook_random(lp, key).clone();
             // `withLuck(this.luck + owner.getLuck())`: the rod's Luck of the Sea plus the owner's luck attribute.
             let owner_luck = lp
                 .common
@@ -988,7 +1011,9 @@ impl crate::game::ServerGame<'_> {
                     dz * 0.1,
                 ];
                 self.spawn_item(lp, item, [pos.x, pos.y, pos.z], v, 0);
-                let xp = hook_random(lp, key).next_int_bound(6).unwrap_or(0) as u32 + 1;
+                let xp = reel_draw(lp, key, &mut held, |random| random.next_int_bound(6))
+                    .unwrap_or(0) as u32
+                    + 1;
                 // Vanilla constructs a single orb directly; ExperienceOrb.award would split it and draw a merge id.
                 self.add_orb(lp, [owner.x, owner.y + 0.5, owner.z + 0.5], xp);
                 if fish {
