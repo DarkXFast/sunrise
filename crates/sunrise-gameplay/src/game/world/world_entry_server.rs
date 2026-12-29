@@ -1001,19 +1001,31 @@ impl crate::game::ServerGame<'_> {
             return Err(advancements.refused.join("\n").into());
         }
         let recipes = Recipes::from_resolved(root, &items, &overlay, &sources)?;
+        // The trades are world registries: a reload keeps them.
+        let trades = match self.server.world_tables.0.as_ref().filter(|_| reload) {
+            Some(tables) => {
+                let kept = &tables.stations.trades;
+                kept.reloaded(root, &overlay, &tables.items, &items)?
+            }
+            None => sunrise_sim::merchant::Trades::load(root, &overlay)?,
+        };
         let mut stations = sunrise_sim::stations::StationData::from_sources(
-            root,
             &items,
-            &overlay,
             sunrise_sim::banner::Banners::stage(
                 root,
                 self.common.res.item_defaults(),
                 &packed_registry_definitions,
                 banner_tags,
             ),
+            trades,
             (&sources, &recipes),
         )?;
         self.prepare_professions(root, &items, &overlay, &mut stations)?;
+        // The recipe book leaves out a recipe that can't be placed and one a filter took out. They are
+        // there all the same, and only asked for when the book lacks one.
+        let recipe_files = std::cell::LazyCell::new(|| {
+            sunrise_items::recipe_sources::ids(root, &overlay).unwrap_or_default()
+        });
         // Vanilla reads tags of these registries too: `LootTable.LIST_CODEC` (advancement
         // rewards, the loot table trigger) and `Recipe.LIST_CODEC` (the recipe triggers).
         // Bind them before `WorldRegistries` / `DataMaps::load` so data maps on `loot_table`
@@ -1029,7 +1041,7 @@ impl crate::game::ServerGame<'_> {
         pack_tags.insert(
             "recipe".to_owned(),
             sunrise_world::tag_layers::load(root, "recipe", &overlay, |id| {
-                stations.recipe_index.contains(id)
+                stations.recipe_index.contains(id) || recipe_files.contains(id)
             })?
             .into_iter()
             .map(|(tag, members)| (tag, members.into_iter().collect()))
@@ -1140,11 +1152,15 @@ impl crate::game::ServerGame<'_> {
             biomes.table.registered_keys().iter().cloned(),
         ));
         drop(registries);
-        // `HolderSetCodec.lookupTag`: an advancement naming a tag that is not bound is refused.
-        let unbound = advancements.unbound_tags(|registry, tag| {
-            pack_tags
-                .get(registry)
-                .is_some_and(|tags| tags.contains_key(tag))
+        // `HolderSetCodec.lookupTag`: an advancement naming a tag that is not bound is refused,
+        // and so is the load when one names a recipe or a loot table that is not there.
+        let tagged = |registry: &str, tag: &str| {
+            let tags = pack_tags.get(registry);
+            tags.is_some_and(|tags| tags.contains_key(tag))
+        };
+        let unbound = advancements.unbound(tagged, |registry, id| match registry {
+            "recipe" => stations.recipe_index.contains(id) || recipe_files.contains(id),
+            _ => loot.has_table(id),
         });
         if !unbound.is_empty() {
             return Err(unbound.join("\n").into());

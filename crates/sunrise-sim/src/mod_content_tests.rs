@@ -6842,6 +6842,32 @@ fn only_assets_and_data_switch_live() {
             "{file}"
         );
     }
+    for (id, file, expected) in [
+        (
+            "trade",
+            "data/trade/villager_trade/farmer/1/a.json",
+            Err("sunrise.mods.switch.registries"),
+        ),
+        (
+            "set",
+            "data/set/trade_set/farmer.json",
+            Err("sunrise.mods.switch.registries"),
+        ),
+        (
+            "tradetag",
+            "data/minecraft/tags/villager_trade/farmer/level_1.json",
+            Ok(()),
+        ),
+    ] {
+        let m = folder_mod(
+            &scratch.join(id),
+            &[
+                ("sunrise-mod.toml", &manifest(id, "")),
+                (file, r#"{"values": []}"#),
+            ],
+        );
+        assert_eq!(live_switch(&m.content), expected, "{file}");
+    }
     let non_tag = folder_mod(
         &scratch.join("nontag"),
         &[

@@ -1317,6 +1317,14 @@ pub fn live_switch(content: &Content) -> std::result::Result<(), &'static str> {
     {
         return Err("sunrise.mods.switch.registries");
     }
+    // A world keeps the trades it opened with; only their tags are read again.
+    let trades = |file: &String| {
+        let mut parts = file.split('/');
+        parts.next() == Some("data") && matches!(parts.nth(1), Some("villager_trade" | "trade_set"))
+    };
+    if content.files.iter().any(trades) {
+        return Err("sunrise.mods.switch.registries");
+    }
     let worldgen = |file: &&String| {
         if tag_file(file).is_some_and(|(_, path)| path.starts_with("worldgen/")) {
             return true;
