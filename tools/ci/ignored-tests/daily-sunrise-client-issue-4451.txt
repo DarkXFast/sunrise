@@ -313,7 +313,6 @@ sunrise-client cut_layout::game::server_side::commands::teleport_player_rider_te
 sunrise-client cut_layout::game::server_side::commands::teleport_player_rider_tests::teleport_rider_tests::a_vehicle_carries_its_riders_and_a_rider_leaves_its_vehicle lib daily resources
 sunrise-client cut_layout::game::server_side::commands::terrain_cmds::loot_kill_target_tests::loot_kill_uses_actual_sheep_state_without_killing_the_target lib daily resources
 sunrise-client cut_layout::game::server_side::commands::terrain_cmds::loot_mine_component_tests::loot_mine_copies_actual_empty_and_right_pot_components_into_the_chest lib daily resources
-sunrise-client cut_layout::game::server_side::commands_server::terrain_cmds::loot_mine_component_tests::loot_mine_and_fish_read_hands_only_when_named lib daily resources
 sunrise-client cut_layout::game::server_side::commands_server::terrain_cmds::loot_mine_component_tests::loot_mine_uses_the_actual_stand_or_server_executor_presence lib daily resources
 sunrise-client cut_layout::game::server_side::commands_server::terrain_cmds::loot_mine_location_tests::loot_mine_location_reads_actual_offset_block_state lib daily resources
 sunrise-client cut_layout::game::server_side::commands::terrain_cmds::loot_position_tests::actual_loot_replacement_retains_the_emitted_zero_slot lib daily resources

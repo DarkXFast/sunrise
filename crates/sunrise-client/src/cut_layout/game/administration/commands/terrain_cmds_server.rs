@@ -119,9 +119,10 @@ pub(crate) mod loot_mine_component_tests {
     #[test]
     #[ignore = "daily"]
     fn loot_mine_and_fish_read_hands_only_when_named() {
-        let root = std::path::PathBuf::from(
-            std::env::var_os("SUNRISE_TEST_RESOURCES").expect("prepared resources required"),
-        );
+        let root = crate::prepared_test_root::prepared_root(&[
+            sunrise_core::prepared_test_support::SERVER_INPUTS,
+            sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
+        ]);
         sunrise_gameplay::game::native_entity_refs::tests::with_game_at(root, |game| {
             game.with_turn(|game, lp| {
                 game.build_registries();

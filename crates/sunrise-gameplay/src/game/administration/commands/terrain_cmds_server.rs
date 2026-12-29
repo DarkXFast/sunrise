@@ -89,16 +89,16 @@ impl crate::game::ServerGame<'_> {
                         .ok_or_else(|| err("argument.resource_or_id.failed_to_parse", &[&table]))?;
                     (&*named, table_id)
                 };
-                let held = if fishing && tool_is_named {
-                    self.tool_stack(lp, ctx)?
-                } else {
-                    None
-                };
                 let origin = if fishing && ctx.get("pos").is_some() {
                     self.block_pos_arg(lp, ctx, "pos")?
                         .map(|c| f64::from(c) + 0.5)
                 } else {
                     self.source_position(lp)
+                };
+                let held = match (fishing, tool_is_named) {
+                    (true, true) => Some(self.tool_stack(lp, ctx)?),
+                    (true, false) => Some(empty_stack()),
+                    (false, _) => None,
                 };
                 let level = level_id_for_loan(self, lp)
                     .ok_or_else(|| loan_failed("the level is not loaded"))?;
@@ -190,6 +190,11 @@ impl crate::game::ServerGame<'_> {
             _ => {
                 // loot mine
                 let p = self.block_pos_arg(lp, ctx, "pos")?;
+                let tool = if tool_is_named {
+                    self.tool_stack(lp, ctx)?
+                } else {
+                    empty_stack()
+                };
                 let state = lp.common.lv.world.block(p[0], p[1], p[2]);
                 let name = self.common.data_block_name(&lp.common, p);
                 let Some(table) =
@@ -204,11 +209,6 @@ impl crate::game::ServerGame<'_> {
                         "commands.drop.no_loot_table.block",
                         &[block_name],
                     )));
-                };
-                let tool = if tool_is_named {
-                    self.tool_stack(lp, ctx)?
-                } else {
-                    None
                 };
                 let key = (p[0], p[1], p[2]);
                 let recorded = if !lp.common.lv.world.block_entities.contains_key(&key)
@@ -234,7 +234,7 @@ impl crate::game::ServerGame<'_> {
                 };
                 // The roll's location checks read the level at the block's centre.
                 let roll = sunrise_items::items::BlockLootRoll {
-                    held: tool.as_ref(),
+                    held: Some(&tool),
                     keep_empty,
                     breaker: entity.is_some(),
                     ..Default::default()
@@ -491,7 +491,7 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         ctx: &Context,
-    ) -> R<Option<ItemStack>> {
+    ) -> R<ItemStack> {
         if let Some(Arg::Item(p)) = ctx.get("tool") {
             let (damage, extra) = match p
                 .components
@@ -509,16 +509,16 @@ impl crate::game::ServerGame<'_> {
                 extra,
             };
             tool.settle(self.items());
-            return Ok(Some(tool));
+            return Ok(tool);
         }
         let entity = self
-            .server
-            .command_source
-            .as_ref()
-            .and_then(|s| s.entity)
+            .source_entity(lp)
             .ok_or_else(|| err("permissions.requires.entity", &[]))?;
         if !entity.is_living() {
-            return Err(err("commands.drop.no_held_items", &[]));
+            return Err(CommandError::new(Text::translate(
+                "commands.drop.no_held_items",
+                &[self.target_name(lp, entity)],
+            )));
         }
         let slot = if ctx.has("offhand") {
             "weapon.offhand"
@@ -528,7 +528,8 @@ impl crate::game::ServerGame<'_> {
         Ok(self
             .slots_named(lp, &Owner::Entity(entity), slot)
             .first()
-            .and_then(|s| self.slot_get(lp, s)))
+            .and_then(|s| self.slot_get(lp, s))
+            .unwrap_or_else(empty_stack))
     }
 }
 
