@@ -281,11 +281,6 @@ impl Source {
         })
     }
 
-    fn extras_owner<'a>(&self, path: &'a str) -> &'a str {
-        let owner = path.split("::").next().expect("a crate");
-        self.layout.domain(owner).map_or(owner, |domain| domain.key)
-    }
-
     /// The source layout (`legacy` or `split`).
     pub(crate) fn layout(&self) -> SourceLayout {
         self.layout
@@ -1130,24 +1125,6 @@ pub fn generate(
     generate_with_layout(root, layout, krate, targets, extras, index)
 }
 
-/// Copy patches from a main-layout archive selected by its verified SDK identity.
-pub fn generate_for_main_sdk(
-    root: &Path,
-    krate: &str,
-    targets: &[String],
-    extras: &Extras,
-    index: &crate::functions::FunctionIndex,
-) -> Result<PatchCrate, Vec<Refusal>> {
-    generate_with_layout(
-        root,
-        crate::source::LEGACY_LAYOUT,
-        krate,
-        targets,
-        extras,
-        index,
-    )
-}
-
 /// Copy SDK patches using the source layout marker. Legacy SDK identities may omit it.
 pub fn generate_for_sdk(
     root: &Path,
@@ -1438,10 +1415,10 @@ pub(crate) fn generate_with_layout(
     for module in &extras.modules {
         match support_module(&source, module) {
             Ok((path, tokens)) => {
-                let mut node = trees
-                    .entry(source.extras_owner(&path).to_owned())
-                    .or_default();
-                for segment in path.split("::").skip(1) {
+                let mut segments = path.split("::");
+                let owner = segments.next().expect("a crate");
+                let mut node = trees.entry(owner.to_owned()).or_default();
+                for segment in segments {
                     node = node.children.entry(segment.to_owned()).or_default();
                 }
                 node.own.insert(module.name.clone());
@@ -1459,17 +1436,14 @@ pub(crate) fn generate_with_layout(
     for bridge in &extras.bridges {
         match bridge_trait(&mut source, bridge) {
             Ok((path, trait_name, tokens)) => {
-                let (declaring, module) = path.split_once("::").unwrap_or((&path, ""));
-                let owner = source.extras_owner(&path);
+                let (owner, module) = path.split_once("::").unwrap_or((&path, ""));
                 let mut node = trees.entry(owner.to_owned()).or_default();
                 for segment in path.split("::").skip(1) {
                     node = node.children.entry(segment.to_owned()).or_default();
                 }
                 node.own.insert(trait_name.to_string());
                 node.copies.push(tokens);
-                let mirror: syn::Path = if owner != declaring {
-                    syn::parse_str(&path).expect("a module path")
-                } else if module.is_empty() {
+                let mirror: syn::Path = if module.is_empty() {
                     syn::parse_quote!(crate)
                 } else {
                     syn::parse_str(&format!("crate::{module}")).expect("a module path")
