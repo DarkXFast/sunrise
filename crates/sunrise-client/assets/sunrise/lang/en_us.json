@@ -89,6 +89,7 @@
   "Weather": "Weather",
   "Whole pack": "Whole pack",
   "Your GPU or graphics API doesn't support it.": "Your GPU or graphics API doesn't support it.",
+  "fabric.gui.creativeTabPage": "Page %d/%d",
   "sunrise.agent.connected.many": "Connected: %s agent connections",
   "sunrise.agent.connected.many_ago": "Connected: %s agent connections, last command %s s ago",
   "sunrise.agent.connected.one": "Connected: 1 agent connection",
