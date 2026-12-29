@@ -6787,7 +6787,7 @@ mod tests {
     fn pointer_cursor_tracks_option_slider_and_language_scrollbar() {
         use crate::widgets::{Cursor, take_cursor};
         let atlas = atlas();
-        let mut s = Settings::default();
+        let s = Settings::default();
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
         let size = (480.0, 480.0);

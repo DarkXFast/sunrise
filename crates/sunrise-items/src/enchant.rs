@@ -868,7 +868,7 @@ impl Enchantments {
         let mut bound_effects = FxHashMap::default(); // LOOKUP
         for (id, definition) in entries {
             let known_pack = definition.is_none();
-            let (mut entry, exclusive_tag) = match definition {
+            let (entry, exclusive_tag) = match definition {
                 Some(value) => (
                     parse_entry(&id, &value, &tags, &self.lang)?,
                     exclusive_set_tag(&value).map(Arc::from),
