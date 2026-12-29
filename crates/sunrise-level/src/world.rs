@@ -1781,7 +1781,10 @@ fn read_components(components: &sunrise_core::nbt::Compound) -> Option<sunrise_c
         } else {
             sunrise_world::component_value::source::recoded_component_tag(&id, value).ok()
         };
-        if let Some(value) = value {
+        // Two spellings of one id: the first that reads is kept.
+        if let Some(value) = value
+            && read.get_str(&id).is_none()
+        {
             read.insert(id.as_str().into(), value);
         }
     }
@@ -1803,6 +1806,11 @@ mod tests {
         assert_eq!(
             read("{max_stack_size:7b,\"minecraft:rarity\":\"none\",\"minecraft:nothing\":1}"),
             written("{\"minecraft:max_stack_size\":7}")
+        );
+        // The map gives `minecraft:custom_data` first, as Java's does.
+        assert_eq!(
+            read("{\"minecraft:custom_data\":{kept:1},custom_data:{a:1}}"),
+            written("{\"minecraft:custom_data\":{kept:1}}")
         );
         assert_eq!(read("{\"!minecraft:rarity\":{}}"), None);
         assert_eq!(read("{}"), None);
