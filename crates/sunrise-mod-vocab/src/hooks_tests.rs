@@ -372,9 +372,16 @@ fn recipe_book_categories_accept_mod_declarations() {
             _host: crate::HostSide,
             event: &mut RecipeBookCategoriesEvent<'_>,
         ) {
-            event.categories.push(RecipeBookCategory::new("mymod:crushing", "mymod:crusher", crate::ItemStack::of(crate::__private::parts_installation::item_key(0)), "mymod:crusher", crate::item::recipe_book::RecipeBookTypeKey {
+            event.categories.push(RecipeBookCategory::new(
+                "mymod:crushing",
+                "mymod:crusher",
+                crate::ItemStack::of(crate::__private::parts_installation::item_key(0)),
+                "mymod:crusher",
+                crate::item::recipe_book::RecipeBookTypeKey {
                     id: "mymod:crusher".into(),
-                }, "mymod:search"));
+                },
+                "mymod:search",
+            ));
         }
     }
     let mut declarations = Vec::new();

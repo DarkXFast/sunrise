@@ -35,11 +35,11 @@ impl crate::game::ServerGame<'_> {
     ) -> Option<LiveBlockEntity> {
         let entity = lp.common.lv.world.block_entities.get(&key)?.clone();
         let data = (self.native_authoritative() && wants_drop_data(state))
-        .then(|| {
-            let block = &self.common.res.facts().get(state).name;
-            self.saved_block_entity_data(lp, key, &entity, block)
-        })
-        .flatten();
+            .then(|| {
+                let block = &self.common.res.facts().get(state).name;
+                self.saved_block_entity_data(lp, key, &entity, block)
+            })
+            .flatten();
         Some((entity, data))
     }
     /// `Block.dropResources` for a player's break (`block_dropped`), lending the saved data
