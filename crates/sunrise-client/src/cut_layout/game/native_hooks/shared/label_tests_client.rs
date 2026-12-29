@@ -159,14 +159,14 @@ fn menu_background_dim_is_independent_of_panel() {
                     sunrise_level::containers::BlockEntity::Chest(vec![None; 1]),
                 );
                 let size = [512, 512];
-                let dim = rgba(16, 16, 16, 160);
+                let dim = [rgba(16, 16, 16, 192), rgba(16, 16, 16, 208)];
                 let mut expected = HudBatch::scratch(size);
-                expected.fill_target(&game.client.gui.atlas, dim);
+                expected.fill_gradient_target(&game.client.gui.atlas, dim[0], dim[1]);
                 let geometry = |batch: &HudBatch, background: bool| {
                     batch
                         .vertices
                         .iter()
-                        .filter(|v| (v.color == dim) == background)
+                        .filter(|v| dim.contains(&v.color) == background)
                         .map(|v| (v.pos, v.uv, v.color))
                         .collect::<Vec<_>>()
                 };
