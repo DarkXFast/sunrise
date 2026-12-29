@@ -6846,7 +6846,9 @@ mod tests {
         );
         assert_eq!(engine.pending.len(), 1);
         assert_eq!(
-            engine.pending[0].ordinary().map(|particle| particle.lifetime),
+            engine.pending[0]
+                .ordinary()
+                .map(|particle| particle.lifetime),
             Some(7)
         );
     }
