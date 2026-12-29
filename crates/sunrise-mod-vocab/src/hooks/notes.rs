@@ -756,8 +756,8 @@ handle, an entity the client doesn't track and a level it doesn't show:
   tick. `living.release_using_item(host)` is `releaseUsingItem`, what letting go of the button runs: the use-item Stop
   hook, the item's own release (a player's bow or trident shoots), a mod's `release_using`, once. A mob's use is its goal's
   counter: it shows and its goals see it, but it never runs out, so only a release, a stop or a goal ends it, and vanilla's bow and
-  trident have no release for a mob. A piglin with something in its off hand and a drinking witch refuse a start and have no
-  use to read, release or stop: the counter is their own timer.
+  trident have no release for a mob. A drinking witch refuses a start and has no use to
+  read, release or stop: the counter is its own timer.
 - `living.visit_effects(host, &mut visit)` visits a living entity's active effects (vanilla's `activeEffects`) as `ActiveEffect`s — the
   load-owned `EffectKey` (borrow its canonical name, if available, with `key.id(host)`), the ticks left (-1 infinite),
   the amplifier, and the `ambient`, `visible` and `show_icon` flags (`show_icon` is vanilla's `showIcon`, apart from the particles). `living.effect(host, key)` reads one (`getEffect`) and `living.potion_affected(host,
