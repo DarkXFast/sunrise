@@ -73,6 +73,21 @@ impl TravelCause {
     }
 }
 
+/// `EndGatewayBlock.getPortalDestination`: a gateway leads somewhere only while its block entity is there.
+pub(in crate::game::server_side) fn gateway_stands(
+    lp: &crate::game::server_side::ServerTurn,
+    at: [i32; 3],
+) -> bool {
+    matches!(
+        lp.common
+            .lv
+            .world
+            .block_entities
+            .get(&(at[0], at[1], at[2])),
+        Some(sunrise_level::containers::BlockEntity::EndGateway(_))
+    )
+}
+
 /// A trip under way: the player is in the destination's level, whose
 /// chunks are loading around `target`.
 pub struct Trip {
@@ -569,18 +584,7 @@ impl crate::game::ServerGame<'_> {
         } else {
             None
         };
-        // EndGatewayBlock.getPortalDestination: none without its block entity.
-        let gateway_ok = name != "end_gateway"
-            || lp
-                .common
-                .lv
-                .world
-                .block_entities
-                .get(&(pos[0], pos[1], pos[2]))
-                .is_some_and(|e| {
-                    matches!(e, sunrise_level::containers::BlockEntity::EndGateway(_))
-                });
-        if !gateway_ok {
+        if name == "end_gateway" && !gateway_stands(lp, pos) {
             self.as_player(lp, conn, |g, lp| {
                 g.server_send_overlay_message(
                     lp,
@@ -1612,13 +1616,17 @@ impl crate::game::ServerGame<'_> {
     /// `TheEndGatewayBlockEntity.getPortalPosition` and the teleport within
     /// the End (keeping the player's motion and look): straight to an exact
     /// exit, else once the destination has loaded around the player, who
-    /// waits there (its exit is found among those blocks, or built).
+    /// waits there (its exit is found among those blocks, or built). A gateway
+    /// that is gone leads nowhere.
     pub fn start_gateway_trip(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         conn: u32,
         gateway: [i32; 3],
     ) {
+        if !gateway_stands(lp, gateway) {
+            return;
+        }
         let Some(i) = self
             .server
             .lan

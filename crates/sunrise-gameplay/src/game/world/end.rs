@@ -2,7 +2,7 @@
 //! gateway travel, the obsidian arrival platform, the exit portal and the End
 //! sky. The dragon fight itself lives in game/mobs/dragon.rs: the podium is
 //! inactive until the dragon dies.
-use super::Dim;
+use super::{Dim, server_travel::gateway_stands};
 use mod_api::EntityId;
 use sunrise_core::{
     geometry::Vec3,
@@ -1198,10 +1198,11 @@ impl crate::game::ServerGame<'_> {
         id: u32,
         gateway: BlockPos,
     ) {
-        if live_entity(lp, id).is_none() {
+        let at = [gateway.x, gateway.y, gateway.z];
+        if live_entity(lp, id).is_none() || !gateway_stands(lp, at) {
             return;
         }
-        let (job, target) = self.gateway_job(lp, [gateway.x, gateway.y, gateway.z]);
+        let (job, target) = self.gateway_job(lp, at);
         let arrival = GatewayArrival {
             traveller: id,
             job,
