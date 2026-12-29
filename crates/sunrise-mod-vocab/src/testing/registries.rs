@@ -122,8 +122,12 @@ impl FakeRegistries {
     /// Every member must already be present in this fake's completed item table.
     pub fn item_tag(&mut self, tag: &str, members: &[&str]) -> &mut Self {
         let key: crate::TagKey<crate::ItemKey> = Self::tag_key(tag).typed();
-        let members =
-            Self::tag_members(tag, "item", members, crate::content::registry_keys::item_key);
+        let members = Self::tag_members(
+            tag,
+            "item",
+            members,
+            crate::content::registry_keys::item_key,
+        );
         Self::bind_tag(&mut self.item_tag_members, key, members);
         self
     }
@@ -132,8 +136,12 @@ impl FakeRegistries {
     /// Every member must already be present in this fake's completed block table.
     pub fn block_tag(&mut self, tag: &str, members: &[&str]) -> &mut Self {
         let key: crate::TagKey<crate::BlockKey> = Self::tag_key(tag).typed();
-        let members =
-            Self::tag_members(tag, "block", members, crate::content::registry_keys::block_key);
+        let members = Self::tag_members(
+            tag,
+            "block",
+            members,
+            crate::content::registry_keys::block_key,
+        );
         Self::bind_tag(&mut self.block_tag_members, key, members);
         self
     }
@@ -142,8 +150,12 @@ impl FakeRegistries {
     /// Every member must already be present in this fake's completed fluid table.
     pub fn fluid_tag(&mut self, tag: &str, members: &[&str]) -> &mut Self {
         let key: crate::TagKey<crate::FluidKey> = Self::tag_key(tag).typed();
-        let members =
-            Self::tag_members(tag, "fluid", members, crate::content::registry_keys::fluid_key);
+        let members = Self::tag_members(
+            tag,
+            "fluid",
+            members,
+            crate::content::registry_keys::fluid_key,
+        );
         Self::bind_tag(&mut self.fluid_tag_members, key, members);
         self
     }
@@ -409,10 +421,22 @@ mod tests {
         fake.item_tag("test:empty", &[]);
         fake.item_tag("test:later", &["test:first"]);
 
-        let ordered = fake.key(&identifier("test:ordered")).unwrap().typed::<ItemKey>();
-        let empty = fake.key(&identifier("test:empty")).unwrap().typed::<ItemKey>();
-        let unbound = fake.key(&identifier("test:unbound")).unwrap().typed::<ItemKey>();
-        assert_eq!(fake.items(ordered), TagMembers::Members(vec![second, first]));
+        let ordered = fake
+            .key(&identifier("test:ordered"))
+            .unwrap()
+            .typed::<ItemKey>();
+        let empty = fake
+            .key(&identifier("test:empty"))
+            .unwrap()
+            .typed::<ItemKey>();
+        let unbound = fake
+            .key(&identifier("test:unbound"))
+            .unwrap()
+            .typed::<ItemKey>();
+        assert_eq!(
+            fake.items(ordered),
+            TagMembers::Members(vec![second, first])
+        );
         assert_eq!(fake.items(empty), TagMembers::Members(Vec::new()));
         assert_eq!(fake.is_in_tag(first, ordered), Some(true));
         assert_eq!(fake.is_in_tag(outside, ordered), Some(false));
@@ -465,7 +489,10 @@ mod tests {
         assert_eq!(fake.fluid_in_tag(outside, liquids), Some(false));
         assert_eq!(
             fake.fluid_tags(water),
-            Some(vec![identifier("test:liquids"), identifier("test:water_like")])
+            Some(vec![
+                identifier("test:liquids"),
+                identifier("test:water_like")
+            ])
         );
         assert_eq!(fake.fluids(unbound), TagMembers::Missing);
     }
@@ -498,7 +525,10 @@ mod tests {
             .key(&identifier("test:unbound"))
             .unwrap()
             .typed::<crate::BlockKey>();
-        assert_eq!(fake.blocks(ordered), TagMembers::Members(vec![second, first]));
+        assert_eq!(
+            fake.blocks(ordered),
+            TagMembers::Members(vec![second, first])
+        );
         assert_eq!(fake.block_in_tag(first, ordered), Some(true));
         assert_eq!(fake.block_in_tag(outside, ordered), Some(false));
         assert_eq!(
@@ -513,10 +543,10 @@ mod tests {
         let mut host = crate::testing::FakeHost::new();
         host.resolve_entity_types().unwrap();
         let mut fake = host.registries;
-        let zombie = crate::content::registry_keys::resolved_entity_type_key("minecraft:zombie")
-            .unwrap();
-        let player = crate::content::registry_keys::resolved_entity_type_key("minecraft:player")
-            .unwrap();
+        let zombie =
+            crate::content::registry_keys::resolved_entity_type_key("minecraft:zombie").unwrap();
+        let player =
+            crate::content::registry_keys::resolved_entity_type_key("minecraft:player").unwrap();
         fake.entity_type_tag("test:living", &["minecraft:player", "minecraft:zombie"]);
 
         let living = fake
@@ -527,7 +557,10 @@ mod tests {
             .key(&identifier("test:unbound"))
             .unwrap()
             .typed::<crate::EntityTypeKey>();
-        assert_eq!(fake.entity_types(living), TagMembers::Members(vec![player, zombie]));
+        assert_eq!(
+            fake.entity_types(living),
+            TagMembers::Members(vec![player, zombie])
+        );
         assert_eq!(fake.entity_types(unbound), TagMembers::Missing);
     }
 }
