@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 /// The class of the entity a collision query was made for, as the context captures it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// exhaustive: the classes the game's context separates; a mod matches the ones it knows.
 #[derive(sunrise_mod_api_macros::Wire)]
+#[non_exhaustive]
 pub enum CollisionEntityKind {
     /// An item entity.
     Item,
