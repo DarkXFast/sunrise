@@ -154,7 +154,7 @@ impl EffectsRegistrar for PartRegistrar {
                     reason: "only side = \"both\" packages may declare mob effects".into(),
                 });
             }
-            if self.mob_effects.iter().any(|declared| *declared.id == *id) {
+            if self.mob_effects.iter().any(|declared| declared.id == id) {
                 return Err(DeclarationError::Rejected {
                     id,
                     reason: "duplicate mob effect".into(),
@@ -300,7 +300,7 @@ impl PartRegistrar {
         let mut ids: Vec<_> = self.parts.effects.keys().cloned().collect();
         ids.sort_unstable();
         for id in ids {
-            if self.mob_effects.iter().any(|declared| declared.id == id) {
+            if self.mob_effects.iter().any(|declared| *declared.id == *id) {
                 continue;
             }
             let namespace = id.split_once(':').map_or("", |(namespace, _)| namespace);
