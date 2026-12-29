@@ -58,6 +58,15 @@ fn a_container_keeps_the_components_it_was_placed_with() {
                 assert!(kept(game, lp, 2), "{block} placed");
                 assert!(game.run_command(lp, "clone 2 200 2 2 200 2 4 200 2"));
                 assert!(kept(game, lp, 4), "{block} cloned");
+                assert!(game.run_command(lp, "data remove block 4 200 2 components"));
+                assert!(!kept(game, lp, 4), "{block} removed");
+                let written = format!(
+                    "setblock 4 200 2 {block}{{components:{{\"minecraft:custom_data\":{{b:1}}}}}}"
+                );
+                assert!(game.run_command(lp, &written));
+                assert!(kept(game, lp, 4), "{block} written");
+                assert!(game.run_command(lp, &format!("setblock 4 200 2 {block}{{}}")));
+                assert!(!kept(game, lp, 4), "{block} written without");
                 place(game, lp, &format!("{{id:\"minecraft:{block}\",count:1}}"));
                 assert!(!kept(game, lp, 2), "{block} placed without");
                 assert!(game.run_command(lp, "clone 2 200 2 2 200 2 4 200 2"));
