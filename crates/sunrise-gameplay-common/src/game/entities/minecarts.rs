@@ -462,8 +462,8 @@ impl Minecart {
             total += s.count as f32 / s.max_stack_size(items.get(&s.item)) as f32;
         }
         total /= slots.len().max(1) as f32;
-        // Mth.lerpDiscrete(total, 0, 15), of a ratio a mod's over-full stack keeps to one.
-        (total.min(1.0) * 14.0).floor() as i32 + i32::from(total > 0.0)
+        // Mth.lerpDiscrete(total, 0, 15), which an over-full stack takes past 15.
+        (total * 14.0).floor() as i32 + i32::from(total > 0.0)
     }
 
     /// Snapshot the component codec used for saved output and failure-text admission checks.
@@ -947,6 +947,32 @@ mod tests {
             let expected = mod_api::__private::entity_types::vanilla_key(kind.id());
             assert_eq!(Some(cart_key(kind)), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod cart_signal_tests {
+    use super::*;
+    use sunrise_core::nbt::Tag;
+
+    /// `AbstractContainerMenu.getRedstoneSignalFromContainer` has no upper bound.
+    #[test]
+    fn an_over_full_cart_signals_past_fifteen() {
+        let stack = |count| {
+            let mut stack = ItemStack::new("minecraft:egg", count);
+            stack
+                .data_mut()
+                .set_other("minecraft:max_stack_size", Some(Tag::Int(16)));
+            Some(stack)
+        };
+        let items = Items::empty();
+        let signal = |count| {
+            let slots: [_; 5] = std::array::from_fn(|_| stack(count));
+            Minecart::container_signal(&slots, &items)
+        };
+        assert_eq!(signal(16), 15);
+        assert_eq!(signal(32), 29);
+        assert_eq!(signal(99), 87);
     }
 }
 
