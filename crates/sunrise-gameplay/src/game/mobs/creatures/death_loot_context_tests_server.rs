@@ -429,7 +429,6 @@ fn death_loot_uses_call_scoped_source_and_hand() {
                     for (id, environmental) in [(68, false), (69, true)] {
                         let mut victim = Mob::new(ty.clone(), 0.0);
                         victim.ai.last_hurt_by_player = 100;
-                        game.remember_mob_player_credit(lp, id);
                         victim.last_damage = Some(sunrise_sim::health::CommittedBlow::synthetic(
                             if environmental {
                                 Damage::fall()
@@ -439,6 +438,7 @@ fn death_loot_uses_call_scoped_source_and_hand() {
                             0,
                         ));
                         let (victim, base, synced) = admit_stored(game, lp, id, &ty, victim);
+                        game.remember_mob_player_credit(lp, id);
                         game.mob_die(lp, &victim, &base, synced.read());
                     }
                     let mut killer = Mob::new(ty.clone(), 0.0);
