@@ -404,4 +404,40 @@ fn loot_replace_counts_up_a_vehicles_slot_ids() {
     });
 }
 
+/// `LootCommand.entityReplace` on a mixed selection: a boat without a chest has no slot to set
+/// and stops neither the chest boat before it nor the one after it.
+#[test]
+#[ignore = "daily"]
+fn loot_replace_passes_over_a_boat_without_a_chest() {
+    let mut resources = None;
+    let mut fixture = game_with_player(&mut resources);
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        for (x, vehicle) in [
+            (2, "oak_chest_boat"),
+            (6, "oak_boat"),
+            (10, "bamboo_chest_raft"),
+        ] {
+            run(
+                game,
+                lp,
+                &format!("summon {vehicle} {x}.5 200 2.5 {{NoGravity:1b,Tags:[\"mixed\"]}}"),
+            );
+        }
+        run(game, lp, "scoreboard players set #n seen -1");
+        run(
+            game,
+            lp,
+            "execute store result score #n seen run loot replace entity @e[tag=mixed] container.3 \
+             loot {pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:stone\"}]}]}",
+        );
+        assert_eq!(game.score.board.score("#n", "seen").unwrap().value, 2);
+        assert_eq!(boat(lp, "oak"), [slot(3, "stone", 1)]);
+        assert_eq!(boat(lp, "bamboo"), [slot(3, "stone", 1)]);
+        let mut boats = lp.common.lv.bodies.boats.iter();
+        let (_, plain) = boats.find(|(_, b)| !b.chest).unwrap();
+        assert!(filled(&plain.items).is_empty());
+    });
+}
+
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
