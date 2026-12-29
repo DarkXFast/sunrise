@@ -1215,12 +1215,11 @@ impl ExperienceOrb {
     /// `EntityType.EXPERIENCE_ORB.getDimensions()`: width, height and eye height.
     pub const DIMENSIONS: [f32; 3] = [0.5, 0.5, 0.425];
     pub fn bounds_at(&self, pos: Vec3) -> Aabb {
-        crate::pose::SizeAnswer::sized_box(
-            self.size_answer,
-            Self::DIMENSIONS,
-            pos,
-            Self::box_at(pos),
-        )
+        Self::box_with(self.size_answer, pos)
+    }
+    /// [`Self::bounds_at`] of an orb whose listeners answered `answer`, for code that can't borrow the orb.
+    pub fn box_with(answer: Option<crate::pose::SizeAnswer>, pos: Vec3) -> Aabb {
+        crate::pose::SizeAnswer::sized_box(answer, Self::DIMENSIONS, pos, Self::box_at(pos))
     }
     /// `Entity.unstuckIfPossible`, which `ExperienceOrb`'s constructor runs as
     /// `if (!level.noCollision(box)) unstuckIfPossible(box.getSize())`: the free

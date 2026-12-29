@@ -35,12 +35,14 @@ impl FallingInsideAccess<'_, '_> {
         source: crate::game::entity_server::InsideHurtSource,
     ) {
         let creative = self.game.creative_source_of(&*self.lp, source.causing);
-        // A falling block keeps the compound it was loaded with on itself, not in `persist.raw`.
+        // The store's flag, which loading, `/data` and the mods' `set_invulnerable` all write.
         let flag = self
-            .f
-            .saved
-            .as_ref()
-            .is_some_and(|saved| sunrise_sim::entity_nbt::flag(&saved.1, "Invulnerable"));
+            .lp
+            .common
+            .lv
+            .store
+            .base(self.key)
+            .is_some_and(|base| base.flags.contains(BaseFlags::INVULNERABLE));
         let vanilla = self
             .game
             .refuses_damage_with((flag, 0), damage_type, creative);
@@ -132,6 +134,9 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
         direct: Option<mod_api::EntityRef>,
         causing: Option<mod_api::EntityRef>,
     ) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
         let id = self.id;
         if let Some(source) = self.game.inside_view_hurt_source(
             self.lp,
@@ -536,7 +541,7 @@ impl crate::game::ServerGame<'_> {
             lp,
             (id, "minecraft:falling_block"),
             &moves,
-            sunrise_sim::falling_block::bounds,
+            |p| f.bounds_at(p),
             f.fall_distance,
         );
         let mut access = FallingInsideAccess {

@@ -13,8 +13,12 @@ use sunrise_core::{
     random::{EntityRandom, LegacyRandom, RandomSource as _},
 };
 use sunrise_gameplay_common::game::{
-    boats_common::Boat, chat_common::ChatCommonGameExt1 as _, minecarts::Minecart,
-    native_entity_refs_common::NativeEntityRefsCommonGameExt2 as _,
+    boats_common::Boat,
+    chat_common::ChatCommonGameExt1 as _,
+    minecarts::Minecart,
+    native_entity_refs_common::{
+        NativeEntityRefsCommonGameExt1 as _, NativeEntityRefsCommonGameExt2 as _,
+    },
 };
 use sunrise_sim::store::{base::EntityBase, entity_store::SyncBits, key::EntityKey};
 
@@ -737,6 +741,45 @@ impl mod_api::Hooks for HurtInside {
     }
 }
 
+/// What each `make_stuck_in_block` of the [`StickInside`] part answered.
+static STICK_INSIDE: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+
+/// A part on the water cauldron whose callback makes the entity stuck, first with a multiplier that isn't finite.
+struct StickInside;
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockPart for StickInside {
+    fn entity_inside(
+        &self,
+        _: &mut dyn mod_api::LevelRandomHost,
+        event: &mut mod_api::EntityInsideEvent<'_>,
+    ) {
+        event.run_before(mod_api::InsideEffect::Extinguish, |view| {
+            for multiplier in [[f64::NAN, 0.5, 0.5], [0.25, 0.5, 0.75]] {
+                let stuck = view.make_stuck_in_block(multiplier);
+                STICK_INSIDE.lock().unwrap().push(stuck);
+            }
+        });
+    }
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for StickInside {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        let key = r.block_key("minecraft:water_cauldron");
+        r.block_part(key, StickInside);
+    }
+}
+
+/// An `entity_size` answer that widens an entity of the size `vanilla` to three blocks.
+fn three_wide(vanilla: [f32; 3]) -> Option<sunrise_sim::pose::SizeAnswer> {
+    Some(sunrise_sim::pose::SizeAnswer {
+        pose: mod_api::Pose::Standing,
+        vanilla,
+        size: Some([3.0, vanilla[1], vanilla[2]]),
+    })
+}
+
 /// The effects one walk of a half-block cube over `moves` queues, as its `applyAndClear` runs them, in order.
 fn walk_log(
     game: &mut ServerGame<'_>,
@@ -908,6 +951,9 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "falling_block_killed_by_a_hook_as_it_lands",
             "falling_block_and_minecart_killed_by_a_hook_between_two_cauldrons",
             "falling_block_killed_by_a_hook_before_its_portal",
+            "falling_block_made_invulnerable_by_a_mod",
+            "orb_stuck_by_a_part_callback",
+            "resized_orb_and_falling_block_beside_the_cauldron",
         ],
     ) {
         return;
@@ -1779,6 +1825,78 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                     let lowered = "minecraft:water_cauldron[level=2]".to_owned();
                     assert_eq!(travelled, [(1, 1, lowered.clone()), (0, 0, lowered)]);
                 }
+                // A mod's `set_invulnerable` writes only the store's flag: it decides over the `Invulnerable` the block was loaded with, both ways.
+                "falling_block_made_invulnerable_by_a_mod" => {
+                    for (loaded, set) in [("0b", true), ("1b", false)] {
+                        let nbt = format!(
+                            r#"{{BlockState:{{Name:"minecraft:sand"}},Time:1,NoGravity:1b,Invulnerable:{loaded}}}"#
+                        );
+                        summon(game, lp, "minecraft:falling_block", 64.5, &nbt);
+                        let id = base_of(lp, falling(lp)[0]).id.get();
+                        let block = game.entity(lp, id).unwrap();
+                        assert!(game.entity_set_invulnerable(lp, block, set));
+                        entity_walk(game, lp);
+                        assert_eq!(falling_state(lp), (300, !set));
+                        kill_all(game, lp, "minecraft:falling_block");
+                    }
+                }
+                // `Entity.makeStuckInBlock` from a part's callback: the multiplier waits for the orb's next move, and its fall starts over.
+                "orb_stuck_by_a_part_callback" => {
+                    replace_cauldron(game, lp, "minecraft:water_cauldron[level=3]");
+                    let nbt = "{Value:1,NoGravity:1b,fall_distance:2.0d}";
+                    summon(game, lp, "minecraft:experience_orb", 64.25, nbt);
+                    STICK_INSIDE.lock().unwrap().clear();
+                    in_level(game, lp, entity_walk);
+                    assert_eq!(*STICK_INSIDE.lock().unwrap(), [false, true]);
+                    let key = orbs(lp)[0];
+                    let orb = lp.common.lv.bodies.orbs.get(key).unwrap();
+                    assert_eq!(orb.stuck, Vec3::new(0.25, 0.5, 0.75));
+                    assert_eq!(base_of(lp, key).fall_distance, 0.0);
+                }
+                // The walk takes the box an `entity_size` listener answered: three blocks wide, each reaches the lava from the next block, and the orb a tripwire there.
+                "resized_orb_and_falling_block_beside_the_cauldron" => {
+                    let [x, y, z] = CAULDRON;
+                    let beside = |y| [f64::from(x) + 1.55, y, f64::from(z) + 0.5];
+                    let orb = "{Value:1,NoGravity:1b}";
+                    let sand = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
+                    for wide in [false, true] {
+                        let fire = if wide { 300 } else { 0 };
+                        // The cauldron pushes the wide orb out, so the tripwire gets one of its own.
+                        for (block, height) in [
+                            ("minecraft:lava_cauldron", 64.3),
+                            ("minecraft:tripwire", 64.05),
+                        ] {
+                            reset_block(game, lp, [x, y, z], block);
+                            let idle = lp.common.lv.world.block(x, y, z);
+                            game.summon_with_nbt(lp, "minecraft:experience_orb", beside(height), orb)
+                                .unwrap()
+                                .expect("summon the orb");
+                            let key = orbs(lp)[0];
+                            let body = lp.common.lv.bodies.orbs.get_mut(key).unwrap();
+                            body.size_answer =
+                                three_wide(sunrise_sim::entities::ExperienceOrb::DIMENSIONS)
+                                    .filter(|_| wide);
+                            entity_walk(game, lp);
+                            if block == "minecraft:tripwire" {
+                                let pressed = lp.common.lv.world.block(x, y, z) != idle;
+                                assert_eq!(pressed, wide, "tripwire");
+                            } else {
+                                assert_eq!(orb_state(lp).1, fire, "orb, wide {wide}");
+                            }
+                            kill_all(game, lp, "minecraft:experience_orb");
+                        }
+                        reset_block(game, lp, [x, y, z], "minecraft:lava_cauldron");
+                        game.summon_with_nbt(lp, "minecraft:falling_block", beside(64.4), sand)
+                            .unwrap()
+                            .expect("summon the falling block");
+                        let key = falling(lp)[0];
+                        let body = lp.common.lv.bodies.falling.get_mut(key).unwrap();
+                        body.size_answer = three_wide([0.98, 0.98, 0.833_000_06]).filter(|_| wide);
+                        entity_walk(game, lp);
+                        assert_eq!(falling_state(lp).0, fire, "falling block, wide {wide}");
+                        kill_all(game, lp, "minecraft:falling_block");
+                    }
+                }
                 case => panic!("unknown case {case:?}"),
             })
         })
@@ -1848,6 +1966,17 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
     } else if case == "orb_falling_block_boat_and_minecart_hurt_by_a_part_callback" {
         let mods: mod_api::Mods =
             vec![mod_api::ModEntry::new("hurt_inside", Box::new(HurtInside))].into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+            sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
+            run();
+        });
+    } else if case == "orb_stuck_by_a_part_callback" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "stick_inside",
+            Box::new(StickInside),
+        )]
+        .into();
         mod_platform::testing::with_mods(mods.clone(), || {
             sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
             sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();

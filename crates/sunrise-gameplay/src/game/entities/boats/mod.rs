@@ -822,18 +822,18 @@ impl crate::game::ServerGame<'_> {
             if !crate::game::entity_server::inside_live(lp, key) {
                 return true;
             }
-            let Some((_, b)) = boat_row(lp, key) else {
+            let Some((base, b)) = boat_row(lp, key) else {
                 return true;
             };
+            let (before, was_freezing) = (base.fire_ticks, b.ticks_frozen > 0);
             let cells = self.awaiting_blocks_along(lp, movement, |p| b.bounds_at(p));
             let _ = self.press_blocks_inside(lp, cells);
             if !crate::game::entity_server::inside_live(lp, key) {
                 return true;
             }
-            let Some((base, b)) = boat_row(lp, key) else {
+            let Some((_, b)) = boat_row(lp, key) else {
                 return true;
             };
-            let (before, was_freezing) = (base.fire_ticks, b.ticks_frozen > 0);
             let (answer, fall_distance) = (b.size_answer(), b.fall_distance);
             let mut effects = self.block_effects_walk(
                 lp,

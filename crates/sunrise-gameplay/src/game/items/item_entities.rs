@@ -877,21 +877,16 @@ impl crate::game::ServerGame<'_> {
             wanted: recorded.then_some(wanted),
         }];
         let (previous_fire, fall_distance) = (base.fire_ticks, base.fall_distance);
+        let answer = orb.size_answer;
+        let bounds_at = |p| sunrise_sim::entities::ExperienceOrb::box_with(answer, p);
         // The plates and tripwires on the way, pressed while the walk goes on and so before `applyAndClear`.
-        let cells =
-            self.awaiting_blocks_along(lp, &moves, sunrise_sim::entities::ExperienceOrb::box_at);
+        let cells = self.awaiting_blocks_along(lp, &moves, bounds_at);
         self.press_blocks_inside(lp, cells)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         if !crate::game::entity_server::inside_live(lp, key) {
             return Ok(false);
         }
-        let mut effects = self.block_effects_walk(
-            lp,
-            (id, ORB),
-            &moves,
-            sunrise_sim::entities::ExperienceOrb::box_at,
-            fall_distance,
-        );
+        let mut effects = self.block_effects_walk(lp, (id, ORB), &moves, bounds_at, fall_distance);
         let mut access = OrbInsideAccess {
             game: self,
             lp: &mut *lp,
@@ -905,9 +900,7 @@ impl crate::game::ServerGame<'_> {
             return Ok(discarded);
         };
         let (at, fire) = (base.position(), base.fire_ticks);
-        let top = sunrise_sim::entities::ExperienceOrb::box_at(at)
-            .max_position()
-            .y;
+        let top = bounds_at(at).max_position().y;
         let fire = if fire > 0 && self.in_rain(lp, at, top) {
             0
         } else {
@@ -2009,8 +2002,9 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
         self.base().map_or([0.0; 3], |b| b.position().components())
     }
     fn bounding_box(&self) -> [[f64; 3]; 2] {
-        self.base().map_or([[0.0; 3]; 2], |b| {
-            let bounds = sunrise_sim::entities::ExperienceOrb::box_at(b.position());
+        let orb = self.lp.common.lv.bodies.orbs.get(self.key);
+        self.base().zip(orb).map_or([[0.0; 3]; 2], |(b, orb)| {
+            let bounds = orb.bounds_at(b.position());
             [
                 bounds.min_position().components(),
                 bounds.max_position().components(),
@@ -2043,9 +2037,16 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
     fn set_delta_movement(&mut self, [x, y, z]: [f64; 3]) -> bool {
         [x, y, z].iter().all(|v| v.is_finite()) && self.set_velocity(Vec3::new(x, y, z))
     }
-    /// Sunrise keeps no `stuckSpeedMultiplier` for an orb.
-    fn make_stuck_in_block(&mut self, _: [f64; 3]) -> bool {
-        false
+    fn make_stuck_in_block(&mut self, [x, y, z]: [f64; 3]) -> bool {
+        if ![x, y, z].iter().all(|v| v.is_finite()) || self.base().is_none() {
+            return false;
+        }
+        let Some(orb) = self.lp.common.lv.bodies.orbs.get_mut(self.key) else {
+            return false;
+        };
+        orb.stuck = Vec3::new(x, y, z);
+        self.reset_fall_distance();
+        true
     }
     fn reset_fall_distance(&mut self) {
         if self.base().is_none() {

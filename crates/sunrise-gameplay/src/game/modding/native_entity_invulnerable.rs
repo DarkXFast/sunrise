@@ -224,7 +224,7 @@ impl crate::game::ServerGame<'_> {
             creative_source,
         )
     }
-    /// [`Self::saved_refuses_damage`] over a saved `Invulnerable` flag and `invulnerable_time` window read elsewhere, such as from a falling block's own loaded compound.
+    /// [`Self::saved_refuses_damage`] over a saved `Invulnerable` flag and `invulnerable_time` window read elsewhere, such as a falling block's flag in the store.
     pub(in crate::game) fn refuses_damage_with(
         &self,
         (flag, window): (bool, i32),
