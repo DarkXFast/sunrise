@@ -4953,11 +4953,13 @@ mod tests {
                             .map(|(mob_key, _)| mob_key)
                             .expect("the configured spawner mob joined");
                         let id = lp.common.lv.store.base(spawned).unwrap().id.get();
-                        let expected_owned: Vec<String> =
+                        let mut expected_owned: Vec<String> =
                             expected.iter().map(|s| (*s).to_owned()).collect();
+                        expected_owned.sort_unstable();
+                        let mut live_tags = game.tags_of(lp, Target::Mob(id));
+                        live_tags.sort_unstable();
                         assert_eq!(
-                            game.tags_of(lp, Target::Mob(id)),
-                            expected_owned,
+                            live_tags, expected_owned,
                             "live tags should match expected (trial={is_trial})"
                         );
                         discard_added(game, lp, &before);
