@@ -160,6 +160,7 @@ pub fn from_network(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> ItemStack
             effect_mapping,
             admitted,
             effects.refused,
+            sunrise_protocol::item::persistent::component_id,
         );
     }
     out
@@ -1873,6 +1874,93 @@ mod tests {
             Some(Tag::Compound(Default::default())),
         );
         assert!(stack.consumable(None).is_none());
+    }
+
+    /// `PatchedDataComponentMap.fromPatch` drops what the item already says, and nothing else.
+    #[test]
+    fn a_settled_network_stack_keeps_the_rest_of_its_patch() {
+        use sunrise_core::vanilla_bytes::Writer;
+        use sunrise_protocol::item::{Slot, WirePatch};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("data/minecraft/loot_table")).unwrap();
+        std::fs::write(
+            root.path().join("items.json"),
+            r#"{"minecraft:diamond_sword":{"minecraft:max_stack_size":1}}"#,
+        )
+        .unwrap();
+        let defaults = sunrise_world::item_defaults::read(root.path()).unwrap();
+        let items = crate::items::Items::catalog(
+            root.path(),
+            &sunrise_world::loot::PackOverlay::NONE,
+            &defaults,
+        )
+        .unwrap();
+        let builtin = Builtin {
+            registries: [
+                (
+                    "minecraft:data_component_type".into(),
+                    Ids::from_names(component::NAMES.iter().map(|n| (*n).to_owned()).collect()),
+                ),
+                (
+                    "minecraft:item".into(),
+                    Ids::from_names(vec!["minecraft:diamond_sword".into()]),
+                ),
+            ]
+            .into(),
+        };
+        let received = |real: Vec<(i32, Component)>| {
+            let mut sent = Stack::new(0, 1);
+            sent.added = real;
+            sent.added
+                .insert(0, (component::MAX_STACK_SIZE, Component::Int(1)));
+            sent.removed.push(component::FOOD);
+            let mut writer = Writer::new();
+            Slot::write(&Some(sent), &mut writer);
+            let read = Slot::read(&mut Reader::new(&writer.data)).unwrap().unwrap();
+            from_network(&read, &builtin, &Dynamic::default())
+        };
+        let mut consumable = Writer::new();
+        consumable.f32(2.0);
+        consumable.varint(2); // Drink
+        consumable.varint(0); // Direct sound
+        consumable.string("minecraft:custom_drink");
+        consumable.bool(false); // No fixed sound range
+        consumable.bool(true); // Particles
+        consumable.varint(0); // No effects
+        let mut blocks = Writer::new();
+        blocks.f32(0.25); // Delay
+        blocks.f32(1.0); // Disable cooldown scale
+        blocks.varint(0); // No damage reductions
+        (0..3).for_each(|_| blocks.f32(1.0)); // Item damage
+        (0..3).for_each(|_| blocks.bool(false)); // No bypass tag or sounds
+        let uses = vec![
+            (component::CONSUMABLE, Component::Raw(consumable.data)),
+            (component::BLOCKS_ATTACKS, Component::Raw(blocks.data)),
+        ];
+
+        let mut sword = received(uses);
+        assert_eq!(patched_use(&sword), (Some(40), true));
+        sword.settle(&items);
+        assert!(
+            sword
+                .data()
+                .unwrap()
+                .other("minecraft:max_stack_size")
+                .is_none()
+        );
+        assert_eq!(patched_use(&sword), (Some(40), true));
+        // The stack is still what the server sent, so its bytes go back without the dropped entries.
+        let (added, removed) = WirePatch::decode(&sword.wire_patch().unwrap()).unwrap();
+        let kinds: Vec<i32> = added.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, [component::CONSUMABLE, component::BLOCKS_ATTACKS]);
+        assert!(removed.is_empty());
+
+        let mut plain = received(Vec::new());
+        plain.settle(&items);
+        let new = ItemStack::new("minecraft:diamond_sword", 1);
+        assert!(plain.extra.is_none(), "{plain:?}");
+        assert!(plain.same_item_same_components(&new));
+        assert_eq!(plain.merge_kind(), new.merge_kind());
     }
 
     /// A server's component patch adding or removing consumable.
