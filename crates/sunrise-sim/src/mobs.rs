@@ -69,7 +69,8 @@ pub use mob_state::{MobFluids, MobGround};
 mod push;
 mod type_attributes;
 pub use neutral_anger::{
-    adopt_anger_end, anger_left, persistent_anger, resume_anger, settle_anger_end,
+    adopt_anger_end, anger_left, loaded_anger_target, name_loaded_target, persistent_anger,
+    resume_anger, settle_anger_end,
 };
 mod hit_attempt;
 mod knockback;

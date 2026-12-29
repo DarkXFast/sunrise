@@ -49,9 +49,8 @@ pub fn resume_anger(m: &mut Mob, base: &EntityBase, game_time: i64) {
 /// while the mob is not ticked. So the end stays as it is while the countdown
 /// is what the end time says (`anger_left`), or the countdown has not changed
 /// since the end was last read or written (`anger_stamp`: the mob has not
-/// ticked, or does not count its anger down: NoAI but for an iron golem, an
-/// enderman). Only a
-/// countdown the gameplay set otherwise moves the end to `game_time` plus it,
+/// ticked, or does not count its anger down: a zombified piglin without AI, an
+/// enderman). Only a countdown the gameplay set otherwise moves the end to `game_time` plus it,
 /// or to -1 for anger the gameplay stopped.
 pub fn settle_anger_end(
     m: &mut Mob,
@@ -63,7 +62,7 @@ pub fn settle_anger_end(
     let untouched = m.extra.anger_stamp.is_some_and(|(stamped, age)| {
         stamped == anger
             && (age == base.tick_count
-                || synced.no_ai() && m.species() != Species::IronGolem
+                || synced.no_ai() && m.species() == Species::ZombifiedPiglin
                 || m.species() == Species::Enderman)
     });
     if anger != anger_left(m.extra.anger_end, game_time) && !untouched {
@@ -81,6 +80,24 @@ pub fn settle_anger_end(
 pub fn init(m: &mut Mob) {
     if m.species() == Species::Wolf {
         m.extra.anger_end = -1;
+    }
+}
+/// Whom the anger in `tag` is at, for a neutral mob: `readPersistentAngerSaveData` makes it the
+/// target again. `None` for any other mob.
+pub fn loaded_anger_target(m: &Mob, tag: &sunrise_core::nbt::Tag) -> Option<Option<[i32; 4]>> {
+    (persistent_anger(m.species()) || m.species() == Species::Bee)
+        .then(|| crate::save::uuid_from_tag(tag.get("angry_at")))
+}
+/// Names the mob a loaded anger is at (`EntityReference`), once the level has it: until then it is
+/// `Who::Mob(0)`.
+pub fn name_loaded_target(m: &mut Mob, id: u32) {
+    let angry_at = if m.species() == Species::Bee {
+        super::bee::angry_at_mut(m)
+    } else {
+        &mut m.extra.angry_at
+    };
+    if *angry_at == Some(super::Who::Mob(0)) {
+        *angry_at = Some(super::Who::Mob(id));
     }
 }
 /// `NeutralMob.stopBeingAngry`'s anger: no countdown, end time -1.
@@ -217,11 +234,16 @@ mod tests {
         assert_eq!(g.extra.anger, 2_000 - 150);
         assert_eq!(settle_anger_end(&mut g, &g_base, gs.read(), 150), 2_000);
     }
-    /// A mob whose AI is off (or an enderman, which has no countdown of its
+    /// A zombified piglin whose AI is off (or an enderman, which has no countdown of its
     /// own) ages without counting down: its end time stays.
     #[test]
     fn a_mob_that_does_not_count_down_keeps_its_end_time() {
-        let (mut m, mut base) = loaded(Species::Wolf, "minecraft:wolf", 999_999, 100);
+        let (mut m, mut base) = loaded(
+            Species::ZombifiedPiglin,
+            "minecraft:zombified_piglin",
+            999_999,
+            100,
+        );
         let mut ms = slots(&m);
         ms.set_no_ai(true);
         base.tick_count += 3;
