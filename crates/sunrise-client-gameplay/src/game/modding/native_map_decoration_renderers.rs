@@ -36,8 +36,8 @@ impl RegisteredMapDecorationRenderer {
 
 #[derive(Default)]
 struct RendererTable {
-    by_type: BTreeMap<String, RegisteredMapDecorationRenderer>,
-    by_sprite: BTreeMap<&'static str, (String, RegisteredMapDecorationRenderer)>,
+    by_type: BTreeMap<String, RegisteredMapDecorationRenderer>, // LOOKUP
+    by_sprite: BTreeMap<&'static str, (String, RegisteredMapDecorationRenderer)>, // LOOKUP
 }
 
 impl RendererTable {
@@ -55,9 +55,10 @@ std::thread_local! {
 }
 
 fn build_table(
-    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>,
+    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>, // LOOKUP
 ) -> RendererTable {
     let mut table = RendererTable::default();
+    // ORDER-FREE: sorted keys, collected into the lookup tables
     for (raw_id, (owner, renderer)) in renderers {
         let Ok(canonical) = Identifier::parse(&raw_id) else {
             log::warn!(
@@ -85,7 +86,7 @@ fn build_table(
 
 /// Freeze the mods' map decoration renderer registrations once at startup.
 pub(in crate::game) fn register(
-    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>,
+    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>, // LOOKUP
 ) -> bool {
     REGISTERED.set(build_table(renderers)).is_ok()
 }
@@ -147,7 +148,7 @@ fn renderer_for_sprite(sprite: &str) -> Option<(String, RegisteredMapDecorationR
 /// Run `f` with a thread-local map decoration renderer table installed for testing.
 #[cfg(test)]
 pub(crate) fn with_test_renderers<R>(
-    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>,
+    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn MapDecorationRenderer>)>, // LOOKUP
     f: impl FnOnce() -> R,
 ) -> R {
     let table = build_table(renderers);
