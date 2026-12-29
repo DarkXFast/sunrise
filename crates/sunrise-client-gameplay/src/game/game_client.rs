@@ -5169,7 +5169,10 @@ impl crate::game::ClientGame<'_> {
         };
         let mut sky = environment.sample_with_clock(
             &sunrise_level::environment::Sample {
-                level: Some(lp.common.lv.dim().id()),
+                // Only the overworld skybox draws the sun, moon and stars.
+                level: self
+                    .overworld_skybox(lp)
+                    .then(|| lp.common.lv.dim().id()),
                 day_time: self.common.day_time(&lp.common.lv),
                 rain,
                 thunder,

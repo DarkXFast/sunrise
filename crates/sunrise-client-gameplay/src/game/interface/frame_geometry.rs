@@ -671,7 +671,6 @@ const DESTROY_STAGES_OIT: [&str; 10] = [
     "block/destroy_oit_stage_9",
 ];
 
-/// The sky's frame for a body at `angle`: rotated Y -90, then X by the angle.
 #[derive(Default)]
 struct MissingCelestialWarnings {
     generation: Option<u64>,
@@ -721,6 +720,7 @@ fn warn_missing_celestial_sprites(
     }
 }
 
+/// The sky's frame for a body at `angle`: rotated Y -90, then X by the angle.
 fn celestial_frame(angle: f32) -> glam::Mat4 {
     glam::Mat4::from_rotation_y(-90.0f32 * sunrise_core::geometry::trig::DEG_TO_RAD)
         * glam::Mat4::from_rotation_x(angle * sunrise_core::geometry::trig::DEG_TO_RAD)
