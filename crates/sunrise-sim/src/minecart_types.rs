@@ -124,19 +124,35 @@ pub fn minecart_type_by_key(key: EntityTypeKey) -> Option<&'static MinecartType>
 static TEMPLATE_SPECS: OnceLock<Vec<Option<&'static KindSpec>>> = OnceLock::new();
 
 /// Looks up every mod type's template once, when the entity registry is resolved and the mods' types are registered.
-pub fn bind_template_specs(key: impl Fn(&str) -> Option<EntityTypeKey>) {
+/// Refuses a type whose template cannot be bound: it would behave as one declared without a template.
+pub fn bind_template_specs(key: impl Fn(&str) -> Option<EntityTypeKey>) -> Result<(), Vec<String>> {
     let mut specs = Vec::new();
-    for &(id, _) in crate::lan::track::templates() {
-        if let Some(key) = key(id)
-            && let Some(index) = (u32::from(&key) as usize).checked_sub(KINDS.len())
-        {
-            if specs.len() <= index {
-                specs.resize(index + 1, None);
-            }
-            specs[index] = find_template_spec(key);
+    let mut errors = Vec::new();
+    for &(id, template) in crate::lan::track::templates() {
+        let mut refuse =
+            |why| errors.push(format!("entity type {id} (template {template}): {why}"));
+        let Some(key) = key(id) else {
+            refuse("it has no entity registry slot");
+            continue;
+        };
+        let Some(index) = (u32::from(&key) as usize).checked_sub(KINDS.len()) else {
+            refuse("its entity registry slot is a vanilla type's");
+            continue;
+        };
+        let Some(spec) = find_template_spec(key) else {
+            refuse("the template has no vanilla entity layout");
+            continue;
+        };
+        if specs.len() <= index {
+            specs.resize(index + 1, None);
         }
+        specs[index] = Some(spec);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
     }
     let _ = TEMPLATE_SPECS.set(specs);
+    Ok(())
 }
 
 /// The generated spec of the vanilla type a mod's `kind` copies.
@@ -169,4 +185,26 @@ fn find_template_spec(kind: EntityTypeKey) -> Option<&'static KindSpec> {
 #[inline]
 pub fn behavior_spec(kind: EntityTypeKey) -> Option<&'static KindSpec> {
     kind_spec(kind).or_else(|| template_spec(kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_template_that_cannot_bind_names_its_entity_and_template() {
+        crate::projectiles::register_test_types();
+        let errors = bind_template_specs(|_| None).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("ruby:hound") && error.contains("minecraft:wolf")),
+            "{errors:?}"
+        );
+        let errors = bind_template_specs(|_| Some(vt::MARKER)).unwrap_err();
+        assert!(
+            errors.iter().all(|error| error.contains("vanilla type's")),
+            "{errors:?}"
+        );
+    }
 }

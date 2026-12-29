@@ -642,12 +642,12 @@ public final class LocatorBarClient {
             position = new PositionMoveRotation(new Vec3(start.x, y, z), Vec3.ZERO, at.yRot(), at.xRot());
         }
 
-        /** An entity this player was sent: its type, each slot it was given and its events since they were recorded. */
+        /** An entity this player was sent: its type, each slot it was given and its events, in order, since they were recorded. */
         private static final class Mob {
             String type;
             final Map<Integer, String> slots = new java.util.TreeMap<>();
             final Map<Integer, Object> values = new java.util.HashMap<>();
-            final java.util.Set<Integer> events = new java.util.TreeSet<>();
+            final List<Integer> events = new ArrayList<>();
         }
 
         private final Map<Integer, Mob> mobs = new java.util.TreeMap<>();

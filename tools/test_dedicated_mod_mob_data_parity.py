@@ -10,11 +10,14 @@ both kinds, has them sit and stand, dyes collars; the console makes them young a
 Carol joins at the end and gets everything at once. After each step every slot each player was given for every mob is
 compared exactly, value and wire type, with the entity events since the step before.
 """
+import contextlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +129,29 @@ SCRIPT = [
     ('late', [], ['join Carol', 'fly Carol on', 'cmd Carol tp @s -6.5 -55 30.5']),
 ]
 STEP_TICKS = 60
+ACK_SECONDS = 180
+TAME_FAILED = '6'
+
+
+@contextlib.contextmanager
+def answers(client, step):
+    """The client's answers read in this block arrive within ACK_SECONDS: past them it is killed, which ends the read."""
+    late = threading.Event()
+
+    def stop():
+        late.set()
+        client.kill()
+
+    timer = threading.Timer(ACK_SECONDS, stop)
+    timer.start()
+    try:
+        yield
+    except AssertionError as error:
+        if late.is_set():
+            raise AssertionError(f'{step}: the client did not answer in {ACK_SECONDS} s (see {client.log.name})') from error
+        raise
+    finally:
+        timer.cancel()
 
 
 def content_mod(directory):
@@ -159,18 +185,21 @@ def play(label, server_command, client_command, build, world):
                     for command in console:
                         server.console(command)
                     for action in actions:
-                        client.tell(action)
                         verb, *rest = action.split()
+                        if verb == 'sync':
+                            with answers(client, step):
+                                client.sync(rest)
+                            continue
+                        client.tell(action)
                         if verb == 'join':
                             server.wait_for(rf'{rest[0]} joined the game', timeout=120)
                             joined.append(rest[0])
-                        elif verb == 'sync':
-                            while client.process.stdout.readline() not in (f'synced {rest[0]}\n', ''):
-                                pass
-                    client.wait(server, joined, STEP_TICKS)
+                    with answers(client, step):
+                        client.wait(server, joined, STEP_TICKS)
                     for name in joined:
                         client.tell(f'mob-data {name}')
-                    client.sync(joined)
+                    with answers(client, step):
+                        client.sync(joined)
                 client.end()
             finally:
                 client.kill()
@@ -180,8 +209,8 @@ def play(label, server_command, client_command, build, world):
 
 
 def shown(lines):
-    """The sixteen mobs' rows, and any error. How many tries a mob takes to be tamed is random, and so whether one fails
-    (event 6). A parrot looks for places to fly to: its own random steps turn its gravity
+    """The sixteen mobs' rows, and any error. How many tries a mob takes to be tamed is random, and so how many fail
+    (event 6): those are left out of a tameable mob's events, the others keep their order and number. A parrot looks for places to fly to: its own random steps turn its gravity
     (slot 5) off and on. Whether a wolf begs (slot 20) before it is tamed hangs on those tries. Sunrise sends no villager's `DATA_VILLAGER_DATA_FINALIZED` (slot 20) yet, the game's own
     included."""
     random_or_missing = {f'{ns}:{name}': slot for ns in (NAMESPACE, 'minecraft')
@@ -192,7 +221,10 @@ def shown(lines):
         if ' mob ' in line and words[3] in KINDS:
             skipped = random_or_missing.get(words[3])
             row = ' '.join(w for w in words if skipped is None or not w.startswith(skipped))
-            out.append(row.replace('events=[6, ', 'events=['))
+            if words[3] in TAMED:
+                row = re.sub(r'(?<=events=\[)[^]]*', lambda events: ', '.join(
+                    event for event in events[0].split(', ') if event != TAME_FAILED), row)
+            out.append(row)
         elif ' mob ' not in line and (' error ' in f' {line} ' or 'disconnected' in line):
             out.append(line)
     return out

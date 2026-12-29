@@ -159,7 +159,8 @@ mod tests {
         // Bound to the resolved registry, each type answers the same.
         let found = |id| behavior_spec(key(id)).map(|spec| spec.id);
         let before = ["ruby:hound", "ruby:bolt", "ruby:orphan"].map(found);
-        crate::minecart_types::bind_template_specs(mod_api::__private::resolved_entity_type_key);
+        crate::minecart_types::bind_template_specs(mod_api::__private::resolved_entity_type_key)
+            .unwrap();
         assert_eq!(
             before,
             ["ruby:hound", "ruby:bolt", "ruby:orphan"].map(found)
