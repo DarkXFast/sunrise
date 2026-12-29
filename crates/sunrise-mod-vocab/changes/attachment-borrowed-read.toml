@@ -2,7 +2,7 @@ ids = [
     "handle:AttachmentKey::read",
     "method:prelude::ModStateHost::attachments_read",
     "type:AttachmentError.NeedsMutableHost",
-    "type:AttachmentStoreRead",
+    "trait:AttachmentStoreRead",
     "method:AttachmentStoreRead::attachments",
     "method:AttachmentStoreRead::decode_context",
 ]
