@@ -9052,6 +9052,9 @@ impl crate::game::ServerGame<'_> {
         }
         let query = TargetQuery::for_projectile(pid, &p, mob_shot || pvp);
         let mut scratch = std::mem::take(&mut self.common.creatures.arrow_hit_scratch);
+        // `Entity.lavaHurt` draws in the base tick, before the bullet's own flight draws.
+        let mut lava_random =
+            matches!(p.kind, ProjectileKind::ShulkerBullet { .. }).then(|| random.clone());
         let (keep, hit, bubble_tops) = {
             let view = crate::game::server_side::ServerAtRef {
                 g: &*self,
@@ -9238,8 +9241,15 @@ impl crate::game::ServerGame<'_> {
             );
             self.remove_projectile_row(lp, key);
             self.post_game_event(lp, "minecraft:entity_damage", at, ctx);
-            if is_lava && !silent {
-                self.lava_hurt_sound(lp, at);
+            if let Some(own) = lava_random.as_mut().filter(|_| is_lava && !silent) {
+                let pitch = crate::game::boats::lava_hurt_pitch(own);
+                self.server_play_sound_on(
+                    SoundSource::Hostile.index(),
+                    "minecraft:entity.generic.burn",
+                    at,
+                    0.4,
+                    pitch,
+                );
             }
             return Ok(());
         }
