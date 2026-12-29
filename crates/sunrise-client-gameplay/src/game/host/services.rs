@@ -12,7 +12,9 @@ macro_rules! impl_client_session {
             fn client_server(&self) -> Option<ClientServer<'_>> {
                 CallbackOwner::call_host(|| self.g.native_client_server())
             }
-            fn client_last_disconnect(&self) -> Option<ClientDisconnect> {
+            fn client_last_disconnect(
+                &self,
+            ) -> Result<Option<ClientDisconnect>, ClientSessionReadError> {
                 CallbackOwner::call_host(|| self.g.native_client_last_disconnect())
             }
             fn client_reconnect(&self) -> bool {

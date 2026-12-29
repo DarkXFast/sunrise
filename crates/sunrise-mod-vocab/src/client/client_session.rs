@@ -55,9 +55,7 @@ pub struct ClientServer<'a> {
 #[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
 pub enum ClientDisconnectKind {
-    /// The player left: quit to the title screen or disconnected on purpose.
-    UserQuit,
-    /// The server refused the player: kick, ban, whitelist, version, or login refusal.
+    /// The player was refused: kick, ban, whitelist, version, login, account, or address refusal.
     Kicked,
     /// The server closed, restarted, was full, or asked for a later retry.
     ServerClosed,

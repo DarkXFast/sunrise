@@ -42,18 +42,21 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// The disconnect bound to the active Disconnected screen, if that screen still shows.
+    /// A reason the API cannot carry is returned as an error, never as plain words.
     pub(in crate::game) fn native_client_last_disconnect(
         &self,
-    ) -> Option<mod_api::ClientDisconnect> {
-        let owner = self.bound_disconnect()?;
-        Some(mod_api::ClientDisconnect::new(
-            mod_api::Text::literal(owner.screen_reason.plain()),
+    ) -> Result<Option<mod_api::ClientDisconnect>, ClientSessionReadError> {
+        let Some(owner) = self.bound_disconnect() else {
+            return Ok(None);
+        };
+        Ok(Some(mod_api::ClientDisconnect::new(
+            owner.screen_reason.try_into_api()?,
             owner
                 .server
                 .as_ref()
                 .map(|server| sunrise_client_lib::net::shown_address(&server.address)),
             owner.kind,
-        ))
+        )))
     }
 
     /// The owner only while its exact Disconnected screen is the active screen.

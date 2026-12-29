@@ -678,6 +678,23 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
+/// Lowercase phrases of a plain reason that is never retried, as in `sunrise-reconnect`'s rules.
+const REFUSED_PHRASES: [&str; 13] = [
+    "kick",
+    "ban",
+    "white-list",
+    "whitelist",
+    "incompatible",
+    "outdated",
+    "another location",
+    "online mode",
+    "microsoft account",
+    "invalid server address",
+    "invalid session",
+    "multiplayer is disabled",
+    "failed to verify username",
+];
+
 /// Why a connection ended, aligned with the retry policy classification.
 fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDisconnectKind {
     use mod_api::ClientDisconnectKind as Kind;
@@ -719,17 +736,7 @@ fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDi
     match by {
         By::Connection => {
             let reason = reason.to_lowercase();
-            if [
-                "kick",
-                "ban",
-                "white-list",
-                "whitelist",
-                "incompatible",
-                "outdated",
-            ]
-            .iter()
-            .any(|word| reason.contains(word))
-            {
+            if REFUSED_PHRASES.iter().any(|word| reason.contains(word)) {
                 Kind::Kicked
             } else {
                 Kind::NetworkError
@@ -737,18 +744,7 @@ fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDi
         }
         By::Server => {
             let reason = reason.to_lowercase();
-            if [
-                "kick",
-                "ban",
-                "white-list",
-                "whitelist",
-                "incompatible",
-                "outdated",
-                "another location",
-            ]
-            .iter()
-            .any(|word| reason.contains(word))
-            {
+            if REFUSED_PHRASES.iter().any(|word| reason.contains(word)) {
                 Kind::Kicked
             } else if [
                 "server closed",
@@ -774,6 +770,23 @@ fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDi
 mod disconnect_kind_tests {
     use super::{By, disconnect_kind};
     use mod_api::ClientDisconnectKind as Kind;
+
+    #[test]
+    fn a_refusal_in_plain_words_is_kicked_whoever_reports_it() {
+        for reason in [
+            "You logged in from another location",
+            "This server is in online mode.",
+            "Sign in with your Microsoft account",
+            "Invalid server address",
+            "Failed to log in: Invalid session (Try restarting your game)",
+            "Multiplayer is disabled.",
+            "Failed to verify username!",
+        ] {
+            for by in [By::Connection, By::Server] {
+                assert_eq!(disconnect_kind(None, reason, by), Kind::Kicked, "{reason}");
+            }
+        }
+    }
 
     #[test]
     fn disconnect_kind_classifies() {

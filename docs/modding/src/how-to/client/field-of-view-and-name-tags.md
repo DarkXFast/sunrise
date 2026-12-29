@@ -115,11 +115,13 @@ redacted `address` and `save_folder` as `Option<&str>`. Copy a field with
 language, use `host.client_session().client_language().as_deref() == Some("en_us")`.
 Keep the `Arc<str>` if you need that snapshot across a language change.
 On the Disconnected screen, `client_last_disconnect()` reads the exact reason
-that screen shows, the redacted address, and a coarse kind (`UserQuit`,
-`Kicked`, `ServerClosed`, `NetworkError`, `Other`), bound to that screen and
-cleared when it is replaced. `client_reconnect()` queues one bounded reconnect
-to an ordinary target under the shared backoff and cap, never to a
-transfer-chosen host. Reconnect automation may violate
+component that screen shows, the redacted address, and a coarse kind (`Kicked`,
+`ServerClosed`, `NetworkError`, `Other`), bound to that screen and `Ok(None)`
+once it is replaced. A reason the API cannot carry is an error, never plain
+words. `client_reconnect()` queues one bounded reconnect to an ordinary target
+under the shared backoff and cap, never to a transfer-chosen host. It returns
+`false` until the backoff delay has passed, so call it again on a later tick.
+Reconnect automation may violate
 some servers' rules and can carry ban risk: default it off, cap retries, and
 do not retry a `Kicked` disconnect. The
 [hook notes](../../reference/hook-notes.md#client-session-and-local-player-status) give
