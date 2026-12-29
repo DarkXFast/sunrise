@@ -12,6 +12,7 @@ use std::sync::{
 use sunrise_command::args::GameMode;
 use sunrise_core::geometry::Vec3;
 use sunrise_gameplay::game::native_entity_refs::tests::{bind_local_player, with_game_at};
+use sunrise_gameplay::game::server_side::integrated::Serving;
 use sunrise_gameplay_common::game::SideGame as _;
 use sunrise_gameplay_common::game::api_values::test_snapshot;
 use sunrise_gameplay_common::game::entity_sections::{
@@ -30,10 +31,17 @@ fn api_rod() -> mod_api::ItemStack {
 use sunrise_gameplay::game::{ServerGame, server_side::ServerTurn};
 fn with_fishing_game(test: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn)) {
     with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+        // The console's `PlayerRef` resolves only while the world is served.
+        game.server.serving = Some(Serving::fixture(0));
         game.with_turn(test)
     });
 }
 fn setup_caster(game: &mut ServerGame<'_>, lp: &mut ServerTurn) -> PlayerRef {
+    lp.common
+        .lv
+        .world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
     game.hold_console_body(
         lp,
         Box::new(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5))),
@@ -482,11 +490,6 @@ fn fishing_hook_cast_follows_transaction_commit_abort_and_leave_contracts() {
     )];
     mod_platform::testing::with_mods(mods.into(), || {
         with_fishing_game(|game, lp| {
-            lp.common
-                .lv
-                .world
-                .chunks
-                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             game.native_joins_skip(lp);
             let player = setup_caster(game, lp);
             let rod = api_rod();
@@ -663,11 +666,6 @@ fn reentrant_cast_during_tick_fishing_and_item_fished_is_refused() {
     )];
     mod_platform::testing::with_mods(mods.into(), || {
         with_fishing_game(|game, lp| {
-            lp.common
-                .lv
-                .world
-                .chunks
-                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             let player = setup_caster(game, lp);
             *player_slot.lock().unwrap() = Some(player);
             load_loot(game, lp);

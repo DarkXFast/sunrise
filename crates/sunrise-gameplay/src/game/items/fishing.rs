@@ -738,7 +738,13 @@ impl crate::game::ServerGame<'_> {
         base.pitch = hook_pitch;
 
         let key = self.admit_fishing_hook(lp, base, random, hook)?;
-        (self.add_fresh(lp, key, id.get()) && self.own_hook_key(lp) == Some(key)).then_some(key)
+        if self.add_fresh(lp, key, id.get()) && self.own_hook_key(lp) == Some(key) {
+            return Some(key);
+        }
+        // A join listener discarded it: it never joined, so it goes now and is told no leave.
+        self.native_leave_skip(lp, id.get());
+        self.retire_refused_join(lp, key, id.get(), &Ok(()));
+        None
     }
 
     fn with_fishing_turn<R>(&mut self, owner: u128, work: impl FnOnce(&mut Self) -> R) -> R {
@@ -775,7 +781,7 @@ impl crate::game::ServerGame<'_> {
         rod: &ItemStack,
     ) -> Option<i32> {
         let owner = self.own_profile_uuid(lp)?;
-        if self.own_hook_key(lp) != Some(key) {
+        if self.server.fishing_turns.contains(&owner) || self.own_hook_key(lp) != Some(key) {
             return None;
         }
         let base = lp
@@ -785,12 +791,11 @@ impl crate::game::ServerGame<'_> {
             .base(key)
             .filter(|base| !base.is_removed())?;
         let (id, pos) = (base.id.get(), base.position());
-        let hook = lp.common.lv.bodies.hooks.remove(key)?;
         let damage = self.with_fishing_turn(owner, |game| {
             if game.should_stop_fishing(lp, pos) {
                 0
             } else {
-                game.retrieve_hook_extracted(lp, rod, &hook, key, id, pos)
+                game.reel_in_hook(lp, rod, key, id, pos)
             }
         });
         self.discard_fishing_hook(lp, key);
@@ -845,11 +850,11 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    pub fn retrieve_hook_extracted(
+    /// What reeling the hook `key` in pulls or catches; it stays in the level meanwhile, for the loot roll and the mods to read.
+    pub fn reel_in_hook(
         &mut self,
         lp: &mut ServerTurn,
         rod: &ItemStack,
-        hook: &Hook,
         key: EntityKey,
         id: u32,
         pos: Vec3,
@@ -858,8 +863,14 @@ impl crate::game::ServerGame<'_> {
             return 0;
         };
         let owner = p.position;
+        let Some(hook) = lp.common.lv.bodies.hooks.get(key) else {
+            return 0;
+        };
+        let (hooked_in, nibble, hook_luck) = (hook.hooked_in(), hook.nibble, hook.luck);
+        let (on_ground, open_water) = (hook.ground.on_ground, hook.open_water);
+        let medium = hook.medium.clone();
         let mut damage = 0;
-        if let Some(hooked_id) = hook.hooked_in() {
+        if let Some(hooked_id) = hooked_in {
             let hooked_item = self.pull_hooked_entity(lp, hooked_id, pos, owner);
             // CriteriaTriggers.FISHING_ROD_HOOKED for any hooked entity type.
             let hooked_key = EntityId::new(hooked_id)
@@ -897,7 +908,7 @@ impl crate::game::ServerGame<'_> {
             self.lan_entity_event(lp, id as i32, 31, [pos.x, pos.y, pos.z]);
             // `hookedIn instanceof ItemEntity ? 3 : 5`.
             damage = if hooked_item { 3 } else { 5 };
-        } else if hook.nibble > 0 {
+        } else if nibble > 0 {
             // `withLuck(this.luck + owner.getLuck())`: the rod's Luck of the Sea plus the owner's luck attribute.
             let owner_luck = lp
                 .common
@@ -906,9 +917,9 @@ impl crate::game::ServerGame<'_> {
                 .as_mut()
                 .and_then(|p| p.attribute("minecraft:luck").ok())
                 .unwrap_or(0.0) as f32;
-            let luck = hook.luck as f32 + owner_luck;
+            let luck = hook_luck as f32 + owner_luck;
             // Check against current tables because a reload may have added or removed the table.
-            let table = hook.medium.as_ref().and_then(|medium| {
+            let table = medium.as_ref().and_then(|medium| {
                 self.admitted_medium_table(medium.mod_id, medium.loot_table.as_deref())
             });
             let table = table.as_deref().unwrap_or(FISHING_TABLE);
@@ -930,7 +941,7 @@ impl crate::game::ServerGame<'_> {
                 }
             };
             // ItemFishedEvent may change the catch, rod damage, or cancel rewards.
-            let mut rod_damage = if hook.ground.on_ground { 2 } else { 1 };
+            let mut rod_damage = if on_ground { 2 } else { 1 };
             if let Some(player) = self.server.players.actor_uuid()
                 && mod_api::__private::listened(mod_api::HookId::ItemFished)
             {
@@ -957,8 +968,8 @@ impl crate::game::ServerGame<'_> {
             let bobber = EntityView {
                 kind: "minecraft:fishing_bobber".into(),
                 position: [pos.x, pos.y, pos.z],
-                on_ground: hook.ground.on_ground,
-                fishing_open_water: Some(hook.open_water),
+                on_ground,
+                fishing_open_water: Some(open_water),
                 ..Default::default()
             };
             self.trigger_fishing_rod_hooked(lp, rod, &bobber, &caught);
@@ -986,7 +997,7 @@ impl crate::game::ServerGame<'_> {
             }
             return rod_damage;
         }
-        if hook.ground.on_ground {
+        if on_ground {
             damage = 2;
         }
         damage
