@@ -4352,6 +4352,7 @@ server = [
     "PlayerSleepBackendMut::player_set_sleep_ignored",
     "PlayerSleepBackendMut::player_set_sleep_timer",
     "PlayerWorldBackend::player_respawn_config",
+    "PlayerWorldBackendMut::player_anger_nearby_piglins",
     "PlayerWorldBackendMut::player_respawn",
     "PlayerWorldBackendMut::player_respawn_target",
     "PlayerWorldBackendMut::player_set_chunk_areas",

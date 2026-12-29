@@ -9,7 +9,6 @@ use crate::game::server_side::lan_entities::commit_next_entity_id;
 use crate::game::server_side::mounts::{
     GameDismountWorld, Rider, boat_dismount_location, set_down_player,
 };
-use std::sync::Arc;
 use sunrise_core::nbt::Tag;
 use sunrise_core::{
     geometry::{Aabb, Vec3},
@@ -1183,6 +1182,20 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
     ) {
+        let Some(at) = boat_row(lp, key).map(|(base, _)| base.position().components()) else {
+            return;
+        };
+        self.show_chest_boat_container(lp, key);
+        let ctx = self.player_context(lp, None);
+        self.post_game_event(lp, "minecraft:container_open", at, ctx);
+        self.anger_piglins(lp, true);
+    }
+    /// The chest boat's menu alone, without the boat's use.
+    pub(in crate::game) fn show_chest_boat_container(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+    ) {
         let Some((base, b)) = boat_row(lp, key) else {
             return;
         };
@@ -1191,7 +1204,6 @@ impl crate::game::ServerGame<'_> {
             super::minecarts::CART_KEY_Y,
             base.id.get() as i32,
         );
-        let at = base.position().components();
         let items = b.items.clone();
         // `startOpen` shares one container, it does not reset it.
         if !lp.common.lv.world.block_entities.contains_key(&slot) {
@@ -1203,9 +1215,6 @@ impl crate::game::ServerGame<'_> {
         }
         lp.common.pl.container = Some(slot);
         self.server_set_acting_use(lp, false);
-        let ctx = self.player_context(lp, None);
-        self.post_game_event(lp, "minecraft:container_open", at, ctx);
-        self.anger_piglins(lp, true);
     }
     /// `AbstractChestBoat.openCustomInventoryScreen`: the inventory key while riding a chest boat opens its chest.
     pub(in crate::game::server_side) fn open_ridden_chest_boat(
@@ -1397,6 +1406,8 @@ impl crate::game::ServerGame<'_> {
         let at = lp.common.lv.store.base(key)?.position().components();
         if destroyed {
             self.native_vehicle_destroy(lp, "boat", at);
+            // The name goes with the row the kill takes.
+            let drop = self.vehicle_drop(lp, item.as_str(), id);
             let hooked_away = boat_row(lp, key).is_none();
             let killed = !hooked_away && self.kill_vehicle_object(lp, target);
             if hooked_away || killed {
@@ -1417,17 +1428,7 @@ impl crate::game::ServerGame<'_> {
                     .rules
                     .bool_at(sunrise_game_data::gamerules::vanilla::ENTITY_DROPS)
             {
-                self.spawn_item_own(
-                    lp,
-                    ItemStack {
-                        item: Arc::from(item.as_str()),
-                        count: 1,
-                        damage: 0,
-                        extra: None,
-                    },
-                    at,
-                    10,
-                );
+                self.spawn_item_own(lp, drop, at, 10);
                 // AbstractChestBoat.destroy: `chestVehicleDestroyed` drops the emptied chest again, which only draws each slot's spot.
                 if slots != 0 {
                     self.drop_vehicle_contents(lp, at, &vec![None; slots]);
