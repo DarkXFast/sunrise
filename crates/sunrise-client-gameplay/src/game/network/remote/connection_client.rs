@@ -9,7 +9,9 @@
 //! itself never opens one.
 use super::*;
 use sunrise_client_lib::{multiplayer, title::Mode};
-use sunrise_hooks::connection::{By, Ended, Left, Retry, Server};
+use sunrise_hooks::connection::{
+    By, EndKind, Ended, Left, Retry, Server, classify_key, classify_text,
+};
 
 /// Refusal returned when staging a configuration publication fails before commit.
 pub(in crate::game) enum ConfigurationRefusal {
@@ -678,90 +680,18 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
-/// Lowercase phrases of a plain reason that is never retried, as in `sunrise-reconnect`'s rules.
-const REFUSED_PHRASES: [&str; 13] = [
-    "kick",
-    "ban",
-    "white-list",
-    "whitelist",
-    "incompatible",
-    "outdated",
-    "another location",
-    "online mode",
-    "microsoft account",
-    "invalid server address",
-    "invalid session",
-    "multiplayer is disabled",
-    "failed to verify username",
-];
-
 /// Why a connection ended, aligned with the retry policy classification.
 fn disconnect_kind(key: Option<&str>, reason: &str, by: By) -> mod_api::ClientDisconnectKind {
     use mod_api::ClientDisconnectKind as Kind;
-    let key = key.unwrap_or_default();
-    let refused_key = [
-        "multiplayer.disconnect.banned",
-        "multiplayer.disconnect.ip_banned",
-        "multiplayer.disconnect.kicked",
-        "multiplayer.disconnect.not_whitelisted",
-        "multiplayer.disconnect.incompatible",
-        "multiplayer.disconnect.outdated_client",
-        "multiplayer.disconnect.outdated_server",
-        "multiplayer.disconnect.duplicate_login",
-        "multiplayer.disconnect.unverified_username",
-        "disconnect.loginFailedInfo.invalidSession",
-        "disconnect.loginFailedInfo.insufficientPrivileges",
-        "disconnect.loginFailedInfo.userBanned",
-        "sunrise.multiplayer.not_signed_in",
-        "sunrise.multiplayer.invalid_address",
-    ]
-    .iter()
-    .any(|prefix| key.starts_with(prefix));
-    if refused_key {
-        return Kind::Kicked;
+    match key.and_then(classify_key) {
+        Some(EndKind::Refused) => return Kind::Kicked,
+        Some(EndKind::Unavailable) => return Kind::ServerClosed,
+        None => {}
     }
-    let closed_key = [
-        "multiplayer.disconnect.server_shutdown",
-        "multiplayer.disconnect.server_full",
-        "multiplayer.disconnect.slow_login",
-        "multiplayer.disconnect.authservers_down",
-        "disconnect.loginFailedInfo.serversUnavailable",
-        "disconnect.timeout",
-    ]
-    .iter()
-    .any(|prefix| key.starts_with(prefix));
-    if closed_key {
-        return Kind::ServerClosed;
-    }
-    match by {
-        By::Connection => {
-            let reason = reason.to_lowercase();
-            if REFUSED_PHRASES.iter().any(|word| reason.contains(word)) {
-                Kind::Kicked
-            } else {
-                Kind::NetworkError
-            }
-        }
-        By::Server => {
-            let reason = reason.to_lowercase();
-            if REFUSED_PHRASES.iter().any(|word| reason.contains(word)) {
-                Kind::Kicked
-            } else if [
-                "server closed",
-                "restart",
-                "the server is full",
-                "took too long to log in",
-                "authentication servers",
-                "timed out",
-            ]
-            .iter()
-            .any(|word| reason.contains(word))
-            {
-                Kind::ServerClosed
-            } else {
-                Kind::Other
-            }
-        }
+    match (by, classify_text(reason)) {
+        (By::Connection | By::Server, Some(EndKind::Refused)) => Kind::Kicked,
+        (By::Connection, _) => Kind::NetworkError,
+        (By::Server, Some(EndKind::Unavailable)) => Kind::ServerClosed,
         _ => Kind::Other,
     }
 }
@@ -784,6 +714,31 @@ mod disconnect_kind_tests {
         ] {
             for by in [By::Connection, By::Server] {
                 assert_eq!(disconnect_kind(None, reason, by), Kind::Kicked, "{reason}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_shared_rule_decides_the_kind() {
+        use sunrise_hooks::connection::{END_RULES, EndKind};
+        for rule in END_RULES {
+            let (keyed, lost) = match rule.kind {
+                EndKind::Refused => (Kind::Kicked, Kind::Kicked),
+                EndKind::Unavailable => (Kind::ServerClosed, Kind::NetworkError),
+            };
+            if let Some(key) = rule.key {
+                for by in [By::Connection, By::Server, By::Client] {
+                    assert_eq!(disconnect_kind(Some(key), "x", by), keyed, "{key}");
+                }
+            }
+            if let Some(phrase) = rule.phrase {
+                assert_eq!(disconnect_kind(None, phrase, By::Server), keyed, "{phrase}");
+                assert_eq!(
+                    disconnect_kind(None, phrase, By::Connection),
+                    lost,
+                    "{phrase}"
+                );
+                assert_eq!(disconnect_kind(None, phrase, By::Client), Kind::Other);
             }
         }
     }
