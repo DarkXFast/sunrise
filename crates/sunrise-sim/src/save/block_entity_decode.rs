@@ -271,6 +271,9 @@ pub(super) fn decode_mod_block_entity(
         },
     );
     entity.set_shapes(shapes.map(std::sync::Arc::new));
+    if !entity.lockable() {
+        entity.nbt.remove_str("lock");
+    }
     Some(entity)
 }
 /// Compact unsigned-byte slot count (`0..=255`) decoded when a mod block's
@@ -316,7 +319,8 @@ pub(super) fn pad_declared_slots(items: &mut Vec<Option<crate::items::ItemStack>
 /// wait beside it until its first access rolls them.
 pub fn randomizable_container(e: &crate::containers::BlockEntity, block: &str) -> bool {
     match e {
-        crate::containers::BlockEntity::Chest(_) => true,
+        // EnderChestBlockEntity is no container, and reads no table.
+        crate::containers::BlockEntity::Chest(_) => !crate::containers::is_ender_chest(block),
         crate::containers::BlockEntity::Mod(_) => block_mod_item_slots(block) > 0,
         _ => false,
     }
@@ -495,6 +499,8 @@ pub(super) fn decode_block_entity_with_history(
     };
     let mut entity = BlockEntity::for_block(block)?;
     match &mut entity {
+        // EnderChestBlockEntity loads nothing of its own: the items are the player's.
+        BlockEntity::Chest(_) if block == "minecraft:ender_chest" => {}
         BlockEntity::Chest(slots) => {
             // Randomizable containers reset their inventory, then load Items only
             // when tryLoadLootTable did not read a valid loot-table key.
@@ -624,7 +630,6 @@ pub(super) fn decode_block_entity_with_history(
                 }
             }
             c.triggered = int("triggered").unwrap_or(0);
-            c.state_triggered = None;
             c.crafting_ticks = int("crafting_ticks_remaining").unwrap_or(0);
         }
         // PotentSulfurBlockEntity.loadAdditional.

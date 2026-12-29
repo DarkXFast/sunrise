@@ -2428,6 +2428,7 @@ impl TryIntoEngine<()> for mod_api::BlockEntityTypeDecl {
         Ok(Self::Engine {
             id: self.id.clone(),
             blocks: self.blocks.clone(),
+            lockable: self.lockable,
         })
     }
 }

@@ -3281,9 +3281,12 @@ impl crate::game::ServerGame<'_> {
         }
         // EnderDragon.aiStep assigns the body's angle after flight, before placing parts.
         d.body_yaw = d.yaw;
-        self.common.place_dragon_parts(&mut lp.common);
+        self.common.place_dragon_body_and_wings(&mut lp.common);
         self.sync_dragon_pose(lp);
         self.dragon_contacts(lp);
+        self.common.place_dragon_head_and_tail(&mut lp.common);
+        self.sync_dragon_pose(lp);
+        self.dragon_check_walls(lp);
         // The chunks the dragon passes through re-save their entity lists.
         if let Some(d) = dragon_ref(lp) {
             for p in [d.previous, d.position] {
@@ -3295,7 +3298,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// Wing knockback, head and neck damage, and breaking blocks in the way.
+    /// `EnderDragon.aiStep`'s `knockBack` by the wings where they are now, then `hurt` by the head and the neck where the last tick left them.
     pub(in crate::game::server_side) fn dragon_contacts(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -3432,7 +3435,6 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         }
-        self.dragon_check_walls(lp);
     }
     /// `Entity.isSilent` of the dragon: its `Silent`, kept with the fields
     /// Sunrise models nowhere (`remember_tags`: `/summon`, a load).

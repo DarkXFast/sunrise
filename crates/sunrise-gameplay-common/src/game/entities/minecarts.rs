@@ -369,6 +369,11 @@ impl Shape {
             Self::AscendingEast | Self::AscendingWest | Self::AscendingNorth | Self::AscendingSouth
         )
     }
+    /// The exit a slope climbs to.
+    pub fn upper_exit(self) -> Option<[i32; 3]> {
+        let (e0, e1) = self.exits();
+        self.is_slope().then(|| if e0[1] < 0 { e1 } else { e0 })
+    }
     /// `AbstractMinecart.EXITS`.
     pub fn exits(self) -> ([i32; 3], [i32; 3]) {
         let (w, e, n, s) = ([-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]);

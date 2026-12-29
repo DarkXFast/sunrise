@@ -1904,7 +1904,7 @@ fn meal_inventory(bread: &Tag) -> Tag {
     ])
 }
 
-fn data_get_block(
+pub(crate) fn data_get_block(
     game: &mut sunrise_gameplay::game::ServerGame<'_>,
     lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
 ) -> String {

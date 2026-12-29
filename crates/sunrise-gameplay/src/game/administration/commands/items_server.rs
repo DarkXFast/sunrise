@@ -139,6 +139,9 @@ impl crate::game::ServerGame<'_> {
         let Some(_) = self.block_container_size(lp, p).filter(|&size| i < size) else {
             return false;
         };
+        if self.is_decorated_pot(lp, p) {
+            return self.pot_slot_set(lp, p, stack);
+        }
         self.unpack_loot(
             lp,
             sunrise_gameplay_common::game::container_loot_level::LootTarget::Block(key),
@@ -693,6 +696,7 @@ impl crate::game::ServerGame<'_> {
             Slot::Cart(id, i) => self
                 .edit_cart_slots(lp, *id, |slots| slots.get(*i).cloned().flatten())
                 .flatten(),
+            Slot::Block(p, _) if self.is_decorated_pot(lp, *p) => self.pot_slot_get(lp, *p),
             Slot::Block(p, i) => self.loot_inventory_item(lp, (p[0], p[1], p[2]), *i),
         }
     }

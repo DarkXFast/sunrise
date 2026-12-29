@@ -1034,7 +1034,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let raw = remembered_tags_raw(&tag, entity_nbt::EnderDragonCodec::OWNS);
-        self.remember_uuid(lp, id, uuid, &tag);
+        self.remember_sidecars(lp, id, uuid, &tag);
         // EntityType.ENDER_DRAGON: sized 16 by 8.
         let bounds = box_at(d.position, 16.0, 8.0);
         self.admit_loaded(
@@ -1531,7 +1531,9 @@ impl crate::game::ServerGame<'_> {
         };
         commit_decoded_entity_id(&mut self.server.next_entity, id);
         let (random, uuid) = with_constructor_random_and_uuid(entity_nbt::uuid(&tag));
-        let position = other.position;
+        let bounds = other
+            .display_marker_or_interaction_bounds()
+            .unwrap_or(Aabb::new(other.position, other.position));
         let raw = self.prepare_remembered(lp, id, uuid, tag);
         let key = self.admit_loaded_raw(
             lp,
@@ -1540,7 +1542,7 @@ impl crate::game::ServerGame<'_> {
             kind,
             uuid,
             Some(random),
-            Aabb::new(position, position),
+            bounds,
             &[],
             |b| &mut b.others,
             other,
@@ -2267,10 +2269,14 @@ impl crate::game::ServerGame<'_> {
             crystal.id,
         )
         .unwrap_or_default();
-        let raw = object_memory::key_of_id(lp, crystal.id)
+        let key = object_memory::key_of_id(lp, crystal.id);
+        let velocity = key
+            .and_then(|key| lp.common.lv.store.base(key))
+            .map_or(Vec3::ZERO, |base| base.velocity);
+        let raw = key
             .and_then(|key| lp.common.lv.store.raw(key))
             .or_else(|| self.persist_anon(lp, "minecraft:end_crystal", crystal.position));
-        crystal.to_nbt(uuid, raw)
+        crystal.to_nbt(velocity, uuid, raw)
     }
 
     /// Replace the store's raw NBT of the entity with id `id`, for fixtures.
@@ -2296,7 +2302,7 @@ impl crate::game::ServerGame<'_> {
             .and_then(|key| lp.common.lv.store.base(key))
             .is_some_and(|base| base.synced().silent())
     }
-    fn remember_sidecars(
+    pub(in crate::game::server_side) fn remember_sidecars(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         id: u32,
@@ -2588,21 +2594,18 @@ impl crate::game::ServerGame<'_> {
         let family = store_family(base.kind)?;
         let bodies = &lp.common.lv.bodies;
         let raw = lp.common.lv.store.raw(key);
-        let tag = match family {
+        let mut tag = match family {
             Family::Mob => {
                 bodies.mobs.contains(key).then_some(())?;
                 self.mob_object_tag(lp, key, with_id)
             }
             Family::Item => {
-                let mut tag =
-                    entity_nbt::item_entity_to_nbt(bodies.items.get(key)?, base, raw, self.items());
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                entity_nbt::item_entity_to_nbt(bodies.items.get(key)?, base, raw, self.items())
             }
             Family::Orb => {
                 let anon = anon_raw(&lp.common.lv.persist, "minecraft:experience_orb", at);
-                // Entity.saveWithoutId: the live fire, air and portal cooldown.
-                let mut tag = with_raw_over(
+                // Entity.saveWithoutId: the live fire and air.
+                with_raw_over(
                     with_raw_over(
                         entity_nbt::orb_to_nbt(bodies.orbs.get(key)?, base),
                         anon.as_ref(),
@@ -2610,11 +2613,9 @@ impl crate::game::ServerGame<'_> {
                     ),
                     raw,
                     ORB_LIVE,
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                )
             }
-            Family::Projectile => self.projectile_nbt(lp, key, id, at)?,
+            Family::Projectile => self.projectile_nbt(lp, key, at)?,
             Family::Trident => bodies.tridents.get(key)?.to_nbt(
                 uuid,
                 (at, velocity),
@@ -2674,7 +2675,6 @@ impl crate::game::ServerGame<'_> {
                 let mut tag = with_raw(tag, saved.as_ref());
                 entity_nbt::set_no_gravity_tag(&mut tag, no_gravity);
                 if let Tag::Compound(fields) = &mut tag {
-                    fields.insert("PortalCooldown".into(), Tag::Int(f.portal.cooldown));
                     // Its simulated fire, not a saved copy's (`with_raw` keeps those).
                     fields.insert("Fire".into(), Tag::Short(f.fire_ticks as i16));
                 }
@@ -2687,30 +2687,21 @@ impl crate::game::ServerGame<'_> {
                     .to_nbt(base, raw, self.common.res.items());
                 // AbstractBoat.addAdditionalSaveData: the lead's holder.
                 self.write_boat_leash(lp, &mut tag, key);
-                self.save_portal_cooldown(lp, id, &mut tag);
                 tag
             }
             Family::Cart => {
-                let mut tag = bodies.carts.get(key)?.to_nbt(
-                    (at, velocity),
-                    uuid,
-                    raw,
-                    self.common.res.items(),
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
+                bodies
+                    .carts
+                    .get(key)?
+                    .to_nbt((at, velocity), uuid, raw, self.common.res.items())
             }
-            Family::ArmorStand => {
-                let mut tag = entity_nbt::armor_stand_tag(
-                    bodies.armor_stands.get(key)?,
-                    base,
-                    raw,
-                    self.common.res.items(),
-                    with_id,
-                );
-                self.save_portal_cooldown(lp, id, &mut tag);
-                tag
-            }
+            Family::ArmorStand => entity_nbt::armor_stand_tag(
+                bodies.armor_stands.get(key)?,
+                base,
+                raw,
+                self.common.res.items(),
+                with_id,
+            ),
             Family::ItemFrame => entity_nbt::item_frame_to_nbt(
                 bodies.item_frames.get(key)?,
                 uuid,
@@ -2754,6 +2745,7 @@ impl crate::game::ServerGame<'_> {
             // EntityType.noSave, or a family whose save codec has not landed on its store body.
             Family::Knot | Family::Hook | Family::Bolt => return None,
         };
+        self.save_live_portal_cooldown(lp, key, &mut tag);
         Some(tag)
     }
 
@@ -3220,7 +3212,6 @@ impl crate::game::ServerGame<'_> {
         &self,
         lp: &crate::game::server_side::ServerTurn,
         key: EntityKey,
-        id: u32,
         at: Vec3,
     ) -> Option<Tag> {
         let p = lp.common.lv.bodies.projectiles.get(key)?;
@@ -3281,7 +3272,6 @@ impl crate::game::ServerGame<'_> {
                 map.insert("Fire".into(), fire);
             }
         }
-        self.save_projectile_portal_cooldown(lp, id, p, &mut tag);
         Some(tag)
     }
     /// The UUID a save writes for `who` via `who_uuid` over the store; absent mobs write nothing.
@@ -3592,5 +3582,42 @@ mod raw_image_tests {
             ORB_LIVE,
         );
         assert_eq!(surrogate_entry(&saved, &key), Some(&Tag::Int(42)));
+    }
+}
+
+#[cfg(test)]
+mod crystal_motion_tests {
+    use super::*;
+
+    /// `Entity.load` and `Entity.saveWithoutId`: an end crystal never moves by
+    /// its `Motion`, but keeps it through a save, a coordinate above 10 as zero.
+    #[test]
+    #[ignore = "daily"]
+    fn an_end_crystal_saves_the_motion_it_was_loaded_with() {
+        crate::game::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                for (motion, saved) in [
+                    ([0.02, 0.05, 0.01], [0.02, 0.05, 0.01]),
+                    ([11.0, -10.0, 0.5], [0.0, -10.0, 0.5]),
+                ] {
+                    let tag = Tag::compound([
+                        ("id", Tag::String("minecraft:end_crystal".into())),
+                        ("Pos", sunrise_sim::save::doubles(&[0.5, 100.0, 0.5])),
+                        ("Motion", sunrise_sim::save::doubles(&motion)),
+                    ]);
+                    game.spawn_loaded_entity(lp, (0, 0), tag);
+                    let tags: Vec<Tag> = game
+                        .entity_chunks(lp, &HashSet::from([(0, 0)]), true)
+                        .into_iter()
+                        .flat_map(|(_, tags)| tags)
+                        .collect();
+                    assert_eq!(tags.len(), 1);
+                    assert_eq!(
+                        tags[0].get("Motion"),
+                        Some(&sunrise_sim::save::doubles(&saved))
+                    );
+                }
+            });
+        });
     }
 }
