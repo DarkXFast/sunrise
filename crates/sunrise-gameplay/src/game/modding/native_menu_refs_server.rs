@@ -500,7 +500,7 @@ impl crate::game::ServerGame<'_> {
                 0
             };
             // A click also applies the menu's own rules to the slot, so the probe does too.
-            let rules = self.backed_slot_rules(lp, conn, slot, &resource, stack.count());
+            let rules = self.backed_slot_rules(lp, conn, menu, slot, &resource, stack.count());
             return Ok(Some(match rules {
                 Some((true, _, max)) => handler_holds.min(max),
                 _ => 0,
@@ -568,7 +568,7 @@ impl crate::game::ServerGame<'_> {
                 },
                 index,
             );
-            let rules = self.backed_slot_rules(lp, conn, slot, &resource, amount);
+            let rules = self.backed_slot_rules(lp, conn, menu, slot, &resource, amount);
             return Ok(match result {
                 Err(mod_api::TransactionError::Aborted(ok)) => {
                     Some(ok && rules.is_some_and(|(_, pickup, _)| pickup))
@@ -585,12 +585,13 @@ impl crate::game::ServerGame<'_> {
         &self,
         lp: &crate::game::server_side::ServerTurn,
         conn: u32,
+        menu: MenuRef,
         slot: usize,
         resource: &ItemResource,
         amount: u32,
     ) -> Option<(bool, bool, u32)> {
         self.menu_places_of(lp, conn)?;
-        Some(self.place_menu_rules(lp, conn, slot, resource, amount))
+        Some(self.place_menu_rules(lp, conn, menu, slot, resource, amount))
     }
 
     pub(in crate::game) fn menu_slot_gives_with_stack(

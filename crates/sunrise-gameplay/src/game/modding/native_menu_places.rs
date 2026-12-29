@@ -474,11 +474,12 @@ impl ServerGame<'_> {
     /// What the menu's own slot rules (`menu_slot_rules`, the locked held-backpack slot) say of a
     /// backed slot: whether it may take `amount` of `resource`, whether it may give its stack up,
     /// and how many it holds. Click admission and the slot probes both ask this, so a probe
-    /// answers what a click would do.
+    /// answers what a click would do. An equipment slot answers by the live menu's own rules.
     pub(super) fn place_menu_rules(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         conn: u32,
+        menu: MenuRef,
         slot: usize,
         resource: &ItemResource,
         amount: u32,
@@ -491,6 +492,20 @@ impl ServerGame<'_> {
         };
         if !self.backed_menu_slot_enabled(lp, guest, slot) {
             return (false, false, 0);
+        }
+        if slot >= open.size + open.player_slots() {
+            let Some(stack) = resource
+                .to_stack(amount)
+                .and_then(|stack| stack.try_into_engine_preserving_count(self.items()).ok())
+            else {
+                return (false, false, 0);
+            };
+            // These answers already include the menu's `menu_slot_rules`.
+            let holds = self
+                .menu_slot_holds_with_stack(lp, menu, slot, &stack)
+                .unwrap_or(0);
+            let gives = self.menu_slot_gives_with_stack(lp, menu, slot, &stack) == Some(true);
+            return (holds > 0, gives, holds);
         }
         let view = self.guest_view(lp, guest);
         if !self.listens(&open.registry_id) {
@@ -579,7 +594,7 @@ impl ServerGame<'_> {
                            slot,
                            resource: &ItemResource,
                            amount| {
-                game.place_menu_rules(lp, conn, slot, resource, amount)
+                game.place_menu_rules(lp, conn, menu, slot, resource, amount)
             };
             if pickup {
                 click_pickup(lp, self, menu, at, button == 1, accepts)

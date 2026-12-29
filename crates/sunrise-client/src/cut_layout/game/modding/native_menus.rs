@@ -20,6 +20,10 @@ mod container_loot_open_tests;
 mod spectator_container_tests;
 
 #[cfg(test)]
+#[path = "native_menus/equipment_click_tests.rs"]
+mod equipment_click_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
 
     use mod_api::__private::game::Fields;
@@ -58,7 +62,7 @@ pub(crate) mod tests {
     use sunrise_sim::lan::Out;
 
     /// The player record of the guest listed at `index`, at rest.
-    fn rec<'a>(
+    pub(super) fn rec<'a>(
         game: &'a mut sunrise_gameplay::game::ServerGame<'_>,
         index: usize,
     ) -> &'a mut sunrise_gameplay::game::server_side::PlayerRecord {
@@ -1442,7 +1446,7 @@ pub(crate) mod tests {
     }
 
     /// [`with_game_at`] over [`crate::prepared_test_root::prepared_root`] with [`MOD_MENU`] declaring `slots` and `player_equipment`.
-    fn with_equipment_menu_game(
+    pub(super) fn with_equipment_menu_game(
         slots: usize,
         test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
     ) {
