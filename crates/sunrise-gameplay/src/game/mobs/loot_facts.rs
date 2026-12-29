@@ -1217,6 +1217,8 @@ impl ServerGame<'_> {
                 continue;
             }
             let (seat, target) = match subject {
+                // No live entity resolves text for a removed one: its reads refuse the line.
+                Subject::Removed(_) => continue,
                 Subject::Store { key, .. } => {
                     (ServerOccupant::Entity(*key), self.store_target(lp, *key))
                 }

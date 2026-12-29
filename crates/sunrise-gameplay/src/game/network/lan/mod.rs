@@ -6338,7 +6338,7 @@ pub(in crate::game) mod sources_tests {
         assert!(mob.damage(&mut base, &mut synced, &mut plain.level(), 6.0, hit_b));
         assert_eq!(
             mob.last_damage
-                .map(|(source, _)| (source.kind, source.attacker)),
+                .map(|hit| (hit.damage.kind, hit.damage.attacker)),
             Some((DamageKind::Magic, Some(Who::Mob(79))))
         );
         flush(&mut mob);
