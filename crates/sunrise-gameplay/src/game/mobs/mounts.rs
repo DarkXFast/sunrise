@@ -1009,6 +1009,23 @@ impl ServerGame<'_> {
             main_arm_left: self.server.settings.main_hand_left,
         }
     }
+    /// The acting player facing `yaw`; with none in place, a player of the default scale.
+    pub(in crate::game::server_side) fn acting_rider(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        yaw: f32,
+    ) -> Rider {
+        if let Some(p) = lp.common.pl.player.as_ref() {
+            return self.player_rider(yaw, p);
+        }
+        log::warn!("no acting player to size a dismount by: using the default player scale");
+        Rider {
+            yaw,
+            width: Pose::Standing.dimensions(1.0).width,
+            poses: poses_at(1.0),
+            main_arm_left: self.server.settings.main_hand_left,
+        }
+    }
 
     /// The same player search when the mount is lent out during a mob tick.
     pub(in crate::game::server_side) fn player_dismount_from_lent_mob(
@@ -1037,7 +1054,7 @@ impl ServerGame<'_> {
         let lv = &lp.common.lv;
         let key = lv.store.by_id(EntityId::new(vehicle)?)?.entity_key()?;
         if lv.bodies.boats.contains(key) {
-            return Some(self.boat_player_dismount(lp, key, yaw, p).0);
+            return Some(self.boat_player_dismount_target(lp, key, yaw));
         }
         if lv.bodies.carts.contains(key) {
             return Some(self.cart_player_dismount_target(lp, key));
@@ -1482,7 +1499,9 @@ pub const DISMOUNT_POSES: [Pose; 3] = [Pose::Standing, Pose::Crouching, Pose::Sw
 /// The rider's box in each dismount pose, at their `minecraft:scale`.
 pub(in crate::game::server_side) fn rider_poses(p: &PlayerMotion) -> Vec<(Pose, Dimensions)> {
     // EntityDimensions.scale: every player pose scales alike, so the standing width gives the scale without a mutable attribute lookup.
-    let scale = p.dimensions.width / Pose::Standing.dimensions(1.0).width;
+    poses_at(p.dimensions.width / Pose::Standing.dimensions(1.0).width)
+}
+fn poses_at(scale: f32) -> Vec<(Pose, Dimensions)> {
     DISMOUNT_POSES
         .iter()
         .map(|&pose| (pose, pose.dimensions(scale)))

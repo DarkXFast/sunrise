@@ -26,7 +26,7 @@ use sunrise_gameplay_common::game::resident_state::LevelBodies;
 use sunrise_items::{blocks::Fluid, items::ItemStack};
 use sunrise_sim::entities::Movement;
 use sunrise_sim::mobs::Mob;
-use sunrise_sim::motion::{PlayerMotion, RiddenBoat};
+use sunrise_sim::motion::RiddenBoat;
 use sunrise_sim::pose::Pose;
 use sunrise_sim::store::{
     base::{BaseFlags, DEFAULT_MAX_AIR, EntityBase, SHARED_FLAG_ON_FIRE},
@@ -915,21 +915,23 @@ impl crate::game::ServerGame<'_> {
         if self.dismount_in_portal(lp, at) {
             return;
         }
-        let Some(p) = lp.common.pl.player.as_ref() else {
+        if lp.common.pl.player.is_none() {
             return;
-        };
-        let (spot, pose) = self.boat_player_dismount(lp, key, lp.common.pl.yaw, p);
-        set_down_player(lp, spot, pose);
+        }
+        let yaw = lp.common.pl.yaw;
+        let spot = self.boat_player_dismount_target(lp, key, yaw);
+        // The search's pose belongs to the spot it found; a mod's own spot keeps the player's pose.
+        let (found, pose) = self.boat_dismount(lp, key, &self.acting_rider(lp, yaw));
+        set_down_player(lp, spot, pose.filter(|_| spot == found));
     }
-    /// Where the boat `key` lets a player in `p` facing `yaw` off, and the pose they take there.
-    pub(in crate::game) fn boat_player_dismount(
+    /// Where the boat `key` lets a player facing `yaw` off, sized as the acting player.
+    pub(in crate::game) fn boat_player_dismount_target(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         key: EntityKey,
         yaw: f32,
-        p: &PlayerMotion,
-    ) -> (Vec3, Option<Pose>) {
-        self.boat_dismount(lp, key, &self.player_rider(yaw, p))
+    ) -> Vec3 {
+        self.boat_dismount(lp, key, &self.acting_rider(lp, yaw)).0
     }
     /// Where the boat `key` lets the mob `m` facing `yaw` off.
     pub(in crate::game) fn boat_mob_dismount_target(
