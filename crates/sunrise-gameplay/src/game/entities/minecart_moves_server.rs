@@ -1,11 +1,16 @@
 use super::minecarts::Minecart;
 use crate::game::ServerGame;
-use sunrise_core::geometry::Vec3;
+use sunrise_core::{geometry::Vec3, position::BlockPos};
 use sunrise_gameplay_common::game::collision_source::Mover;
 use sunrise_level::collisions::SceneCollisions;
 use sunrise_sim::store::key::EntityKey;
 use sunrise_sim::store::move_gate::{MoveGate as StoreMoveGate, MoveOutcome};
 use sunrise_sim::store::occupant::ServerOccupant;
+use sunrise_world::collision_context::CollisionContext;
+
+#[cfg(test)]
+#[path = "minecart_slope_collision_tests.rs"]
+mod slope_collision_tests;
 
 impl ServerGame<'_> {
     /// Entity.move for a cart: collisions zero the blocked components, the world border's walls among them (`CollisionGetter.borderCollision`, asked for every entity). `sense` is set when an `OldMinecartBehavior` pass here senses blocks.
@@ -70,13 +75,16 @@ impl ServerGame<'_> {
             entities: &entities,
             border: Some((lp.common.lv.border.geometry(), [position.x, position.z])),
         };
-        if let Ok(moved) = sunrise_sim::move_gate::entities_resolve(
+        let bounds = c.bounds_at(position);
+        if let Ok(moved) = sunrise_sim::move_gate::entities_resolve_with_context(
             &mut gate,
             &mut scene,
-            c.bounds_at(position),
+            bounds,
             delta,
             0.0,
             c.ground.on_ground,
+            CollisionContext::position(bounds.min_position().y)
+                .passing(self.blocks_cart_passes(lp, id, position)),
         ) {
             let from = position;
             // `Entity.move` compares Y exactly (`Mth.equal` is only for X and Z).
@@ -103,6 +111,7 @@ impl ServerGame<'_> {
                     });
                 }
             }
+            let passed = self.blocks_cart_passes(lp, id, position);
             let side = game_side!(lp; self);
             let motion = sunrise_sim::motion::BodyMotion {
                 world: &lp.common.lv.world,
@@ -118,7 +127,8 @@ impl ServerGame<'_> {
                         footprint: (position, c.bounds_at(position)),
                         movement: (delta, moved),
                         authoritative: true,
-                        context: sunrise_sim::motion::BodyMotion::entity_context(id, position),
+                        context: sunrise_sim::motion::BodyMotion::entity_context(id, position)
+                            .passing(passed),
                         subject: None,
                     },
                     &mut c.ground,
@@ -171,6 +181,28 @@ impl ServerGame<'_> {
         (true, vertical)
     }
 
+    /// `MinecartCollisionContext`, a cart's context under `minecart_improvements`: the blocks without collision for cart `id` at `position`, the one below its rail and the one a slope climbs to.
+    fn blocks_cart_passes(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        id: u32,
+        position: Vec3,
+    ) -> [Option<BlockPos>; 2] {
+        if !self.minecart_improvements() {
+            return [None; 2];
+        }
+        let [x, y, z] = self.rail_block(lp, position, true);
+        let Some(rail) = self.rail(lp, Some(id), x, y, z) else {
+            return [None; 2];
+        };
+        let pos = BlockPos::new(x, y, z);
+        let climbed = rail.shape.upper_exit();
+        [
+            Some(pos.offset(0, -1, 0)),
+            climbed.map(|[dx, dy, dz]| pos.offset(dx, dy, dz)),
+        ]
+    }
+
     /// Publish a cart's velocity into its base.
     fn set_cart_velocity(
         &mut self,
@@ -187,3 +219,5 @@ impl ServerGame<'_> {
 use sunrise_gameplay_common::game::collision_source::CollisionSourceGameExt1 as _;
 
 use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;
+
+use sunrise_gameplay_common::game::cart_rails::CartRailsGameExt1 as _;
