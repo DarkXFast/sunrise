@@ -433,8 +433,10 @@ impl crate::game::ServerGame<'_> {
             damage: 0,
             extra: None,
         };
+        let old_held = self.common.held(&lp.common).cloned();
         let mut rows = Vec::new();
         for seed in [0_i64, 1, 42, 123456789, -1] {
+            *self.common.held_mut(&mut lp.common) = Some(rod.clone());
             let position = lp
                 .common
                 .pl
@@ -471,6 +473,7 @@ impl crate::game::ServerGame<'_> {
                 "seed": seed, "level_next": lp.common.lv.world.random.get_mut().next_long(), "items": items, "xp": xp,
             }));
         }
+        *self.common.held_mut(&mut lp.common) = old_held;
         rows
     }
     /// Exercise `FishingHook.tick` in a still-water block on the server.
