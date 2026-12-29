@@ -8,12 +8,14 @@
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
+#[cfg(any(target_os = "linux", test))]
 const MISSING_DISPLAY_MESSAGE: &str = concat!(
     "No display server is configured. `--offscreen` still needs a display for rendering; ",
     "use `--headless` for control-only runs, or run `sunrise-ctl launch --offscreen` ",
     "under Xvfb to render."
 );
 
+#[cfg(any(target_os = "linux", test))]
 fn has_display_server(
     display: Option<&std::ffi::OsStr>,
     wayland_display: Option<&std::ffi::OsStr>,
@@ -25,6 +27,7 @@ fn has_display_server(
         .any(|value| !value.is_empty())
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn display_requirement(
     headless: bool,
     display_configured: bool,
