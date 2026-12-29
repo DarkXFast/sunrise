@@ -90,19 +90,45 @@ pub trait ModSlotSource: Send + Sync + 'static {
     /// composition stays deterministic. Empty means no stacks, not an error.
     /// Missing entity, position, or other context the source needs answers empty,
     /// not an error. Unknown network or storage answers empty.
-    fn resolve(&self, context: &dyn SlotSourceContext) -> Result<Vec<Option<ItemStack>>, String>;
+    fn resolve(
+        &self,
+        context: &mut dyn SlotSourceContext,
+    ) -> Result<Vec<Option<ItemStack>>, String>;
+}
+
+/// The entity or block whose slots a command reads (`LootContextParams.CONTAINER`).
+// no wire: borrows the command's target for one resolve call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum SlotSourceContainer<'a> {
+    /// A targeted entity.
+    Entity {
+        /// Entity type id.
+        kind: &'a str,
+        /// Entity position.
+        position: (f64, f64, f64),
+    },
+    /// A targeted container block, in the command's level.
+    Block {
+        /// Block position.
+        position: [i32; 3],
+    },
 }
 
 /// Facts a bound slot source may read while resolving.
-/// This borrow cannot be retained. Loot params are present on a loot roll and
-/// absent on an execute command that supplies only live entity and position.
+/// This borrow cannot be retained. A loot roll supplies loot params. A command
+/// (`ItemCommands.getSlotsFromProvider`) supplies the command source's entity and
+/// position, and the entity or block it targets as the container.
 pub trait SlotSourceContext {
-    /// Loot parameters when this resolution is a loot roll; `None` for execute.
+    /// Loot parameters when this resolution is a loot roll; `None` for a command.
     fn params(&self) -> Option<LootParamsView<'_>>;
-    /// Origin entity id when the caller has one; missing answers empty at resolve.
+    /// Entity type id of `THIS_ENTITY`: the roll's, or the entity that runs the command.
+    /// Missing answers empty at resolve.
     fn entity(&self) -> Option<&str>;
-    /// Origin position when the caller has one; missing answers empty at resolve.
+    /// `ORIGIN`: the roll's, or the command source's position. Missing answers empty at resolve.
     fn position(&self) -> Option<(f64, f64, f64)>;
+    /// `CONTAINER`: what a command reads slots from; `None` for a loot roll.
+    fn container(&self) -> Option<SlotSourceContainer<'_>>;
     /// Authoritative merged tags of this evaluation.
     fn tags(&self) -> &dyn Tags;
 }

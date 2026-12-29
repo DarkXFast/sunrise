@@ -298,6 +298,12 @@ codec's own fields. `decode` runs once at load/bind time into an immutable bound
 `ModSlotSource`. `resolve` answers the addressed stacks in stable order; empty
 means no stacks, not an error. Missing entity or position answers empty.
 
+`resolve(&self, context: &mut dyn SlotSourceContext)` reads its facts from the
+context. In a command, `entity()` and `position()` are the entity and position
+the command runs as and at, and `container()` is the entity or block it targets,
+as in vanilla's `ItemCommands.getSlotsFromProvider`. A loot roll has `params()`,
+its own entity and origin, and no container.
+
 Loot bind and slot-source validation accept a registered type and refuse an
 unknown one, naming it. A bound source nested in vanilla `group`, `filtered` or
 `limit_slots` keeps that vanilla order. `/execute if items|slots` and

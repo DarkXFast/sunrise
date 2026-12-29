@@ -29,6 +29,10 @@ pub(in crate::game) mod slot_sources;
 #[path = "mod_container_command_tests.rs"]
 mod mod_container_command_tests;
 
+#[cfg(test)]
+#[path = "slot_source_context_tests.rs"]
+mod slot_source_context_tests;
+
 /// The context an item modifier runs in: where the command runs, and the entity that runs it.
 struct ModifierContext {
     origin: [f64; 3],

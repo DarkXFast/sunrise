@@ -161,7 +161,10 @@ impl ModSlotSource for OwnedSlotSource {
     fn referenced_context_params(&self) -> Vec<Identifier> {
         self.params.clone()
     }
-    fn resolve(&self, context: &dyn SlotSourceContext) -> Result<Vec<Option<ItemStack>>, String> {
+    fn resolve(
+        &self,
+        context: &mut dyn SlotSourceContext,
+    ) -> Result<Vec<Option<ItemStack>>, String> {
         let owner = self.rule.owner();
         owner
             .call("slot source type", "slot_source_resolve", || {

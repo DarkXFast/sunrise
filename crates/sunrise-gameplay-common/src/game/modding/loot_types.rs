@@ -6,7 +6,7 @@ mod tests;
 use mod_api::{
     BlockKey, DamageTypeKey, FluidKey, Identifier, ItemKey, ItemStack, ModLootCondition,
     ModLootConditionCodec, ModLootFunction, ModLootFunctionCodec, ModSlotSource,
-    ModSlotSourceCodec, SlotSourceContext, TagKey, TagMembers, Tags,
+    ModSlotSourceCodec, SlotSourceContainer, SlotSourceContext, TagKey, TagMembers, Tags,
 };
 use std::sync::Arc;
 use sunrise_core::fast_hash::FxHashMap;
@@ -191,13 +191,16 @@ impl LootRegisteredSlotSource for FactsSlotSource {
         call: SlotSourceCall<'_>,
     ) -> Result<Vec<Option<RegisteredSlotCopy>>, LootError> {
         let parts = LootParamRows::new(call.facts, call.rows, call.reads)?;
-        let context = SlotFactsContext {
+        let mut context = SlotFactsContext {
             parts: &parts,
             facts: call.facts,
             rows: call.rows,
             tags: RowTags(call.rows),
         };
-        let stacks = self.rule.resolve(&context).map_err(LootError::Registered)?;
+        let stacks = self
+            .rule
+            .resolve(&mut context)
+            .map_err(LootError::Registered)?;
         stacks
             .into_iter()
             .map(|slot| slot.map(slot_copy).transpose())
@@ -238,12 +241,14 @@ fn slot_copy(stack: ItemStack) -> Result<RegisteredSlotCopy, LootError> {
 
 /// Decode and resolve a registered slot source for a command read.
 /// `None` means the type is not registered. Decode, resolve and count errors name the type.
-/// Execute has no loot params. Command tags are unavailable until the command side lends a live snapshot.
+/// `entity` and `position` are the command source's and `container` is the target, as
+/// `ItemCommands.getSlotsFromProvider` binds them. Commands have no loot params. Command tags are unavailable until the command side lends a live snapshot.
 pub fn resolve_registered_slot_source(
     kind: &str,
     data: &serde_json::Value,
     entity: Option<&str>,
-    position: Option<(f64, f64, f64)>,
+    position: (f64, f64, f64),
+    container: SlotSourceContainer<'_>,
 ) -> Result<Option<Vec<Option<RegisteredSlotCopy>>>, String> {
     let canonical = Identifier::parse(kind)
         .map(|id| id.to_string())
@@ -257,13 +262,14 @@ pub fn resolve_registered_slot_source(
         .map_err(|reason| format!("slot source type {canonical}: {reason}"))?;
     known_params(&rule.referenced_context_params())
         .map_err(|reason| format!("slot source type {canonical}: {reason}"))?;
-    let context = CommandSlotContext {
+    let mut context = CommandSlotContext {
         entity,
         position,
+        container,
         tags: UnavailableTags,
     };
     let stacks = rule
-        .resolve(&context)
+        .resolve(&mut context)
         .map_err(|reason| format!("slot source type {canonical}: {reason}"))?;
     stacks
         .into_iter()
@@ -278,7 +284,8 @@ pub fn resolve_registered_slot_source(
 
 struct CommandSlotContext<'a> {
     entity: Option<&'a str>,
-    position: Option<(f64, f64, f64)>,
+    position: (f64, f64, f64),
+    container: SlotSourceContainer<'a>,
     tags: UnavailableTags,
 }
 impl SlotSourceContext for CommandSlotContext<'_> {
@@ -289,7 +296,10 @@ impl SlotSourceContext for CommandSlotContext<'_> {
         self.entity
     }
     fn position(&self) -> Option<(f64, f64, f64)> {
-        self.position
+        Some(self.position)
+    }
+    fn container(&self) -> Option<SlotSourceContainer<'_>> {
+        Some(self.container)
     }
     fn tags(&self) -> &dyn Tags {
         &self.tags
@@ -348,6 +358,9 @@ impl SlotSourceContext for SlotFactsContext<'_> {
         self.facts
             .origin
             .map(|origin| (origin.x, origin.y, origin.z))
+    }
+    fn container(&self) -> Option<SlotSourceContainer<'_>> {
+        None
     }
     fn tags(&self) -> &dyn Tags {
         &self.tags
@@ -1129,7 +1142,7 @@ mod slot_source_bridge_tests {
     use super::*;
     use mod_api::{
         Hooks, Identifier, ItemStack, ModEntry, ModSlotSource, ModSlotSourceCodec, Registrar,
-        RegistrationContext, SlotSourceContext,
+        RegistrationContext, SlotSourceContainer, SlotSourceContext,
     };
     use serde_json::json;
     use std::sync::Arc;
@@ -1168,7 +1181,7 @@ mod slot_source_bridge_tests {
     impl ModSlotSource for NetworkSource {
         fn resolve(
             &self,
-            context: &dyn SlotSourceContext,
+            context: &mut dyn SlotSourceContext,
         ) -> Result<Vec<Option<ItemStack>>, String> {
             if context.entity().is_none() || context.position().is_none() {
                 return Ok(Vec::new());
@@ -1195,6 +1208,19 @@ mod slot_source_bridge_tests {
                     .set_components(patch)
                     .map_err(|error| format!("custom_data: {error:?}"))?;
                 return Ok(vec![Some(stack)]);
+            }
+            if self.network == "container" {
+                return Ok(match context.container() {
+                    Some(SlotSourceContainer::Block {
+                        position: [4, 5, 6],
+                    }) if context.params().is_none()
+                        && context.entity() == Some("test:machine")
+                        && context.position() == Some((1.0, 2.0, 3.0)) =>
+                    {
+                        vec![None]
+                    }
+                    _ => Vec::new(),
+                });
             }
             if self.network != "main" {
                 return Ok(Vec::new());
@@ -1695,6 +1721,27 @@ mod slot_source_bridge_tests {
         });
     }
 
+    const TARGET: SlotSourceContainer<'static> = SlotSourceContainer::Block {
+        position: [4, 5, 6],
+    };
+
+    #[test]
+    fn a_command_target_is_the_container_and_a_loot_roll_has_none() {
+        with_network(|| {
+            let slots = resolve_registered_slot_source(
+                "example:network_slot",
+                &json!({"type":"example:network_slot","network":"container"}),
+                Some("test:machine"),
+                (1.0, 2.0, 3.0),
+                TARGET,
+            )
+            .unwrap()
+            .expect("registered");
+            assert_eq!(slots, vec![None]);
+            assert!(copies("container", true).is_empty());
+        });
+    }
+
     #[test]
     fn command_resolve_runs_decode_keeps_order_and_names_errors() {
         with_network(|| {
@@ -1703,7 +1750,8 @@ mod slot_source_bridge_tests {
                 "example:network_slot",
                 &data,
                 Some("test:machine"),
-                Some((1.0, 2.0, 3.0)),
+                (1.0, 2.0, 3.0),
+                TARGET,
             )
             .unwrap()
             .expect("registered");
@@ -1711,7 +1759,8 @@ mod slot_source_bridge_tests {
                 "example:network_slot",
                 &data,
                 Some("test:machine"),
-                Some((1.0, 2.0, 3.0)),
+                (1.0, 2.0, 3.0),
+                TARGET,
             )
             .unwrap()
             .expect("registered");
@@ -1731,7 +1780,8 @@ mod slot_source_bridge_tests {
                 "example:network_slot",
                 &json!({"type":"example:network_slot","network":"patched"}),
                 Some("test:machine"),
-                Some((1.0, 2.0, 3.0)),
+                (1.0, 2.0, 3.0),
+                TARGET,
             )
             .unwrap()
             .expect("registered");
@@ -1745,7 +1795,8 @@ mod slot_source_bridge_tests {
                 "example:network_slot",
                 &json!({"type":"example:network_slot"}),
                 Some("test:machine"),
-                Some((1.0, 2.0, 3.0)),
+                (1.0, 2.0, 3.0),
+                TARGET,
             )
             .expect_err("missing network");
             assert!(decode.contains("example:network_slot"), "{decode}");
@@ -1754,7 +1805,8 @@ mod slot_source_bridge_tests {
                     "example:missing",
                     &json!({"type":"example:missing"}),
                     Some("test:machine"),
-                    Some((1.0, 2.0, 3.0)),
+                    (1.0, 2.0, 3.0),
+                    TARGET,
                 )
                 .unwrap(),
                 None

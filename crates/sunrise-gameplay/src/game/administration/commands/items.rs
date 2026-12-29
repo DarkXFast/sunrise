@@ -1,6 +1,7 @@
 //! `/item` (ItemCommands) and `if items`/`if slots`: addressing the item
 //! slots of the player, mobs, armor stands, item frames and containers.
 use super::{Arg, Context, R, Target, err};
+use mod_api::SlotSourceContainer;
 use sunrise_command::{CommandError, args::ItemInput};
 use sunrise_core::nbt::Tag;
 use sunrise_game_data::text::Text;
@@ -350,12 +351,30 @@ impl crate::game::ServerGame<'_> {
         source: &serde_json::Value,
     ) -> R<Vec<Option<ItemStack>>> {
         let kind = slot_sources::source_type_id(source);
-        let (entity, position) = self.command_slot_source_context(lp, owner);
+        let entity = self
+            .source_entity(lp)
+            .map(|entity| self.target_type(lp, entity))
+            .filter(|kind| !kind.is_empty());
+        let [x, y, z] = self.source_position(lp);
+        let target;
+        let container = match owner {
+            Owner::Block(position) => SlotSourceContainer::Block {
+                position: *position,
+            },
+            Owner::Entity(entity) => {
+                target = self.slot_container_entity(lp, *entity)?;
+                SlotSourceContainer::Entity {
+                    kind: &target.0,
+                    position: target.1,
+                }
+            }
+        };
         match sunrise_gameplay_common::game::loot_types::resolve_registered_slot_source(
             &kind,
             source,
             entity.as_deref(),
-            position,
+            (x, y, z),
+            container,
         ) {
             Ok(Some(copies)) => copies
                 .into_iter()
@@ -377,24 +396,16 @@ impl crate::game::ServerGame<'_> {
             Err(error) => Err(err("argument.resource_or_id.failed_to_parse", &[&error])),
         }
     }
-    fn command_slot_source_context(
+    /// The type and position of an entity a command targets, for a slot source's CONTAINER.
+    fn slot_container_entity(
         &self,
         lp: &crate::game::server_side::ServerTurn,
-        owner: &Owner,
-    ) -> (Option<String>, Option<(f64, f64, f64)>) {
-        match owner {
-            Owner::Block(p) => (
-                None,
-                Some((f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))),
-            ),
-            Owner::Entity(target) => {
-                let entity = self.target_type(lp, *target);
-                let entity = (!entity.is_empty()).then_some(entity);
-                let position = self
-                    .target_position(lp, *target)
-                    .map(|p| (p[0], p[1], p[2]));
-                (entity, position)
-            }
+        target: Target,
+    ) -> R<(String, (f64, f64, f64))> {
+        let kind = self.target_type(lp, target);
+        match self.target_position(lp, target) {
+            Some([x, y, z]) if !kind.is_empty() => Ok((kind, (x, y, z))),
+            _ => Err(err("argument.entity.notfound.entity", &[])),
         }
     }
     /// `SlotCollection.itemCopies` / `size`: transforms apply to the

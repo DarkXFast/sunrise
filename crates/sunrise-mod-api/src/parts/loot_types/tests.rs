@@ -34,7 +34,7 @@ impl crate::ModSlotSourceCodec for Codec {
 impl crate::ModSlotSource for Rule {
     fn resolve(
         &self,
-        _: &dyn crate::SlotSourceContext,
+        _: &mut dyn crate::SlotSourceContext,
     ) -> Result<Vec<Option<crate::ItemStack>>, String> {
         Ok(Vec::new())
     }
