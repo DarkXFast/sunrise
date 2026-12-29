@@ -541,6 +541,24 @@ fn loot_replace_block_offers_a_jukebox_the_stacks_own_song() {
     });
 }
 
+/// A single chest ends at `inventory.17`: slot 26 is written before the index exception ends the
+/// command, however long the range is.
+#[test]
+#[ignore = "daily"]
+fn loot_replace_block_fills_a_chests_last_slot_and_then_fails() {
+    with_loot_game(|game| {
+        game.with_turn(|game, lp| {
+            for count in [2, i32::MAX] {
+                assert!(game.run_command(lp, "setblock 4 200 4 chest destroy"));
+                let target = format!("block 4 200 4 inventory.17 {count}");
+                let said = loot_replace(game, lp, &target, &["stone", "dirt"]);
+                assert_eq!(said, (UNEXPECTED.to_owned(), -7), "{count}");
+                assert_eq!(held(game, lp, 25..27), ["", "stone"], "{count}");
+            }
+        });
+    });
+}
+
 /// A decorated pot has one slot and counts every stack offered to another.
 #[test]
 #[ignore = "daily"]
