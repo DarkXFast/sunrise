@@ -753,7 +753,7 @@ pub enum After {
     Trade(Box<super::super::lan_menu_data::Effect>),
     /// `Block.popResource`.
     Drop([i32; 3], ItemStack),
-    /// `Player.drop(stack, false)` by `player`: what no longer fits, thrown from `eye` in `level` even if the record is gone.
+    /// `Player.drop(stack, false)` by `player`: what no longer fits, thrown from `eye` in `level` as an ordinary drop even if they died since.
     PlayerDrop {
         player: PlayerKey,
         body: BodyGuard,

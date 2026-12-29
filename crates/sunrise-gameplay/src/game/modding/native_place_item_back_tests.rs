@@ -3,7 +3,7 @@
 use crate::game::native_guest_turn_tests::{add_fixture_guest_listening, place_host, with_guests};
 use crate::game::server_side::{ServerAt, ServerAtRef, ServerPlayers};
 use mod_api::{Host, HostTransaction, ItemStack, PlayerDataRefusal, PlayerRef, StackWriteError};
-use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, mpsc::Receiver};
 use sunrise_items::items::ItemStack as EngineStack;
 use sunrise_protocol::{buf::Reader, packets::play::Clientbound as C};
 use sunrise_sim::lan::Out;
@@ -254,6 +254,132 @@ fn the_local_host_places_and_drops() {
             assert_eq!(thrown(lp, "cobblestone"), [(63, 40, false, false)]);
         });
     });
+}
+
+/// Records the UUID each `item_toss` names.
+struct Tosses(Arc<Mutex<Vec<u128>>>);
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Tosses {
+    fn item_toss(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::ItemTossEvent,
+    ) -> mod_api::Flow {
+        self.0.lock().unwrap().push(event.player);
+        mod_api::Flow::Continue
+    }
+}
+
+fn fill_with_dirt(common: &mut sunrise_gameplay_common::game::CommonPlayer) {
+    common.inventory = vec![Some(EngineStack::new("minecraft:dirt", 64)); 36];
+    common.offhand = Some(EngineStack::new("minecraft:dirt", 64));
+}
+
+fn kill_acting(lp: &mut Turn) {
+    let body = lp.common.pl.player.as_mut().unwrap();
+    body.set_health(0.0, false).unwrap();
+}
+
+/// The one stone stack thrown: an ordinary drop, moving, that `item_toss` heard for `player`.
+fn assert_tossed(lp: &Turn, heard: &Mutex<Vec<u128>>, player: PlayerRef) {
+    assert_eq!(thrown(lp, "stone"), [(3, 40, false, false)]);
+    assert_eq!(*heard.lock().unwrap(), [player.uuid()]);
+    let mut items = lp.common.lv.bodies.items.iter();
+    let (key, _) = items
+        .find(|(_, item)| &*item.stack.item == "minecraft:stone")
+        .unwrap();
+    let velocity = lp.common.lv.store.base(key).unwrap().velocity;
+    assert!(velocity.length_squared() > 0.0, "thrown, not laid down");
+}
+
+fn with_tosses(name: &str, test: impl FnOnce(&Mutex<Vec<u128>>)) {
+    sunrise_gameplay_common::game::in_own_process(name, || {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let listener = Box::new(Tosses(heard.clone()));
+        let mods = vec![mod_api::ModEntry::new("toss-probe", listener)];
+        mod_platform::testing::with_mods(mods.into(), || test(&heard));
+    });
+}
+
+/// The overflow of a guest who dies before the commit is still tossed by them.
+#[test]
+#[ignore = "daily"]
+fn a_guest_killed_in_the_transaction_still_tosses_the_overflow() {
+    with_tosses(
+        "game::server_side::native_place_item_back_tests::a_guest_killed_in_the_transaction_still_tosses_the_overflow",
+        |heard| {
+            with_listening_guest(|game, lp, player, _| {
+                fill_with_dirt(&mut record(game).common);
+                let stone = stack(game, lp, "stone", 3);
+                let _: Result<(), ()> = game.storage_transaction(lp, |game, lp, _| {
+                    let host = &mut ServerAt { g: game, lp };
+                    assert_eq!(player.place_item_back(host, stone, true), Ok(None));
+                    let mut body = record(game).body_parts();
+                    body.death.dead = true;
+                    body.body.set_health(0.0);
+                    assert!(thrown(lp, "stone").is_empty());
+                    Ok(())
+                });
+                assert_tossed(lp, heard, player);
+            });
+        },
+    );
+}
+
+/// A guest who dies under another player's nested turn tosses once their own turn is back.
+#[test]
+#[ignore = "daily"]
+fn a_suspended_guest_killed_in_the_transaction_still_tosses_the_overflow() {
+    with_tosses(
+        "game::server_side::native_place_item_back_tests::a_suspended_guest_killed_in_the_transaction_still_tosses_the_overflow",
+        |heard| {
+            with_listening_guest(|game, lp, player, _| {
+                fill_with_dirt(&mut record(game).common);
+                let stone = stack(game, lp, "stone", 3);
+                game.as_player(lp, GUEST, |game, lp| {
+                    game.open_storage_transaction(lp);
+                    let host = &mut ServerAt { g: game, lp };
+                    assert_eq!(player.place_item_back(host, stone, true), Ok(None));
+                    kill_acting(lp);
+                    game.as_player(lp, 13, |game, lp| {
+                        game.close_storage_transaction(lp, true);
+                        assert!(thrown(lp, "stone").is_empty());
+                    })
+                    .unwrap();
+                    assert_tossed(lp, heard, player);
+                })
+                .unwrap();
+            });
+        },
+    );
+}
+
+/// The host's own body, killed before the commit, tosses the same way.
+#[test]
+#[ignore = "daily"]
+fn the_local_host_killed_in_the_transaction_still_tosses_the_overflow() {
+    with_tosses(
+        "game::server_side::native_place_item_back_tests::the_local_host_killed_in_the_transaction_still_tosses_the_overflow",
+        |heard| {
+            with_guests(|game| {
+                game.with_turn(|game, lp| {
+                    game.server.serving =
+                        Some(crate::game::server_side::integrated::Serving::fixture(0));
+                    place_host(game, lp);
+                    let player = game.player(lp, 99).unwrap();
+                    fill_with_dirt(&mut lp.common.pl);
+                    let stone = stack(game, lp, "stone", 3);
+                    let _: Result<(), ()> = game.storage_transaction(lp, |game, lp, _| {
+                        let host = &mut ServerAt { g: game, lp };
+                        assert_eq!(player.place_item_back(host, stone, true), Ok(None));
+                        kill_acting(lp);
+                        Ok(())
+                    });
+                    assert_tossed(lp, heard, player);
+                });
+            });
+        },
+    );
 }
 
 /// Each refusal has its own name, places nothing and sends nothing.
