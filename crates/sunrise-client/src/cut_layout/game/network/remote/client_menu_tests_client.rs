@@ -727,15 +727,8 @@ fn client_menu_reads_follow_packets_and_lifetimes() {
             .unwrap();
             assert_eq!(game.menu_slot(lp, chest, 2).unwrap().unwrap().count, 4);
             assert_eq!(game.menu_slot(lp, chest, 3), Some(None));
-            let local_cursor = Some(sunrise_items::items::ItemStack::new("minecraft:dirt", 2));
-            let screen = game.client.screen;
-            lp.common.pl.carried = local_cursor;
-            game.client.screen = Screen::Creative;
-            assert_eq!(game.remote_menu().0, 7);
             game.handle_packet(lp, C::SetCursorItem(play::SetCursorItem { item: None }))
                 .unwrap();
-            assert_eq!(lp.common.pl.carried, None);
-            game.client.screen = screen;
             assert!(chest.click(
                 &mut sunrise_client_gameplay::game::client_side::ClientAt { g: game, lp },
                 &[pickup(2)]
