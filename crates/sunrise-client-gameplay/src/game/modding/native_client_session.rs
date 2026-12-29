@@ -1112,6 +1112,12 @@ pub mod tests {
                 let with_book = game
                     .block_state_id("minecraft:lectern[has_book=true]")
                     .unwrap();
+                let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), std::sync::Arc::new(chunk));
                 lp.common
                     .lv
                     .world
@@ -1133,6 +1139,9 @@ pub mod tests {
                 let _server = logged_client(game, lp);
                 // After login, a lectern with has_book and a tracked book still
                 // reads None while no menu is open.
+                let world = &lp.common.lv.world;
+                assert_eq!(world.block(pos.x, pos.y, pos.z), with_book);
+                assert!(world.block_entities.contains_key(&(pos.x, pos.y, pos.z)));
                 assert_eq!(
                     game.at_ref(lp).client_session().client_open_book_menu(),
                     None,
