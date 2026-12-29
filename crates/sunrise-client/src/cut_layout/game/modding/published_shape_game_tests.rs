@@ -864,13 +864,9 @@ fn outline_shape_part_targets_and_draws_for_held_configurator() {
                     lp,
                     sunrise_core::position::ChunkPos::new(0, 0),
                 );
-                lp.common
-                    .pl
-                    .player
-                    .set_live(sunrise_sim::motion::PlayerMotion::new(
-                        game.motion,
-                        Vec3::new(2.5, 66.0, 2.5),
-                    ));
+                let body =
+                    sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(2.5, 66.0, 2.5));
+                game.hold_console_body(lp, Box::new(body));
                 bind_local_player(game, lp, 20, 123);
                 game.update_chunk_tickets(lp);
                 let pos = [2, 64, 2];
