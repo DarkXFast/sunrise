@@ -243,6 +243,13 @@ fn rewrite_sdk_and_local_paths(
     api_source: &Path,
     visited: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
+    const DEPENDENCY_SECTIONS: [&str; 5] = [
+        "dependencies",
+        "build-dependencies",
+        "build_dependencies",
+        "dev-dependencies",
+        "dev_dependencies",
+    ];
     if !visited.insert(relative.to_path_buf()) {
         return Ok(());
     }
@@ -278,7 +285,7 @@ fn rewrite_sdk_and_local_paths(
             Ok(())
         };
 
-    for section in ["dependencies", "build-dependencies", "build_dependencies"] {
+    for section in DEPENDENCY_SECTIONS {
         if let Some(table) = manifest
             .get_mut(section)
             .and_then(toml::Value::as_table_mut)
@@ -294,7 +301,7 @@ fn rewrite_sdk_and_local_paths(
             let Some(config) = config.as_table_mut() else {
                 continue;
             };
-            for section in ["dependencies", "build-dependencies", "build_dependencies"] {
+            for section in DEPENDENCY_SECTIONS {
                 if let Some(table) = config.get_mut(section).and_then(toml::Value::as_table_mut) {
                     rewrite_table(table, &mut local_children)?;
                 }
@@ -580,6 +587,70 @@ fn format_refusals(refused: &[String], failed_mods: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::rust::Unpacked;
+
+    #[test]
+    fn rewrites_sdk_dev_dependencies_for_the_probe() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let api_source = root.join("api-source");
+        let helper = root.join("helpers/support");
+        fs::create_dir_all(&helper).unwrap();
+        fs::write(
+            helper.join("Cargo.toml"),
+            r#"
+                [package]
+                name = "support"
+                version = "0.1.0"
+                edition = "2021"
+
+                [dev_dependencies]
+                sdk = { package = "sunrise-mod-api", path = "../../.sunrise/sdk/api/crates/sunrise-mod-api", features = ["testing"] }
+            "#,
+        )
+        .unwrap();
+        let mut manifest: toml::Table = r#"
+            [package]
+            name = "probe-demo"
+            version = "0.1.0"
+            edition = "2024"
+
+            [dev-dependencies]
+            sunrise-mod-api = { path = ".sunrise/sdk/api/crates/sunrise-mod-api", features = ["testing"] }
+
+            [target.'cfg(unix)'.dev-dependencies]
+            support = { path = "helpers/support" }
+            sunrise-mod-vocab = { path = ".sunrise/sdk/api/crates/sunrise-mod-vocab" }
+        "#
+        .parse()
+        .unwrap();
+        rewrite_sdk_and_local_paths(
+            root,
+            Path::new(""),
+            &mut manifest,
+            &api_source,
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
+
+        let api_path = api_source.join("crates/sunrise-mod-api");
+        let vocab_path = api_source.join("crates/sunrise-mod-vocab");
+        assert_eq!(
+            manifest["dev-dependencies"]["sunrise-mod-api"]["path"].as_str(),
+            api_path.to_str()
+        );
+        assert_eq!(
+            manifest["target"]["cfg(unix)"]["dev-dependencies"]["sunrise-mod-vocab"]["path"]
+                .as_str(),
+            vocab_path.to_str()
+        );
+        let manifest: toml::Table = fs::read_to_string(helper.join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let sdk = &manifest["dev_dependencies"]["sdk"];
+        assert_eq!(sdk["path"].as_str(), api_path.to_str());
+        assert_eq!(sdk["features"][0].as_str(), Some("testing"));
+    }
 
     fn current_toolchain(cargo_home: PathBuf) -> Unpacked {
         let out = Command::new("rustc")
