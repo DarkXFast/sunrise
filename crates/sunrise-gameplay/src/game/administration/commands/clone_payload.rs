@@ -1,5 +1,6 @@
-//! Snapshot position-owned block-entity extras with clone's selected block entities.
+//! Snapshot what the level keeps beside clone's selected block entities.
 use sunrise_core::nbt::Tag;
+use sunrise_gameplay_common::hoppers::HopperState;
 use sunrise_level::containers::BlockEntity;
 use sunrise_level::world::BlockEntityExtras;
 
@@ -7,6 +8,7 @@ pub(in crate::game) struct CloneBlockPayload {
     entity: Option<BlockEntity>,
     name: Option<Tag>,
     extras: BlockEntityExtras,
+    hopper: Option<HopperState>,
 }
 impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn clone_block_payload(
@@ -18,6 +20,9 @@ impl crate::game::ServerGame<'_> {
             entity: lp.common.lv.world.block_entities.get(&key).cloned(),
             name: lp.common.lv.world.block_names.get(&key).cloned(),
             extras: lp.common.lv.world.block_entity_extras(key),
+            // The clone is a new block entity: it has the cooldown, not the time of the last tick.
+            hopper: (lp.lv.hoppers.get(&key))
+                .map(|hopper| HopperState::with_cooldown(hopper.cooldown)),
         }
     }
     /// Replacements discard the previous marker before removal can access it.
@@ -53,6 +58,10 @@ impl crate::game::ServerGame<'_> {
                 .lv
                 .world
                 .set_block_entity_extras(key, payload.extras);
+            match payload.hopper {
+                Some(hopper) => lp.lv.hoppers.insert(key, hopper),
+                None => lp.lv.hoppers.remove(&key),
+            };
             self.notify_block_entity_load_additional(lp, key);
         }
     }

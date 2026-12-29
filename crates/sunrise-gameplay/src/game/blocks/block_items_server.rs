@@ -154,10 +154,6 @@ impl ServerGame<'_> {
         if let Some((placed, custom_data_loaded)) =
             self.apply_placed_item_common(lp, pos, stack, game_master)
         {
-            // `BaseContainerBlockEntity.applyImplicitComponents`: the item's lock or none.
-            if lp.common.lv.world.block_lock(key) != placed.get("lock") {
-                lp.common.lv.world.set_block_lock(key, &placed);
-            }
             if custom_data_loaded {
                 if self.data_block_name(&lp.common, pos) == "minecraft:hopper" {
                     lp.lv.hoppers.insert(key, HopperState::load(&placed));
@@ -179,6 +175,9 @@ mod command_block_placement_tests;
 #[cfg(test)]
 #[path = "locked_container_pick_tests.rs"]
 mod locked_container_pick_tests;
+#[cfg(test)]
+#[path = "container_lock_tests.rs"]
+mod container_lock_tests;
 
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt as _;
 

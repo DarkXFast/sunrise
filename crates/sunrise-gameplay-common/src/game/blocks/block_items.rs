@@ -496,6 +496,10 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let (_, entity) = save::decode_block_entity_replacing(&placed, name, previous)?;
         self.load_block_name(&mut lp.common, key, &entity, &placed);
         lp.common.lv.world.block_entities.insert(key, entity);
+        // `BaseContainerBlockEntity.applyImplicitComponents`: the item's lock or none.
+        if lp.common.lv.world.block_lock(key) != placed.get("lock") {
+            lp.common.lv.world.set_block_lock(key, &placed);
+        }
         Some((placed, custom_data_loaded))
     }
 }
