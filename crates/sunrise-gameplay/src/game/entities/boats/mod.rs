@@ -1214,6 +1214,7 @@ impl crate::game::ServerGame<'_> {
                 .insert(slot, sunrise_level::containers::BlockEntity::Chest(items));
         }
         lp.common.pl.container = Some(slot);
+        lp.pl.open_container_slots = None;
         self.server_set_acting_use(lp, false);
     }
     /// `AbstractChestBoat.openCustomInventoryScreen`: the inventory key while riding a chest boat opens its chest.

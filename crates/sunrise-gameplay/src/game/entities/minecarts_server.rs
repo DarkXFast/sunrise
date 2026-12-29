@@ -1535,6 +1535,7 @@ impl crate::game::ServerGame<'_> {
                 .insert(container, BlockEntity::Chest(items));
         }
         lp.common.pl.container = Some(container);
+        lp.pl.open_container_slots = None;
         self.server_set_acting_use(lp, false);
     }
     /// `OldMinecartBehavior.pushAndPickupEntities` for living entities in cart `key`'s box (0.2 wider on each side): an eligible mob boards a moving rideable cart; others get `Entity.push`.
