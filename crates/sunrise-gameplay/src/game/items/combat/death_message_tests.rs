@@ -7,13 +7,13 @@ use crate::game::native_entity_refs::tests::{
     bind_local_player, fixture_resident_column, with_game_at,
 };
 use mod_api::{GeneralEntityCategory, GeneralSavePolicy, Hooks, Registrar};
-use sunrise_core::nbt::Tag;
+use sunrise_core::geometry::Vec3;
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::Dim;
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 use sunrise_gameplay_common::game::commands_common::{CommandsCommonGameExt2 as _, Target};
 use sunrise_gameplay_common::game::general::{GeneralEntityRecord, GeneralTypeEnvelope};
-use sunrise_sim::lan::playerdata::ints_uuid;
+use sunrise_sim::{lan::playerdata::ints_uuid, motion::PlayerMotion};
 
 struct DeclareDummy;
 #[mod_api::__subscriptions]
@@ -54,16 +54,19 @@ fn with_survival_player(
                 game.native_level_opened(lp, Dim::Overworld);
                 game.build_registries();
                 fixture_resident_column(&mut lp.common.lv.world, (0, 0));
-                bind_local_player(game, lp, 1, 1);
-                lp.common.pl.creative = false;
-                if let Some(p) = lp.common.pl.player.as_mut() {
-                    p.set_health(20.0, false).unwrap();
-                    p.health.dead = false;
-                    p.health.invulnerable_time = 0;
-                    p.health.hurt.cooldown = 0;
-                    p.events.clear();
-                }
-                test(game, lp);
+                let body = Box::new(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)));
+                game.with_console_body(lp, body, |game, lp| {
+                    bind_local_player(game, lp, 1, 1);
+                    lp.common.pl.creative = false;
+                    if let Some(p) = lp.common.pl.player.as_mut() {
+                        p.set_health(20.0, false).unwrap();
+                        p.health.dead = false;
+                        p.health.invulnerable_time = 0;
+                        p.health.hurt.cooldown = 0;
+                        p.events.clear();
+                    }
+                    test(game, lp);
+                });
             })
         })
     });
@@ -76,29 +79,13 @@ fn spawn_vanilla(
     uuid: [i32; 4],
     custom_name: Option<&str>,
 ) -> Target {
-    let mut fields = vec![
-        ("id".into(), Tag::String(kind.into())),
-        (
-            "Pos".into(),
-            Tag::List(vec![
-                Tag::Double(0.5_f64.to_bits()),
-                Tag::Double(64.0_f64.to_bits()),
-                Tag::Double(0.5_f64.to_bits()),
-            ]),
-        ),
-        ("UUID".into(), Tag::IntArray(uuid.to_vec())),
-    ];
-    if let Some(name) = custom_name {
-        fields.push(("CustomName".into(), Tag::String(name.into())));
-    }
-    game.load_listed(
-        lp,
-        kind,
-        None,
-        None,
-        Tag::Compound(fields.into_iter().collect()),
-    )
-    .unwrap();
+    let [a, b, c, d] = uuid;
+    let name = custom_name.map_or_else(String::new, |name| format!(",CustomName:\"{name}\""));
+    let summon = format!("summon {kind} 0.5 64 0.5 {{UUID:[I;{a},{b},{c},{d}]{name}}}");
+    assert!(
+        game.as_console(lp, |game, lp| game.run_command(lp, &summon)),
+        "{summon}"
+    );
     game.target_by_uuid(lp, ints_uuid(uuid))
         .unwrap_or_else(|| panic!("spawned {kind} not found by uuid"))
 }
