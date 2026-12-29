@@ -12,7 +12,7 @@ surface = "sha256:44ecb1dac11e7c14598f1421ac69a539fcedd7821285fa1862cddfc0a2e5c5
 launcher = "sdk"
 sources = ["crates/sunrise-mod-package/src", "crates/sunrise-native-build/src"]
 note = "the read-only half of the SDK index (sdk.json) and the native-build contract"
-surface = "sha256:15496cb8990f7aca3f6aae0b4790cc2163664c6d911c9158181560e1cdd47d4e"
+surface = "sha256:70febe265d84f51a86c5a02403eacbc4579fa086f11494593824330261e475a7"
 
 [[mirror]]
 launcher = "nbt"
