@@ -498,7 +498,6 @@ fn dedicated_world_open_publishes_crafting_item_tags() {
     });
 }
 
-#[cfg(feature = "client")]
 /// The recipe book has neither a recipe without ingredients nor one a filter took out, but the
 /// advancements that name them are read, as the game opens such a world.
 #[test]
@@ -548,6 +547,7 @@ fn a_recipe_the_book_lacks_doesnt_keep_the_world_shut() {
     });
 }
 
+#[cfg(feature = "client")]
 #[test]
 #[ignore = "daily"]
 fn missing_original_at_reload_preserves_the_published_data_and_reports_its_owners() {
