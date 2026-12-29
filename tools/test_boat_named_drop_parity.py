@@ -51,7 +51,7 @@ def scene(boat, data, breaks, before=()):
 def groups():
     hit = f"damage @e[type=%s,{NEAR},limit=1] 10 generic"
     start = run("gamerule spawn_mobs false", "forceload add 0 0", "fill -2 200 -2 2 200 2 stone")
-    out = [("start", start + [{"op": "wait_chunks", "chunks": [[0, 0]]}, {"op": "settle"}])]
+    out = [("setup", start + [{"op": "wait_chunks", "chunks": [[0, 0]]}, {"op": "settle"}])]
     for boat in BOATS:
         for label, data in NAMES.items():
             out.append((f"{boat} {label}", scene(boat, data, hit)))
