@@ -152,7 +152,7 @@ impl ServerGame<'_> {
             return;
         }
         if mod_container {
-            lp.common.pl.container = Some(key);
+            self.record_open_container(lp, key);
             self.server_set_acting_use(lp, false);
             return;
         }

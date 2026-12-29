@@ -1090,7 +1090,7 @@ pub struct GameLevel<'w> {
     /// recount of the openers replaces (`ContainerOpenersCounter.recheckOpeners`).
     pub lid_openers: &'w mut HashMap<(i32, i32, i32), i32>,
     /// Block-entity generation owning each `lid_openers` entry (`ContainerOpenersCounter`).
-    pub lid_opener_entities: &'w mut sunrise_core::fast_hash::FxHashMap<(i32, i32, i32), u64>,
+    pub lid_opener_entities: &'w mut sunrise_core::fast_hash::FxHashMap<(i32, i32, i32), u64>, // LOOKUP
     /// The containers players have open at this moment, by position: the local
     /// player's and the guests' (`getEntitiesWithContainerOpen`). A double
     /// chest is in it as both halves.
