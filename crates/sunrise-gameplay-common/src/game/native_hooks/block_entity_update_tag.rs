@@ -262,10 +262,78 @@ impl mod_api::prelude::MathHost for ChunkSendHost<'_> {
         crate::game::startup_math_profile()
     }
 }
+// A chunk may be sent off the game thread, without its registries, tags and item tables: a read
+// that needs them answers its typed refusal instead of the area default's panic.
 /// Load-owned item key reads available without a live level.
 impl mod_api::prelude::ItemsHost for ChunkSendHost<'_> {
     fn item_key(&self, id: &mod_api::Identifier) -> Option<mod_api::ItemKey> {
         mod_api::__private::item_key_by_identifier(id)
+    }
+    fn enchantments(&self) -> Vec<mod_api::EnchantmentInfo> {
+        Vec::new()
+    }
+    fn enchantment_min_cost(&self, _: &str, _: u32) -> Option<i32> {
+        None
+    }
+    fn enchantment_supports(&self, _: &str, _: mod_api::ItemKey) -> bool {
+        false
+    }
+    fn max_stack_size(&self, _: mod_api::ItemKey) -> Option<u32> {
+        None
+    }
+    fn max_damage(&self, _: mod_api::ItemKey) -> Option<u32> {
+        None
+    }
+    fn item_default_component(&self, _: mod_api::ItemKey, _: &str) -> Option<mod_api::Tag> {
+        None
+    }
+    fn hover_name(&self, _: &mod_api::ItemStack) -> Result<mod_api::Text, mod_api::TextFormError> {
+        Err(mod_api::TextFormError::Unavailable)
+    }
+    fn item_burn_time(&self, _: mod_api::ItemKey) -> Option<i32> {
+        None
+    }
+    fn item_compost_chance(&self, _: mod_api::ItemKey) -> Option<f32> {
+        None
+    }
+    fn enchantments_compatible(&self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn item_abilities(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn entity_type_in_tag(&self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn entity_type_dimensions(&self, _: &str) -> Option<mod_api::EntityTypeDimensions> {
+        None
+    }
+    fn item_from_snbt(&self, _: &str) -> Option<mod_api::ItemStack> {
+        None
+    }
+    fn item_to_json(
+        &self,
+        _: Option<&mod_api::ItemStack>,
+    ) -> Result<String, mod_api::ItemJsonError> {
+        Err(mod_api::ItemJsonError::Unavailable)
+    }
+    fn item_from_json(
+        &self,
+        _: &str,
+    ) -> Result<Option<mod_api::ItemStack>, mod_api::ItemJsonError> {
+        Err(mod_api::ItemJsonError::Unavailable)
+    }
+    fn creative_tabs(
+        &mut self,
+        _: mod_api::CreativeTabPermissions,
+    ) -> Result<std::sync::Arc<mod_api::CreativeModeTabs>, mod_api::CreativeTabReadError> {
+        Err(mod_api::CreativeTabReadError::Unavailable)
+    }
+    fn built_creative_tabs(
+        &self,
+    ) -> Result<Option<std::sync::Arc<mod_api::CreativeModeTabs>>, mod_api::CreativeTabReadError>
+    {
+        Err(mod_api::CreativeTabReadError::Unavailable)
     }
 }
 impl mod_api::prelude::KeysHost for ChunkSendHost<'_> {
@@ -275,9 +343,68 @@ impl mod_api::prelude::KeysHost for ChunkSendHost<'_> {
     fn effect_key(&self, id: &str) -> Option<mod_api::EffectKey> {
         mod_api::__private::effect_key(id)
     }
+    fn biome(&self, _: &str) -> Result<mod_api::BiomeView<'_>, mod_api::BiomeKeyError> {
+        Err(mod_api::BiomeKeyError::Unavailable)
+    }
+    fn game_event_key(&self, _: &str) -> Option<mod_api::GameEventKey> {
+        None
+    }
+    fn registry_entry(&self, _: &str, _: &str) -> Option<mod_api::RegistryEntry> {
+        None
+    }
+    fn visit_registry_entries(
+        &self,
+        _: &str,
+        _: &mut dyn FnMut(&str) -> core::ops::ControlFlow<()>,
+    ) -> Result<core::ops::ControlFlow<()>, mod_api::RegistryReadError> {
+        Err(mod_api::RegistryReadError::Unavailable)
+    }
+    fn registry_entry_in_tag(&self, _: &mod_api::RegistryEntry, _: &str) -> Option<bool> {
+        None
+    }
+    fn block_keys(&self) -> Vec<mod_api::BlockKey> {
+        Vec::new()
+    }
+    fn item_keys(&self) -> Vec<mod_api::ItemKey> {
+        Vec::new()
+    }
+    fn entity_type_keys(&self) -> Vec<mod_api::EntityTypeKey> {
+        Vec::new()
+    }
+    fn menu_keys(&self) -> Vec<mod_api::MenuKey> {
+        Vec::new()
+    }
+    fn enchantment_keys(&self) -> Vec<mod_api::EnchantmentKey> {
+        Vec::new()
+    }
+    fn registry_protocol_id(
+        &self,
+        _: &mod_api::Identifier,
+        _: &mod_api::Identifier,
+    ) -> Option<i32> {
+        None
+    }
 }
 impl mod_api::prelude::BlockStatesHost for ChunkSendHost<'_> {
     fn fluid_key(&self, id: &str) -> Option<mod_api::FluidKey> {
         mod_api::__private::fluid_key(id)
+    }
+    fn block_state_id(&self, _: &str) -> Option<mod_api::BlockState> {
+        None
+    }
+    fn block_state_string(&self, _: mod_api::BlockState) -> Option<String> {
+        None
+    }
+    fn block_state_default(&self, _: mod_api::BlockKey) -> Option<mod_api::BlockState> {
+        None
+    }
+    fn item_crafting_remainder(&self, _: &mod_api::ItemStack) -> Option<mod_api::ItemStack> {
+        None
+    }
+    fn block_item(&self, _: mod_api::BlockKey) -> Option<mod_api::ItemKey> {
+        None
+    }
+    fn item_block(&self, _: mod_api::ItemKey) -> Option<mod_api::BlockKey> {
+        None
     }
 }

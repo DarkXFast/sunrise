@@ -566,4 +566,30 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn reads_that_need_a_live_registry_refuse_instead_of_panicking() {
+        use mod_api::prelude::{BlockStatesHost, ItemsHost, KeysHost};
+        let host = ChunkSendHost::from_send_level(ModSendLevel {
+            level: LevelRef::new(
+                mod_api::WorldEpoch::new(1),
+                mod_api::DimensionKey::OVERWORLD,
+            ),
+            game_time: 0,
+            day_time: 0,
+            tick_frozen: false,
+            server_tick_deadline: None,
+        });
+        assert_eq!(
+            host.biome("minecraft:plains").err(),
+            Some(mod_api::BiomeKeyError::Unavailable)
+        );
+        assert!(host.block_keys().is_empty());
+        assert_eq!(host.block_state_id("minecraft:stone"), None);
+        assert_eq!(
+            host.item_from_json("{}").err(),
+            Some(mod_api::ItemJsonError::Unavailable)
+        );
+        assert!(host.built_creative_tabs().is_err());
+    }
 }
