@@ -533,7 +533,8 @@ pub(crate) mod tests {
                     .insert("disabled_mod".into());
                 game.server.server_tick_deadline = Some(Instant::now() - Duration::from_secs(1));
                 let _ = sent_play(&rx);
-                lp.common.lv.world.block_log = Some(vec![pos]);
+                lp.common.lv.world.open_block_log();
+                lp.common.lv.world.log_block_change(pos);
                 game.lan_broadcast_changes(lp);
 
                 let first_tag = sent_play(&rx)
@@ -572,7 +573,7 @@ pub(crate) mod tests {
                 assert!(game.run_command(lp, "tick unfreeze"));
                 assert!(game.run_command(lp, "time set 9000"));
                 game.server.server_tick_deadline = Some(Instant::now() + Duration::from_secs(60));
-                lp.common.lv.world.block_log = Some(vec![pos]);
+                lp.common.lv.world.log_block_change(pos);
                 game.lan_broadcast_changes(lp);
 
                 let records = seen.lock().unwrap();
@@ -677,7 +678,7 @@ pub(crate) mod tests {
 
                 // Queue a Nether block-entity change, freeze the clock, set time, and tick the server.
                 game.set_root_dim(lp, Dim::Nether).unwrap();
-                lp.common.lv.world.block_log = Some(vec![pos]);
+                lp.common.lv.world.log_block_change(pos);
                 game.set_root_dim(lp, Dim::Overworld).unwrap();
                 assert!(game.run_command(lp, "tick freeze"));
                 assert!(game.run_command(lp, "time set 11000"));

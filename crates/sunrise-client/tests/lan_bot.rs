@@ -1773,12 +1773,9 @@ fn a_synced_mod_block_entity_reaches_the_chunks_players_once_a_tick() {
     if let Some(BlockEntity::Mod(m)) = s.world.block_entities.get_mut(&shown) {
         m.nbt.insert("on".into(), Tag::Byte(1));
     }
-    let log = s
-        .world
-        .block_log
-        .as_mut()
-        .expect("the hub logs block changes");
-    log.extend([shown, silent, shown]);
+    for pos in [shown, silent, shown] {
+        s.world.log_block_change(pos);
+    }
     let marker = [2, MIN_Y + 21, 2];
     s.world
         .set(marker[0], marker[1], marker[2], BlockStateId(STONE))
