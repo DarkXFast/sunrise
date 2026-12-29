@@ -103,8 +103,11 @@ impl crate::game::ServerGame<'_> {
             }
             Target::Spawner(_) => {
                 let s = bodies.ominous_spawners.get_mut(key).ok_or_else(stale)?;
-                let (item, _, after) =
-                    entity_nbt::ominous_item_spawner_from_nbt(&tag).ok_or_else(stale)?;
+                let (item, _, after) = entity_nbt::ominous_item_spawner_from_nbt(
+                    &tag,
+                    &lp.common.lv.world.item_catalog,
+                )
+                .ok_or_else(stale)?;
                 (s.item, s.spawn_item_after) = (item, after);
                 s.raw = Some(Box::new(tag.clone()));
             }
