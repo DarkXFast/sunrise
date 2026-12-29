@@ -448,6 +448,28 @@ impl DataPacks {
             .map(|(&index, resource)| (self.layers[index].0.as_str(), resource))
             .collect()
     }
+    /// The tag file `id` that clears the prepared copy down to the built-in convention entries,
+    /// which sit below every pack.
+    fn built_in_tag(id: &Identifier) -> crate::resource_source::Resource {
+        let path = id.path();
+        let name = path.strip_prefix("tags/").unwrap_or(path);
+        let name = name.strip_suffix(".json").unwrap_or(name);
+        let entries = name.match_indices('/').find_map(|(at, _)| {
+            let tag = format!("{}:{}", id.namespace(), &name[at + 1..]);
+            sunrise_world::tag_layers::convention::json_entries(&name[..at])
+                .iter()
+                .find(|(id, _)| *id == tag)
+        });
+        let mut file = entries.map_or_else(
+            || serde_json::json!({ "values": [] }),
+            |(_, json)| {
+                serde_json::from_str(json).expect("built-in convention tag JSON must parse")
+            },
+        );
+        file["replace"] = true.into();
+        crate::resource_source::Resource::bytes(file.to_string().into_bytes())
+    }
+
     /// Table loaders already start with prepared vanilla data. Drop shadowed
     /// files, but replay a conflicting tag stack in full, clearing that
     /// prepared copy first so a lower replace cannot erase vanilla entries.
@@ -455,15 +477,7 @@ impl DataPacks {
         let mut stack = self.stack(id);
         if let Some(index) = stack.iter().position(|(layer, _)| *layer == "vanilla") {
             if index > 0 && id.path().starts_with("tags/") {
-                stack.insert(
-                    0,
-                    (
-                        "vanilla",
-                        crate::resource_source::Resource::bytes(
-                            br#"{"replace":true,"values":[]}"#.to_vec(),
-                        ),
-                    ),
-                );
+                stack.insert(0, ("vanilla", Self::built_in_tag(id)));
             } else {
                 stack.drain(..=index);
             }
@@ -1977,6 +1991,20 @@ mod tests {
         assert_eq!(tags[2], br#"{"values":["test:base"]}"#);
         let store = DataStore::load(&DataPacks::new(&[&low, &vanilla, &high]));
         assert_eq!(store.files["recipe/test:x"], [b"high".to_vec()]);
+    }
+
+    #[test]
+    fn a_pack_below_vanilla_keeps_the_built_in_convention_entries() {
+        let tag = "data/c/tags/worldgen/biome/is_aquatic_icy.json";
+        let low = memory_pack("file/a", &[(tag, r#"{"values":["test:a"]}"#)]);
+        let vanilla = memory_pack("vanilla", &[(tag, r#"{"values":["test:base"]}"#)]);
+        let store = DataStore::load(&DataPacks::new(&[&low, &vanilla]));
+        let first: serde_json::Value =
+            serde_json::from_slice(&store.files["tags/c:worldgen/biome/is_aquatic_icy"][0])
+                .unwrap();
+        assert_eq!(first["replace"], true);
+        let values = first["values"].as_array().unwrap();
+        assert!(values.contains(&"minecraft:frozen_ocean".into()), "{first}");
     }
 
     #[test]

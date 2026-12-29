@@ -65,8 +65,23 @@ impl PackStack {
         })
     }
 
-    /// Content and native contributions sit immediately above vanilla, or
-    /// below all selected packs when vanilla is disabled.
+    /// `layer` of every selected pack, lowest first, with `above` (content and native
+    /// contributions) immediately above vanilla, or below all of them when vanilla is disabled.
+    pub fn ordered_layers<'a, T>(
+        &'a self,
+        above: impl IntoIterator<Item = T>,
+        layer: impl Fn(&'a DataPack) -> T,
+    ) -> Vec<T> {
+        let index = self
+            .selected_packs()
+            .position(|pack| pack.id == "vanilla")
+            .map_or(0, |i| i + 1);
+        let mut layers: Vec<T> = self.selected_packs().map(layer).collect();
+        layers.splice(index..index, above);
+        layers
+    }
+
+    /// The merged view of this load's data, in [`Self::ordered_layers`] order.
     pub fn data_packs(&self, contributed: Vec<(String, Vec<u8>)>) -> DataPacks {
         let mut layers = Vec::new();
         let mods = self.content.source().named_sources();
@@ -108,12 +123,7 @@ impl PackStack {
             sunrise_world::worldgen::overrides::CONTRIBUTED_PACK.into(),
             sunrise_assets::resource_source::ResourceSource::indexed(files),
         ));
-        let mut selected: Vec<_> = self.selected_packs().cloned().collect();
-        let index = selected
-            .iter()
-            .position(|pack| pack.id == "vanilla")
-            .map_or(0, |i| i + 1);
-        selected.splice(index..index, layers);
-        DataPacks::new(&selected.iter().collect::<Vec<_>>())
+        let layers = self.ordered_layers(layers, DataPack::clone);
+        DataPacks::new(&layers.iter().collect::<Vec<_>>())
     }
 }
