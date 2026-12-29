@@ -188,6 +188,11 @@ pub struct Setup {
     /// `--allowMissingMods`: open a world whose saved mods are missing (`missing_mods`).
     pub allow_missing_mods: bool,
 }
+/// The folder of the world the prepared server opens, for its preload.
+pub(in crate::game) fn launch_world() -> Option<PathBuf> {
+    let setup = SETUP.get()?.lock().unwrap();
+    setup.as_ref().map(|s| s.universe.join(&s.level_name))
+}
 static SETUP: OnceLock<Mutex<Option<Setup>>> = OnceLock::new();
 
 /// What the start answers when the server folder still has a `forwarding.secret`.

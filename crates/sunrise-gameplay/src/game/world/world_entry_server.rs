@@ -817,10 +817,14 @@ impl crate::game::ServerGame<'_> {
             let live = if reload {
                 self.common.res.behaviours().live_features()
             } else {
-                sunrise_world::worldgen::live::LiveFeatures::new(&generator)
-                    .ok()
-                    .flatten()
-                    .map(Arc::new)
+                sunrise_gameplay_common::game::growth_features::live_features_for(
+                    root,
+                    self.common.pack.assets.registry,
+                    stack.content.source(),
+                    &biomes.overrides,
+                )
+                .ok()
+                .flatten()
             };
             if let Some(ids) = live
                 .as_ref()

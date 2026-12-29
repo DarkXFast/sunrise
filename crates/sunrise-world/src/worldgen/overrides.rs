@@ -281,6 +281,27 @@ impl Hash for WorldgenOverrides {
     }
 }
 impl WorldgenOverrides {
+    /// Whether both give the same worldgen tables. The level stems are no part of
+    /// those: each level's generator takes its own.
+    pub fn same_tables(&self, other: &Self) -> bool {
+        let Self {
+            templates,
+            entries,
+            omitted_biomes,
+            admitted_biome_generation,
+            level_stems: _,
+            sources,
+            tags,
+            additions,
+        } = self;
+        *templates == other.templates
+            && *entries == other.entries
+            && *omitted_biomes == other.omitted_biomes
+            && *admitted_biome_generation == other.admitted_biome_generation
+            && *sources == other.sources
+            && *tags == other.tags
+            && *additions == other.additions
+    }
     /// Lazy gzip NBT entries, retaining their source generation for cache identity.
     pub fn templates(&self) -> &BTreeMap<String, sunrise_assets::resource_source::Resource> {
         &self.templates

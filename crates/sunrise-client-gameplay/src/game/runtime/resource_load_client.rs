@@ -253,6 +253,7 @@ pub fn load_resources_for_mods_with_limit(
         selected,
         cleared,
     } = roots;
+    let launch_world = launch_world.map(|folder| std::path::Path::new("saves").join(folder));
     let mut recover = |failure: &str, required: &[sunrise_client::packs::Pack]| -> Result<_> {
         log::warn!("Sunrise: resource packs failed to load: {failure}");
         clear_pack_selection()?;
@@ -344,7 +345,7 @@ pub fn load_resources_for_mods_with_limit(
                 // A failed pack starts core again from the game's own
                 // resources, which the world's preload must read: with packs
                 // it waits for the core that loaded.
-                let early = launch_world.filter(|_| root == vanilla_root);
+                let early = launch_world.as_deref().filter(|_| root == vanilla_root);
                 let build = || {
                     startup::time("core", || {
                         if is_client {
@@ -452,7 +453,7 @@ pub fn load_resources_for_mods_with_limit(
         &additional_data,
         &conditions,
         role,
-        launch_world,
+        launch_world.as_deref(),
         started,
     )?;
     let (client_pack, entity_models) = if let Some(ClientCore {
