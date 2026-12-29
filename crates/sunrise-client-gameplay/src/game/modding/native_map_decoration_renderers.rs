@@ -163,6 +163,19 @@ pub(crate) fn with_test_renderers<R>(
     f()
 }
 
+/// The surface a decoration's renderer draws on. A map's pose is scaled by 1/128, so it is not a
+/// rigid pose to track normals from (`track_normal_pose`): model parts would lose their shading.
+fn decoration_surface(
+    view: mod_api::WorldRenderView<'_>,
+    light: u32,
+    block: [i32; 3],
+    map_pose: Mat4,
+    lights: (glam::Vec3, glam::Vec3),
+    vertices: Vec<Vertex>,
+) -> BlockEntityDraw<'_> {
+    BlockEntityDraw::posed_with_view(view, light, block, map_pose, lights, vertices)
+}
+
 impl ClientGame<'_> {
     /// Invoke a registered [`MapDecorationRenderer`] for `sprite` if one exists.
     ///
@@ -215,7 +228,7 @@ impl ClientGame<'_> {
         );
         let owner = resolved.owner.as_ref();
         self.with_world_view(lp, camera, partial, None, |view| {
-            let mut surface = BlockEntityDraw::posed_with_view(
+            let mut surface = decoration_surface(
                 view,
                 light,
                 eye.map(|c| c.floor() as i32),
@@ -223,7 +236,6 @@ impl ClientGame<'_> {
                 diffuse_lights(self.nether_lighting(lp)),
                 std::mem::take(out),
             )
-            .track_normal_pose()
             .with_quad_budget(
                 self.entity_quad_capacity(),
                 self.entity_batch_reserved_quads(),
@@ -375,6 +387,50 @@ mod tests {
                 Some("minecraft:mansion")
             );
         });
+    }
+
+    /// A model part on a map's scaled pose is shaded as on the same pose without the scale.
+    #[test]
+    fn a_scaled_map_pose_keeps_a_model_parts_shading() {
+        use crate::game::client_side::native_block_entity_draw::{
+            draw_model_part,
+            tests::{draw, sprite},
+        };
+        use mod_api::{CubeListBuilder, LayerDefinition, MeshDefinition, PartPose};
+        let mut mesh = MeshDefinition::new();
+        let root = mesh.root();
+        mesh.add_or_replace_child(
+            root,
+            "marker",
+            CubeListBuilder::create().add_box([0.0; 3], [16.0; 3]),
+            PartPose::ZERO,
+        );
+        let model = LayerDefinition::create(mesh, 64, 64).bake_root();
+        let base = draw();
+        let colors = |pose: Mat4| {
+            let mut surface = decoration_surface(
+                *base.view(),
+                0x00F0_00F0,
+                [0; 3],
+                pose,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            draw_model_part(&mut surface, &model, sprite(), 0xFFFF_FFFF);
+            let colors: Vec<u32> = surface.into_vertices().iter().map(|v| v.color).collect();
+            assert_eq!(colors.len(), 24);
+            colors
+        };
+        let scaled = colors(Mat4::from_scale(glam::Vec3::splat(0.007_812_5)));
+        assert_eq!(scaled, colors(Mat4::IDENTITY));
+        assert!(
+            scaled.contains(&0xFFFF_FFFF),
+            "the up face is fully lit: {scaled:x?}"
+        );
+        assert!(
+            scaled.contains(&0xFF66_6666),
+            "the down face is darkest: {scaled:x?}"
+        );
     }
 
     #[test]

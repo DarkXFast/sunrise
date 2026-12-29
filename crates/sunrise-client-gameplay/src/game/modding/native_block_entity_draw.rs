@@ -3864,7 +3864,12 @@ fn tint_item_quad(quad: &mut [Vertex; 4], argb: u32) -> Option<[Vertex; 4]> {
 
 /// `ModelPart.render`: `part`'s faces under its own pose
 /// (`translateAndRotate`), then its children under theirs.
-fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, tint: u32) {
+pub(super) fn draw_model_part(
+    draw: &mut BlockEntityDraw,
+    part: &ModelPart,
+    sprite: Rect,
+    tint: u32,
+) {
     if !part.visible || (part.is_empty() && part.children().next().is_none()) {
         return;
     }
