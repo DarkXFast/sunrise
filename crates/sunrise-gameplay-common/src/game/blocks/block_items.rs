@@ -490,7 +490,8 @@ pub trait BlockItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let block = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
         let name = &self.res.facts().get(block).name;
         let previous = lp.common.lv.world.block_entities.get(&key);
-        let (_, entity) = save::decode_block_entity_replacing(&placed, name, previous)?;
+        let (_, mut entity) = save::decode_block_entity_replacing(&placed, name, previous)?;
+        crate::game::jukebox_common::settle_loaded_song(&mut entity, previous, self.res.items());
         self.load_block_name(&mut lp.common, key, &entity, &placed);
         lp.common.lv.world.block_entities.insert(key, entity);
         Some(custom_data_loaded)
