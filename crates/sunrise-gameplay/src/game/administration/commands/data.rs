@@ -624,6 +624,7 @@ impl crate::game::ServerGame<'_> {
         self.common.load_block_name(&mut lp.common, key, &new, tag);
         lp.common.lv.world.block_entities.insert(key, new);
         lp.common.lv.world.set_block_lock(key, tag);
+        lp.common.lv.world.set_block_components(key, tag);
         true
     }
     /// What `BlockDataAccessor.setData` tells the world after a load: `setChanged` and

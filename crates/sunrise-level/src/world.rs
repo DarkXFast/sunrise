@@ -1550,8 +1550,12 @@ impl World {
         self.keep_block_field(key, tag, "lock", lock);
     }
     /// `BlockEntity.setComponents` with those of `tag`, the block entity as it is saved, for the
-    /// types whose model holds none.
-    pub fn set_block_components(&mut self, key: (i32, i32, i32), tag: &sunrise_core::nbt::Tag) {
+    /// types whose model holds none. Whether they changed.
+    pub fn set_block_components(
+        &mut self,
+        key: (i32, i32, i32),
+        tag: &sunrise_core::nbt::Tag,
+    ) -> bool {
         use crate::containers::BlockEntity;
         use sunrise_core::nbt::Tag;
         if matches!(
@@ -1560,16 +1564,18 @@ impl World {
                 BlockEntity::Banner(_) | BlockEntity::CopperGolemStatue(_) | BlockEntity::Mod(_)
             )
         ) {
-            return;
+            return false;
         }
         let components = |tag: &Tag| match tag.get("components") {
             Some(Tag::Compound(map)) if !map.is_empty() => Some(Tag::Compound(map.clone())),
             _ => None,
         };
         let given = components(tag);
-        if given.is_some() || self.block_source(key).and_then(components).is_some() {
+        let changed = given != self.block_source(key).and_then(components);
+        if changed {
             self.keep_block_field(key, tag, "components", given);
         }
+        changed
     }
     /// Keeps `value` beside the block entity at `key` as `field` of its source, which is `tag`
     /// when it has none, or drops the field.

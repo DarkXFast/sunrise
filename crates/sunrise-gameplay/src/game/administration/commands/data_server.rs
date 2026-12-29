@@ -1630,7 +1630,9 @@ impl crate::game::ServerGame<'_> {
         } else {
             false
         };
-        if after == before && !rolled && !lock_changed && !name_changed && !cooldown_changed {
+        let components_changed = lp.common.lv.world.set_block_components(key, &tag);
+        let kept_changed = lock_changed || name_changed || cooldown_changed || components_changed;
+        if after == before && !rolled && !kept_changed {
             // BlockInput.place calls loadWithComponents even when its before/after
             // saves are equal. DataCommands instead rejects a no-op before setData.
             self.notify_block_entity_load_additional(lp, key);
@@ -1711,6 +1713,7 @@ impl crate::game::ServerGame<'_> {
                         lp.common.lv.world.block_entities.insert(key, new);
                     }
                     lp.common.lv.world.set_block_lock(key, &tag);
+                    lp.common.lv.world.set_block_components(key, &tag);
                     self.notify_block_entity_load_additional(lp, key);
                     self.command_block_loaded(lp, key, was_auto);
                     // BlockDataAccessor.setData: setChanged and sendBlockUpdated(3),
