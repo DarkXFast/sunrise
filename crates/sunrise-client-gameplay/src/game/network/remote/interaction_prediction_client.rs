@@ -1,6 +1,7 @@
 use super::*;
 use crate::game::client_side::native_net::PlaySend;
 use sunrise_gameplay_common::game::item_abilities::{ItemAbilitiesGameExt1 as _, ability};
+use sunrise_gameplay_common::game::minecarts::{CartKind, MinecartRailGameExt as _};
 use sunrise_gameplay_common::game::powder_snow::FilledResultGameExt as _;
 
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt;
@@ -971,6 +972,15 @@ impl crate::game::ClientGame<'_> {
             "minecraft:armor_stand" if stand_fits => {
                 // ArmorStandItem.useOn succeeds once the stand fits.
                 self.with_hand(lp, hand, PresentationSideGameExt::swing_arm);
+                return true;
+            }
+            item if CartKind::from_id(item).is_some()
+                && self.minecart_item_position(lp, hit.pos).is_some_and(|at| {
+                    let store = self.client.replica_store.view();
+                    self.minecart_item_blocked(lp, at, |key| store.bounds(key))
+                }) =>
+            {
+                // MinecartItem.useOn's FAIL on another cart, under `minecart_improvements`.
                 return true;
             }
             item if item.ends_with("_spawn_egg") => {
