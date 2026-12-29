@@ -5936,7 +5936,7 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
                 assert!(!game.at(lp).screen_widgets().unwrap().set_text_value(ScreenWidgetId::from_raw(999_999), "x"));
 
                 assert!(game.dialog_open(), "setting text must not submit the dialog");
-                let input_value = |key: &str| {
+                let input_value = |game: &sunrise_client_gameplay::game::ClientGame<'_>, key: &str| {
                     game.dialog_status()["open"]["inputs"]
                         .as_array()
                         .expect("dialog inputs")
@@ -5945,8 +5945,8 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
                         .unwrap_or_else(|| panic!("dialog input {key}"))["value"]
                         .clone()
                 };
-                assert_eq!(input_value("user"), "alice");
-                assert_eq!(input_value("pass"), "secr", "max_length truncates");
+                assert_eq!(input_value(game, "user"), "alice");
+                assert_eq!(input_value(game, "pass"), "secr", "max_length truncates");
 
                 assert!(log.lock().unwrap().is_empty(), "a staged write fires no on_change");
                 assert!(game.at(lp).screen_widgets().unwrap().set_text_value(mounted_ids[0], "mounted-value-over"));
@@ -5956,9 +5956,9 @@ fn dialog_text_value_setter_fills_fields_without_submitting() {
                 assert!(!game.at(lp).screen_widgets().unwrap().set_text_value(mounted_ids[1], "x"));
 
                 assert!(game.at(lp).screen_widgets().unwrap().set_text_value(pass_id, ""));
-                assert_eq!(input_value("pass"), "");
+                assert_eq!(input_value(game, "pass"), "");
                 assert!(game.at(lp).screen_widgets().unwrap().set_text_value(pass_id, "pw"));
-                assert_eq!(input_value("pass"), "pw");
+                assert_eq!(input_value(game, "pass"), "pw");
 
                 assert!(game.at(lp).screen_widgets().unwrap().press(submit_id));
 
