@@ -575,6 +575,7 @@ pub fn run_loading(
     session_verifier: SessionVerifier,
     profile_resolver: ProfileResolverFactory,
 ) -> Result<()> {
+    super::event_loop::require_display_server(options.headless)?;
     let progress = Progress::new();
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
     let max_atlas_size = Arc::new(AtomicU32::new(sunrise_client::hud::MAX_ATLAS_SIZE));
