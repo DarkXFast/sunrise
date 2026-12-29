@@ -269,6 +269,9 @@ pub(super) fn decode_mod_block_entity(
         },
     );
     entity.set_shapes(shapes.map(std::sync::Arc::new));
+    if !entity.lockable() {
+        entity.nbt.remove_str("lock");
+    }
     Some(entity)
 }
 /// Compact unsigned-byte slot count (`0..=255`) decoded when a mod block's
