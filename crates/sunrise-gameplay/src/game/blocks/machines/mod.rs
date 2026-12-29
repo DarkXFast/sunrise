@@ -356,15 +356,34 @@ impl ServerGame<'_> {
             // A hopper under this container reads it: a change here is one for it.
             lp.common.lv.world.block_entities.wake_below(&pos);
             lp.common.lv.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
-            self.with_level(lp, |b, level, ticks| {
-                b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
-            });
+            // Most containers have no comparator and no listening mod: ask before building the level.
+            if self.output_signal_heard(lp, pos) {
+                self.with_level(lp, |b, level, ticks| {
+                    b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
+                });
+            } else {
+                self.server_after_with_level(lp);
+            }
         }
         // A write outside any transaction (a hopper, `/item replace`): committed writes are
         // reported once at their root commit instead.
         if self.transaction_lifecycle() == mod_api::TransactionLifecycle::None {
             self.notify_block_menu_slot_changed(lp, pos, |_, _| None);
         }
+    }
+    /// Whether anything hears the output signal from `pos`: a comparator, or a mod's block.
+    fn output_signal_heard(&self, lp: &crate::game::server_side::ServerTurn, pos: Pos) -> bool {
+        use mod_api::__private::has_part_hook;
+        let world = &lp.common.lv.world;
+        has_part_hook(mod_api::HookId::OnNeighborChange)
+            || has_part_hook(mod_api::HookId::WeakChanges)
+            || self
+                .common
+                .res
+                .behaviours()
+                .output_signal_meets_comparator(BlockPos::new(pos.0, pos.1, pos.2), |p| {
+                    world.loaded(p.x, p.z).then(|| world.block(p.x, p.y, p.z))
+                })
     }
     /// `HopperBlockEntity.tryMoveInItem`.
     pub(in crate::game::server_side) fn try_move_in_item(

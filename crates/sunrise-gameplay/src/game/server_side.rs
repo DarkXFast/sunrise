@@ -1654,7 +1654,7 @@ impl ServerState {
         let creaking: creaking::CreakingState = Default::default();
         let creaking_level = Default::default();
         let spawn_scratch = Default::default();
-        let hoppers = HashMap::new();
+        let hoppers = sunrise_core::fast_hash::FxHashMap::default(); // LOOKUP
         let mod_container_viewers = HashMap::new();
         let held_out = Vec::with_capacity(4);
         let vehicle_mobs = Default::default();
