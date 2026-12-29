@@ -7337,6 +7337,13 @@ pub(super) mod tests {
                 hub.guests.update(0, |g| g.unacknowledged = value);
             }
             hub.update_chunks(&ctx, slab);
+            hub.send_chunk_batches(
+                ctx.level,
+                ctx.world,
+                ctx.streaming,
+                ctx.ticking.as_ref(),
+                slab,
+            );
         }
     }
 
@@ -7488,6 +7495,13 @@ pub(super) mod tests {
             ticking,
         };
         hub.update_chunks(&ctx, slab);
+        hub.send_chunk_batches(
+            ctx.level,
+            ctx.world,
+            ctx.streaming,
+            ctx.ticking.as_ref(),
+            slab,
+        );
     }
 
     /// The ticket levels `rebuild_chunk_tickets` gives a level whose players stand at `players`
@@ -8208,6 +8222,27 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn chunk_sender_accrues_quota_without_pending_chunks() {
+        let (mut hub, _rx, _slab) = hub_with_a_guest();
+        hub.guests.update(0, |g| {
+            g.batch_quota = 0.0;
+            g.chunks_per_tick = 0.5;
+        });
+
+        assert!(!hub.prepare_chunk_batches("minecraft:the_nether"));
+        assert_eq!(hub.guests[0].batch_quota, 0.0);
+        assert!(!hub.prepare_chunk_batches("minecraft:overworld"));
+        assert_eq!(hub.guests[0].batch_quota, 0.5);
+        hub.guests
+            .update(0, |g| g.unacknowledged = g.max_unacknowledged);
+        assert!(!hub.prepare_chunk_batches("minecraft:overworld"));
+        assert_eq!(hub.guests[0].batch_quota, 0.5);
+        hub.guests.update(0, |g| g.unacknowledged = 0);
+        assert!(!hub.prepare_chunk_batches("minecraft:overworld"));
+        assert_eq!(hub.guests[0].batch_quota, 1.0);
+    }
+
     /// `PlayerChunkSender.collectChunksToSend` on a memory connection (single player's own
     /// window): every pending chunk goes in each batch, before `PlayerLoaded`, after it and on a
     /// respawn, where a socket guest's batch is capped at `chunks_per_tick` (64). A pending chunk
@@ -8240,6 +8275,7 @@ pub(super) mod tests {
             }
         });
         let sizes = |hub: &mut Hub, slab: &mut crate::lan::TestSlab| {
+            hub.prepare_chunk_batches("minecraft:overworld");
             hub.next_batch(0, &world, None, None, slab)
                 .map(|batch| batch.len())
         };
@@ -8291,8 +8327,8 @@ pub(super) mod tests {
         hub.ticks = hub.guests[0].placed_at + 1;
         assert_eq!(
             sizes(&mut hub, &mut slab),
-            None,
-            "the tick after placement still waits"
+            Some(70),
+            "the first send step uses the available quota without a placement-age gate"
         );
         hub.ticks = 3;
         hub.guests.update(0, |g| g.pending_chunks.remove_all());

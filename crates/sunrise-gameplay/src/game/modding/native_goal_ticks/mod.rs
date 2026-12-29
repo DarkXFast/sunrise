@@ -23,6 +23,7 @@ use sunrise_sim::mobs::{
     part_goals::{BehaviorOp, GoalOp},
 };
 use sunrise_sim::store::base::{BaseFlags, EntityBase};
+use sunrise_sim::store::entity_store::SyncBits;
 mod live_backend;
 mod live_entity;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub struct GoalCx<'a, 'w> {
     pub m: &'a mut Mob,
     pub base: &'a mut EntityBase,
     pub synced: MobSyncedRef<'a>,
+    pub sync: SyncBits,
     pub w: &'a MobWorld<'w>,
     pub host: &'a dyn Host,
 }
@@ -455,6 +457,67 @@ impl GoalCxBackend for GoalCx<'_, '_> {
         if super::native_mob_navigation::navigation_look_accepts(at) {
             self.m.look_at(at);
         }
+    }
+
+    fn look_at_with(&mut self, at: [f64; 3], yaw_speed: f32, pitch_speed: f32) {
+        if super::native_mob_navigation::navigation_look_accepts(at)
+            && yaw_speed.is_finite()
+            && pitch_speed.is_finite()
+            && yaw_speed >= 0.0
+            && pitch_speed >= 0.0
+        {
+            self.m.look_at_speed(at, yaw_speed, pitch_speed);
+        }
+    }
+
+    fn look_at_entity(&mut self, at: LivingRef, yaw_speed: f32, pitch_speed: f32) {
+        if !yaw_speed.is_finite()
+            || !pitch_speed.is_finite()
+            || yaw_speed < 0.0
+            || pitch_speed < 0.0
+        {
+            return;
+        }
+        let entity = at.entity();
+        let eye = if self.is_game_entity(entity) {
+            if self.host.living(entity).is_none() {
+                return;
+            }
+            mod_api::__private::backend_read(self.host, |backend| {
+                backend.entity_eye_position(entity)
+            })
+            .flatten()
+        } else {
+            if self.lookup_living(entity).is_none() {
+                return;
+            }
+            self.r_entity_eye_position(entity)
+        };
+        if let Some(eye) = eye
+            && super::native_mob_navigation::navigation_look_accepts(eye)
+        {
+            self.m.look_at_speed(eye, yaw_speed, pitch_speed);
+        }
+    }
+
+    fn snap_to(&mut self, at: [f64; 3], yaw: f32, pitch: f32) -> bool {
+        if !super::native_mob_navigation::navigation_move_accepts(at, 1.0)
+            || !yaw.is_finite()
+            || !pitch.is_finite()
+        {
+            return false;
+        }
+        let sync = sunrise_sim::mobs::living::teleports::snap_to_rot_with(
+            self.m,
+            self.base,
+            Vec3::new(at[0], at[1], at[2]),
+            yaw,
+            pitch,
+            self.w.section_writer.clone(),
+        );
+        self.sync.insert(sync);
+        self.m.nav_stop();
+        true
     }
 
     fn set_target(&mut self, target: Option<LivingRef>) -> bool {
@@ -935,6 +998,7 @@ macro_rules! impl_goal_host {
                 m: &mut Mob,
                 base: &mut EntityBase,
                 synced: MobSyncedRef<'_>,
+                sync: &mut SyncBits,
                 w: &MobWorld<'_>,
                 op: GoalOp,
                 mod_id: &'static str,
@@ -951,31 +1015,36 @@ macro_rules! impl_goal_host {
                     m,
                     base,
                     synced,
+                    sync: SyncBits::EMPTY,
                     w,
                     host: self,
                 };
-                let mut context = mod_api::GoalContext::new(&mut gcx);
-                let _guard = enter_native_mod(ModCall {
-                    id: mod_id,
-                    hook: call,
-                    part: Some(part),
-                });
-                Some(match op {
-                    GoalOp::CanUse => goal.can_use(&mut context),
-                    GoalOp::CanContinue => goal.can_continue(&mut context),
-                    GoalOp::Start => {
-                        goal.start(&mut context);
-                        true
+                let out = {
+                    let mut context = mod_api::GoalContext::new(&mut gcx);
+                    let _guard = enter_native_mod(ModCall {
+                        id: mod_id,
+                        hook: call,
+                        part: Some(part),
+                    });
+                    match op {
+                        GoalOp::CanUse => goal.can_use(&mut context),
+                        GoalOp::CanContinue => goal.can_continue(&mut context),
+                        GoalOp::Start => {
+                            goal.start(&mut context);
+                            true
+                        }
+                        GoalOp::Stop => {
+                            goal.stop(&mut context);
+                            true
+                        }
+                        GoalOp::Tick => {
+                            goal.tick(&mut context);
+                            true
+                        }
                     }
-                    GoalOp::Stop => {
-                        goal.stop(&mut context);
-                        true
-                    }
-                    GoalOp::Tick => {
-                        goal.tick(&mut context);
-                        true
-                    }
-                })
+                };
+                sync.insert(gcx.sync);
+                Some(out)
             }
 
             fn run_behavior(
@@ -1004,6 +1073,7 @@ macro_rules! impl_goal_host {
                     m,
                     base,
                     synced,
+                    sync: SyncBits::EMPTY,
                     w,
                     host: self,
                 };
@@ -1068,6 +1138,7 @@ impl crate::game::ServerGame<'_> {
             m: mob,
             base,
             synced,
+            sync: SyncBits::EMPTY,
             w: &world,
             host: &at,
         };
@@ -1091,6 +1162,7 @@ impl crate::game::ServerGame<'_> {
             m: mob,
             base,
             synced,
+            sync: SyncBits::EMPTY,
             w: &world,
             host: &at,
         })
@@ -1142,6 +1214,7 @@ impl crate::game::ServerGame<'_> {
             m: mob,
             base,
             synced,
+            sync: SyncBits::EMPTY,
             w: world,
             host: &at,
         };
