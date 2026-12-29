@@ -610,6 +610,12 @@ impl std::fmt::Display for DatapacksRefused {
 }
 impl std::error::Error for DatapacksRefused {}
 
+/// Whether the world's packs ended the start. The log says why already, and vanilla's `Main` then
+/// just returns: the process ends well, without a crash report.
+pub fn is_datapacks_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.is::<DatapacksRefused>()
+}
+
 /// Logs that the packs stopped the start, with `why` on the lines after it.
 fn datapacks_refused(why: &str) -> Box<DatapacksRefused> {
     log(

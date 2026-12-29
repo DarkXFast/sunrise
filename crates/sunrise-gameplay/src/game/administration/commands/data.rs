@@ -1222,3 +1222,9 @@ use sunrise_gameplay_common::game::native_hooks::block_entity_save_additional::B
 
 #[cfg(test)]
 pub(in crate::game) mod modern_literal_tests {}
+#[cfg(test)]
+#[path = "player_data_tests.rs"]
+mod player_data_tests;
+#[cfg(test)]
+#[path = "summoned_base_tests.rs"]
+mod summoned_base_tests;
