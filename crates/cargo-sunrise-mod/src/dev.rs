@@ -603,8 +603,16 @@ pub(crate) fn check(cargo: &Project<'_>, package: &Package, with: &[&Path]) -> R
     )?;
     contract::check_rust(&prepared.plan, BuildDiagnostics::default().with_env())
         .map_err(|error| prepared.failed(error))?;
-    contract::check_registration(&prepared.plan, &prepared.api_source)
-        .map_err(|error| prepared.failed(error))?;
+    check_registration(&prepared).map_err(|error| prepared.failed(error))
+}
+
+fn check_registration(prepared: &Prepared) -> Result<(), String> {
+    use sunrise_native_build::registration_probe::Outcome;
+    if let Outcome::Skipped(reason) =
+        contract::check_registration(&prepared.plan, &prepared.api_source)?
+    {
+        eprintln!("note: registration probe skipped: {reason}.");
+    }
     Ok(())
 }
 
@@ -674,7 +682,6 @@ pub(crate) fn build(
     let prepared = prepare(cargo, package, with, update_lock, target, release_check)?;
     let id = &prepared.id;
     let failed = |error| prepared.failed(error);
-    contract::check_registration(&prepared.plan, &prepared.api_source).map_err(failed)?;
     let mut events = Events::default();
     prepared
         .sdk
@@ -685,6 +692,7 @@ pub(crate) fn build(
             diagnostics.with_env(),
         )
         .map_err(failed)?;
+    check_registration(&prepared).map_err(failed)?;
     let Some(contract::Event::Built {
         binary,
         libraries,

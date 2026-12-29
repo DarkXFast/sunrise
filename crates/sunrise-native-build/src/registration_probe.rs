@@ -4,9 +4,10 @@
 //! with the same dependency/feature rewrites as the native build against the verified SDK
 //! `api-source`, compiles a probe runner binary with `sunrise-mod-api/testing`, and requires an
 //! explicit completion report before accepting registration.
-use crate::{api, contract, crates, dependencies, prebuilt};
+use crate::{api, contract, crates, dependencies, prebuilt, registry_compile, registry_plan};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -51,25 +52,34 @@ struct ProbeReport {
 }
 
 /// Whether `api_source` exports `mod_api::testing::collect_registration` under its `testing` feature.
-pub fn sdk_supports_probe(api_source: &Path) -> bool {
+fn sdk_supports_probe(api_source: &Path) -> Result<bool, String> {
     let api_dir = api_source.join("crates/sunrise-mod-api");
-    let Ok(manifest_text) = fs::read_to_string(api_dir.join("Cargo.toml")) else {
-        return false;
+    let manifest = api::read(&api_dir.join("Cargo.toml"))?;
+    let Some(features) = manifest.get("features") else {
+        return Ok(false);
     };
-    let Ok(manifest) = manifest_text.parse::<toml::Table>() else {
-        return false;
-    };
-    let has_testing_feature = manifest
-        .get("features")
-        .and_then(toml::Value::as_table)
-        .is_some_and(|features| features.contains_key("testing"));
-    if !has_testing_feature {
-        return false;
+    let features = features
+        .as_table()
+        .ok_or("SDK Cargo.toml: [features] must be a table")?;
+    if !features.contains_key("testing") {
+        return Ok(false);
     }
-    let Ok(testing_src) = fs::read_to_string(api_dir.join("src/testing.rs")) else {
-        return false;
-    };
-    testing_src.contains("pub fn collect_registration(")
+    let path = api_dir.join("src/testing.rs");
+    let testing_src =
+        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(testing_src.contains("pub fn collect_registration("))
+}
+
+impl std::fmt::Display for SkipReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SdkLacksTestingExport => "the pinned SDK has no registration testing entry point",
+            Self::RequiresEngine => "the staged mods need the game engine",
+            Self::RegistryNotConsented => {
+                "compiling registry dependencies or build scripts was not approved"
+            }
+        })
+    }
 }
 
 /// Run the host registration probe for `plan` using the verified `api_source`.
@@ -84,7 +94,7 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
     if let Some(reason) = prebuilt::refusal(&projects) {
         return Err(reason.to_string());
     }
-    if !sdk_supports_probe(api_source) {
+    if !sdk_supports_probe(api_source)? {
         return Ok(Outcome::Skipped(SkipReason::SdkLacksTestingExport));
     }
     if projects.iter().any(|project| {
@@ -102,7 +112,7 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
     fs::create_dir_all(&plan.work).map_err(|error| format!("{}: {error}", plan.work.display()))?;
     let probe_dir = tempfile::tempdir_in(&plan.work)
         .map_err(|error| format!("{}: {error}", plan.work.display()))?;
-    let mods_dir = probe_dir.path().join("mods");
+    let mods_dir = probe_dir.path().join(crates::DIR);
     fs::create_dir_all(&mods_dir).map_err(|error| format!("{}: {error}", mods_dir.display()))?;
 
     let packages: BTreeMap<&str, &str> = resolution
@@ -132,7 +142,32 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
     );
     runner_deps.insert("mod_api".into(), toml::Value::Table(api_dep));
 
-    let mut expected_ids = Vec::with_capacity(resolution.order.len());
+    let side = match plan.target {
+        contract::TargetName::Client => sunrise_mod_package::manifest::Side::Client,
+        contract::TargetName::Server => sunrise_mod_package::manifest::Side::Server,
+    };
+    let dispatch: Vec<_> = mods
+        .iter()
+        .zip(&declared)
+        .map(|(bundle, deps)| dependencies::Mod {
+            id: &bundle.manifest.id,
+            version: &bundle.manifest.version,
+            code: true,
+            dependencies: deps,
+        })
+        .collect();
+    let rules: Vec<_> = mods
+        .iter()
+        .map(|bundle| dependencies::rules(&bundle.manifest, side))
+        .collect();
+    let registration = dependencies::resolve_with_rules(&dispatch, &rules, &Default::default())
+        .map_err(|error| format!("registration dependencies refused: {error}"))?;
+    let expected_ids: Vec<_> = registration
+        .order
+        .iter()
+        .map(|&index| mods[index].manifest.id.clone())
+        .collect();
+    let mut wanted = Vec::new();
     let mut staged_to_origin: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(resolution.order.len());
 
     for (position, &index) in resolution.order.iter().enumerate() {
@@ -142,6 +177,8 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         let dest = mods_dir.join(id);
         crate::copy_bundle(bundle, &dest)?;
         staged_to_origin.push((dest.clone(), bundle.dir.clone()));
+        let (_, requested) = crates::rewrite_closure(project, &dest, |_, _| Ok(()))?;
+        wanted.extend(requested);
 
         let mut manifest = project.cargo.clone();
         manifest.remove("workspace");
@@ -168,9 +205,9 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         fs::write(dest.join("Cargo.toml"), manifest.to_string())
             .map_err(|error| format!("{}: {error}", dest.join("Cargo.toml").display()))?;
 
-        members.push(format!("mods/{id}"));
+        members.push(format!("{}/{id}", crates::DIR));
         let mut dep = toml::Table::new();
-        dep.insert("path".into(), format!("../mods/{id}").into());
+        dep.insert("path".into(), format!("../{}/{id}", crates::DIR).into());
         dep.insert("package".into(), project.package.clone().into());
         if !enabled.is_empty() {
             dep.insert(
@@ -183,12 +220,35 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
             );
         }
         runner_deps.insert(format!("mod_{position}"), toml::Value::Table(dep));
-        expected_ids.push(id.clone());
     }
 
     write_workspace_manifest(probe_dir.path(), &members)?;
-    copy_lockfile(probe_dir.path(), &api_source, route, &projects, &resolution)?;
-    write_runner_crate(probe_dir.path(), runner_deps, &expected_ids)?;
+    let (sdk_lock, patches) = if route == prebuilt::Route::Registry {
+        let sdk = prebuilt::identity(&plan.package.runtime)?;
+        let patches = registry_compile::sdk_patches(
+            &sdk,
+            &[
+                &plan.package.engine,
+                &plan.package.api,
+                &plan.package.runtime,
+            ],
+        )?;
+        (sdk.registry_lock, patches)
+    } else {
+        (crate::read_lock(&api_source)?, toml::Table::new())
+    };
+    write_runner_crate(
+        probe_dir.path(),
+        runner_deps,
+        &mods,
+        &declared,
+        &resolution,
+        &registration,
+    )?;
+    let mut registry = registry_plan::Plan::read(&sdk_lock, &projects, &wanted)?;
+    registry.authorize_game_patches(&patches);
+    crate::append_log("Resolving pinned dependency versions for the registration probe")?;
+    registry.fetch_with_patches(&plan.toolchain, probe_dir.path(), &patches)?;
 
     let target_dir = plan.work.join("registration-target");
     let executable = build_runner(
@@ -359,38 +419,13 @@ fn write_workspace_manifest(probe_dir: &Path, members: &[String]) -> Result<(), 
     fs::write(&path, root.to_string()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn copy_lockfile(
-    probe_dir: &Path,
-    api_source: &Path,
-    route: prebuilt::Route,
-    projects: &[api::Project<'_>],
-    resolution: &dependencies::Resolution,
-) -> Result<(), String> {
-    let mod_lock = if route == prebuilt::Route::Registry {
-        resolution
-            .order
-            .iter()
-            .rev()
-            .map(|&index| projects[index].bundle.dir.join("Cargo.lock"))
-            .find(|path| path.is_file())
-    } else {
-        None
-    };
-    let source = mod_lock.or_else(|| {
-        let sdk_lock = api_source.join("Cargo.lock");
-        sdk_lock.is_file().then_some(sdk_lock)
-    });
-    if let Some(lock) = source {
-        fs::copy(&lock, probe_dir.join("Cargo.lock"))
-            .map_err(|error| format!("{}: {error}", lock.display()))?;
-    }
-    Ok(())
-}
-
 fn write_runner_crate(
     probe_dir: &Path,
     dependencies: toml::Table,
-    mod_ids: &[String],
+    mods: &[crate::Bundle],
+    declared: &[Vec<dependencies::Dependency>],
+    linked: &dependencies::Resolution,
+    registration: &dependencies::Resolution,
 ) -> Result<(), String> {
     let runner_dir = probe_dir.join("runner");
     let src_dir = runner_dir.join("src");
@@ -409,11 +444,52 @@ fn write_runner_crate(
 
     let mut ids_literal = String::new();
     let mut entries_literal = String::new();
-    for (position, id) in mod_ids.iter().enumerate() {
-        ids_literal.push_str(&format!("        {id:?}.to_owned(),\n"));
-        entries_literal.push_str(&format!(
-            "        mod_api::ModEntry::new({id:?}, mod_{position}::hooks()),\n"
-        ));
+    let mut packages_literal = String::new();
+    let mut effective_literal = String::new();
+    let aliases: BTreeMap<_, _> = linked
+        .order
+        .iter()
+        .enumerate()
+        .map(|(position, &index)| (index, position))
+        .collect();
+    for &index in &registration.order {
+        let manifest = &mods[index].manifest;
+        let id = &manifest.id;
+        let version = manifest.version.to_string();
+        let side = manifest.side;
+        let alias = aliases[&index];
+        let namespaces: Vec<_> = std::iter::once(id).chain(&manifest.namespaces).collect();
+        writeln!(ids_literal, "        {id:?}.to_owned(),").unwrap();
+        writeln!(entries_literal,
+            "        mod_api::__private::with_mod_side(mod_api::ModEntry::new({id:?}, mod_{alias}::hooks()), mod_api::Side::{side:?}),"
+        ).unwrap();
+        writeln!(packages_literal,
+            "        mod_api::PackageInfo::new({id:?}.into(), {version:?}.into(), mod_api::PackageKind::Code, mod_api::Side::{side:?}, {namespaces:?}.into_iter().map(str::to_owned).collect(), vec!["
+        ).unwrap();
+        for (dependency, row) in &manifest.dependencies {
+            let row = row.details();
+            let kind = if row.optional { "Optional" } else { "Required" };
+            let version = row.version.to_string();
+            let order = row.order;
+            let side = row.side;
+            let reason = row.reason.as_deref();
+            let url = row.url.as_deref();
+            writeln!(packages_literal,
+                "            mod_api::PackageDependency::new({dependency:?}.into(), {version:?}.into(), mod_api::DependencyKind::{kind}, mod_api::DependencyOrder::{order:?}, mod_api::Side::{side:?}, {reason:?}.map(str::to_owned), {url:?}.map(str::to_owned)),"
+            ).unwrap();
+        }
+        packages_literal.push_str("        ]),\n");
+        for dep in &declared[index] {
+            let target = &dep.id;
+            if registration.effective.kind(id, target).is_some() {
+                let optional = dep.optional;
+                writeln!(
+                    effective_literal,
+                    "    effective.insert({id:?}, {target:?}, {optional});"
+                )
+                .unwrap();
+            }
+        }
     }
 
     let source = format!(
@@ -453,6 +529,12 @@ fn main() {{
         .expect("{REPORT_ENV} must be set");
     let mod_ids: Vec<String> = vec![
 {ids_literal}    ];
+    let packages = [
+{packages_literal}    ];
+    #[allow(unused_mut)]
+    let mut effective = mod_api::__private::EffectiveDependencies::default();
+{effective_literal}    mod_api::__private::install_dependencies(effective);
+    mod_api::__private::install_packages(&packages, &[]);
     let mods = [
 {entries_literal}    ];
     let report = mod_api::testing::collect_registration(&mods);
@@ -483,6 +565,7 @@ fn build_runner(
 ) -> Result<PathBuf, String> {
     let mut command = crate::cargo(rust, probe_dir, "build");
     command.env("CARGO_TARGET_DIR", target_dir).args([
+        "--frozen",
         "--package",
         RUNNER_PACKAGE,
         "--bin",
@@ -679,6 +762,7 @@ mod tests {
     fn write_fake_api_source(root: &Path, with_collect_registration: bool) {
         let api_dir = root.join("crates/sunrise-mod-api");
         fs::create_dir_all(api_dir.join("src")).unwrap();
+        fs::write(root.join("Cargo.lock"), "version = 4\npackage = []\n").unwrap();
         let features = if with_collect_registration {
             "[features]\ntesting = []\n"
         } else {
@@ -707,6 +791,18 @@ impl Registrar {
     pub fn refuse(&mut self, reason: &str) {
         self.refused.push(format!("mod {}: {reason}", self.mod_id));
     }
+
+    pub fn attach(&mut self, owner: &str) {
+        let available = PACKAGES.get().is_some_and(|packages| packages.iter().any(|p| p.0 == owner));
+        let permitted = EFFECTIVE.get().is_some_and(|graph| {
+            graph.0.iter().any(|(mod_id, target)| *mod_id == self.mod_id && *target == owner)
+        });
+        if available && permitted {
+            self.record();
+        } else {
+            self.refuse(&format!("declare {owner} as a dependency"));
+        }
+    }
 }
 
 pub struct RegistrationContext;
@@ -723,6 +819,52 @@ pub struct ModEntry {
 impl ModEntry {
     pub fn new(id: &'static str, hooks: Box<dyn Hooks>) -> Self {
         Self { id, hooks }
+    }
+}
+
+static PACKAGES: std::sync::OnceLock<Vec<PackageInfo>> = std::sync::OnceLock::new();
+static EFFECTIVE: std::sync::OnceLock<__private::EffectiveDependencies> = std::sync::OnceLock::new();
+
+#[derive(Clone)]
+pub struct PackageInfo(pub String);
+pub enum PackageKind { Code }
+pub enum Side { Both, Client, Server }
+pub enum DependencyKind { Optional, Required }
+pub enum DependencyOrder { Before, After, None }
+pub struct PackageDependency;
+
+impl PackageDependency {
+    pub fn new(_: String, _: String, _: DependencyKind, _: DependencyOrder, _: Side, _: Option<String>, _: Option<String>) -> Self {
+        Self
+    }
+}
+
+impl PackageInfo {
+    pub fn new(id: String, _: String, _: PackageKind, _: Side, _: Vec<String>, _: Vec<PackageDependency>) -> Self {
+        Self(id)
+    }
+}
+
+pub mod __private {
+    #[derive(Default)]
+    pub struct EffectiveDependencies(pub Vec<(String, String)>);
+
+    impl EffectiveDependencies {
+        pub fn insert(&mut self, id: &str, dependency: &str, _: bool) {
+            self.0.push((id.into(), dependency.into()));
+        }
+    }
+
+    pub fn install_dependencies(effective: EffectiveDependencies) {
+        assert!(super::EFFECTIVE.set(effective).is_ok());
+    }
+
+    pub fn install_packages(packages: &[super::PackageInfo], _: &[super::PackageInfo]) {
+        assert!(super::PACKAGES.set(packages.to_vec()).is_ok());
+    }
+
+    pub fn with_mod_side(entry: super::ModEntry, _: super::Side) -> super::ModEntry {
+        entry
     }
 }
 
@@ -833,7 +975,7 @@ impl mod_api::Hooks for Addon {
         assert_eq!(native::magic(), 1729);
         #[cfg(not(feature = "native"))]
         panic!("expected optional native dependency feature to be enabled");
-        r.record();
+        r.attach("native");
     }
 }
 pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Addon) }
@@ -935,6 +1077,13 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
         );
         let outcome = run(&plan, &api_source).unwrap();
         assert_eq!(outcome, Outcome::Skipped(SkipReason::SdkLacksTestingExport));
+        let manifest = api_source.join("crates/sunrise-mod-api/Cargo.toml");
+        fs::write(&manifest, "not a Cargo manifest [").unwrap();
+        let error = run(&plan, &api_source).unwrap_err();
+        assert!(error.contains("Cargo.toml"), "{error}");
+        fs::remove_file(&manifest).unwrap();
+        let error = run(&plan, &api_source).unwrap_err();
+        assert!(error.contains("Cargo.toml"), "{error}");
     }
 
     #[test]
@@ -993,5 +1142,31 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
             run(&reg_plan, &api_source).unwrap(),
             Outcome::Skipped(SkipReason::RegistryNotConsented)
         );
+
+        fs::create_dir_all(&reg_plan.package.runtime).unwrap();
+        fs::create_dir_all(&reg_plan.package.api).unwrap();
+        fs::create_dir_all(&reg_plan.package.engine).unwrap();
+        let identity = serde_json::json!({
+            "package_format": sunrise_mod_package::sdk::PACKAGE_FORMAT,
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "rustc": "fixture",
+            "target": "fixture",
+            "side": "client",
+            "registry_lock": "version = 4\npackage = []\n",
+            "registry_patches": {},
+            "native_links": [],
+            "facade_crates": [],
+            "game_features": [],
+            "slices": {"runtime": [], "api": []}
+        });
+        fs::write(
+            reg_plan.package.runtime.join("sunrise-prebuilt.json"),
+            identity.to_string(),
+        )
+        .unwrap();
+        fs::write(reg_dir.join("Cargo.lock"), "version = 4\npackage = []\n").unwrap();
+        reg_plan.registry = Some(true);
+        let error = run(&reg_plan, &api_source).unwrap_err();
+        assert!(error.contains("Cargo.lock does not pin itoa"), "{error}");
     }
 }

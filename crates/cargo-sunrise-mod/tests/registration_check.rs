@@ -8,25 +8,55 @@ use std::fs;
 #[ignore = "daily"]
 fn check_validates_registration_refusals_and_incomplete_execution() {
     let scratch = OwnSdkScratch::new();
-    let root = scratch.root();
     let tool = |dir: &std::path::Path, args: &[&str]| scratch.tool_output(dir, args, None);
 
-    // 1. Valid registration succeeds through `check`.
+    // A valid cross-mod Part attaches to the dependency's own type.
+    let owner = scratch.new_native_mod(
+        "reg_owner",
+        r#"
+#[derive(Default)]
+struct Owner;
+
+#[mod_api::sunrise_mod]
+impl mod_api::Hooks for Owner {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        r.block_entity_type("press").blocks(&["reg_owner:press"]).build();
+    }
+}
+"#,
+    );
     let valid = scratch.new_native_mod(
         "valid_reg",
         r#"
 #[derive(Default)]
 struct ValidMod;
 
+struct PressPart;
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockPart for PressPart {}
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockEntityPart for PressPart {}
+
 #[mod_api::sunrise_mod]
 impl mod_api::Hooks for ValidMod {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
-        r.register_custom_stat("steps").unwrap();
+        let key = r.block_entity_type_key("reg_owner:press");
+        r.block_entity_part(&key, PressPart).unwrap();
     }
 }
 "#,
     );
-    passed(tool(&valid, &["check"]));
+    let manifest = valid.join("sunrise-mod.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{text}\n[dependencies]\nreg_owner = '*'\n"),
+    )
+    .unwrap();
+    let args = ["check", "--with", owner.to_str().unwrap()];
+    passed(tool(&valid, &args));
 
     // 2. Named refusal fails `check` and names the mod and refusal.
     fs::write(
@@ -45,7 +75,7 @@ impl mod_api::Hooks for RefusedMod {
 "#,
     )
     .unwrap();
-    let refused = tool(&valid, &["check"]);
+    let refused = tool(&valid, &args);
     assert!(
         !refused.status.success(),
         "expected duplicate registration to fail check:\n{}\n{}",
@@ -74,7 +104,7 @@ impl mod_api::Hooks for EarlyExitMod {
 "#,
     )
     .unwrap();
-    let incomplete = tool(&valid, &["check"]);
+    let incomplete = tool(&valid, &args);
     assert!(
         !incomplete.status.success(),
         "expected early exit(0) in register to fail check:\n{}\n{}",
@@ -86,5 +116,4 @@ impl mod_api::Hooks for EarlyExitMod {
         stderr.contains("before completing") || stderr.contains("completion report"),
         "{stderr}"
     );
-    let _ = root;
 }
