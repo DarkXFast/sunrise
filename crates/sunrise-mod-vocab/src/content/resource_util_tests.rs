@@ -1669,13 +1669,15 @@ fn overflow_context_routes_remainder_past_a_full_main_slot() {
         Box::new(Boxed(items_at(&mut fake, B))),
     );
     assert_eq!(
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| context.insert(host, tx, stone, 10)),
+        (&mut fake as &mut dyn ServerHost)
+            .transaction(|host, tx| context.insert(host, tx, stone, 10)),
         Ok(10)
     );
     assert_eq!(counts(&fake, A), [64]);
     assert_eq!(counts(&fake, B), [6, 0]);
     assert_eq!(
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| context.insert(host, tx, dirt, 200)),
+        (&mut fake as &mut dyn ServerHost)
+            .transaction(|host, tx| context.insert(host, tx, dirt, 200)),
         Ok(64)
     );
     assert_eq!(counts(&fake, A), [64]);
@@ -1693,7 +1695,8 @@ fn overflow_context_exchange_all_or_nothing_and_simulation_abort() {
         Box::new(Boxed(items_at(&mut fake, B))),
     );
     assert_eq!(
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| context.exchange(host, tx, dirt, 3)),
+        (&mut fake as &mut dyn ServerHost)
+            .transaction(|host, tx| context.exchange(host, tx, dirt, 3)),
         Ok(0)
     );
     assert_eq!(counts(&fake, A), [5]);
@@ -1707,19 +1710,21 @@ fn overflow_context_exchange_all_or_nothing_and_simulation_abort() {
         Box::new(Boxed(items_at(&mut fake, A))),
         Box::new(Boxed(items_at(&mut fake, B))),
     );
-    let simulated: Result<(), _> =
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| Err(context.insert(host, tx, stone, 10)));
+    let simulated: Result<(), _> = (&mut fake as &mut dyn ServerHost)
+        .transaction(|host, tx| Err(context.insert(host, tx, stone, 10)));
     assert_eq!(simulated, Err(TransactionError::Aborted(Ok(10))));
     assert_eq!(counts(&fake, A), [5]);
     assert_eq!(counts(&fake, B), [0]);
     assert_eq!(
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| context.insert(host, tx, stone, 10)),
+        (&mut fake as &mut dyn ServerHost)
+            .transaction(|host, tx| context.insert(host, tx, stone, 10)),
         Ok(10)
     );
     assert_eq!(counts(&fake, A), [15]);
     assert_eq!(counts(&fake, B), [0]);
     assert_eq!(
-        (&mut fake as &mut dyn ServerHost).transaction(|host, tx| context.exchange(host, tx, dirt, 3)),
+        (&mut fake as &mut dyn ServerHost)
+            .transaction(|host, tx| context.exchange(host, tx, dirt, 3)),
         Ok(3)
     );
     assert_eq!(counts(&fake, A), [12]);

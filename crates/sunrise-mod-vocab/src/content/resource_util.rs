@@ -880,7 +880,9 @@ pub trait ContainerItemContext {
             if extracted == 0 {
                 return Err(None);
             }
-            let inserted = self.insert(host, tx, new_variant, extracted).map_err(Some)?;
+            let inserted = self
+                .insert(host, tx, new_variant, extracted)
+                .map_err(Some)?;
             if inserted != extracted {
                 return Err(None);
             }
@@ -939,7 +941,11 @@ impl ResourceHandler<ItemResource> for ConstantMainSlot {
         1
     }
     fn resource(&self, _: &mut dyn ServerHost, index: usize) -> Option<ItemResource> {
-        if index == 0 { self.variant.clone() } else { None }
+        if index == 0 {
+            self.variant.clone()
+        } else {
+            None
+        }
     }
     fn amount(&self, _: &mut dyn ServerHost, index: usize) -> u32 {
         if index == 0 && self.variant.is_some() {
