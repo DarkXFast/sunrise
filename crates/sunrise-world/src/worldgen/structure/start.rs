@@ -1586,8 +1586,8 @@ impl PoolAliasBinding {
             let raw: Box<RawValue> = serde_json::from_str(&binding[key].to_string()).ok()?;
             WeightedList::decode(&raw, decode).ok()
         }
-        let text = |key: &str| binding[key].as_str().unwrap_or_default().to_owned();
-        Some(match binding["type"].as_str().unwrap_or_default() {
+        let text = |key: &str| super::qualified(binding[key].as_str().unwrap_or_default());
+        Some(match text("type").as_str() {
             "minecraft:direct" => Self::Direct {
                 alias: text("alias"),
                 target: text("target"),
@@ -1595,10 +1595,11 @@ impl PoolAliasBinding {
             "minecraft:random" => Self::Random {
                 alias: text("alias"),
                 targets: weighted(binding, "targets", |v| {
-                    Ok(serde_json::from_str::<Value>(v.get())?
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned())
+                    Ok(super::qualified(
+                        serde_json::from_str::<Value>(v.get())?
+                            .as_str()
+                            .unwrap_or_default(),
+                    ))
                 })?,
             },
             "minecraft:random_group" => Self::RandomGroup {
@@ -1903,6 +1904,29 @@ mod tests {
             &|_| Ok(BTreeSet::new()),
             &ModStructureTypes::new(),
         )
+    }
+
+    #[test]
+    fn pool_alias_ids_take_the_default_namespace_in_nested_groups() {
+        let binding = PoolAliasBinding::from_json(&json!({
+            "type": "random_group",
+            "groups": [{"weight": 1, "data": [
+                {"type": "direct", "alias": "a", "target": "b"},
+                {"type": "random_group", "groups": [{"weight": 1, "data": [
+                    {"type": "random", "alias": "c", "targets": [{"weight": 1, "data": "d"}]},
+                    {"type": "minecraft:direct", "alias": "t:e", "target": "t:f"},
+                ]}]},
+            ]}],
+        }))
+        .unwrap();
+        let aliases = resolve_aliases(&[binding], [0, 64, 0], 1);
+        let expected = [
+            ("minecraft:a", "minecraft:b"),
+            ("minecraft:c", "minecraft:d"),
+            ("t:e", "t:f"),
+        ]
+        .map(|(alias, target)| (alias.to_owned(), target.to_owned()));
+        assert_eq!(aliases, BTreeMap::from(expected));
     }
 
     #[test]
