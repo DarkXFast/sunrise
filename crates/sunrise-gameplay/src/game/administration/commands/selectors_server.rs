@@ -1,7 +1,7 @@
 use super::{Dim, Selector, Target};
 use crate::game::server_side::ServerState;
 use sunrise_command::args::Sort;
-use sunrise_core::{fast_hash::FxHashMap, random::RandomSource};
+use sunrise_core::random::RandomSource;
 use sunrise_sim::store::{occupant::ServerOccupant, section_index::unpack_section};
 
 impl crate::game::ServerGame<'_> {
@@ -54,19 +54,10 @@ impl crate::game::ServerGame<'_> {
             });
             return;
         }
-        let mut added: FxHashMap<ServerOccupant, usize> = found // LOOKUP: places by occupant
-            .iter()
-            .filter_map(|&(target, _)| Some((self.stored_occupant(lp, target)?, usize::MAX)))
-            .collect();
-        for (at, occupant) in store.iter_live_lookup_occupants().enumerate() {
-            if let Some(place) = added.get_mut(&occupant) {
-                *place = at;
-            }
-        }
         found.sort_by_cached_key(|&(target, _)| {
             self.stored_occupant(lp, target)
-                .and_then(|occupant| added.get(&occupant).copied())
-                .unwrap_or(usize::MAX)
+                .and_then(|occupant| store.lookup_added(occupant))
+                .unwrap_or(u64::MAX)
         });
     }
 
@@ -77,7 +68,10 @@ impl crate::game::ServerGame<'_> {
             .map_or_else(
                 || {
                     let dim = self.target_level(lp, t);
-                    log::warn!("selector: {t:?} is in no level's store; listed in {}", dim.id());
+                    log::warn!(
+                        "selector: {t:?} is in no level's store; listed in {}",
+                        dim.id()
+                    );
                     dim
                 },
                 |resident| resident.dim,

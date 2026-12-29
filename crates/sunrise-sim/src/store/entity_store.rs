@@ -3732,6 +3732,16 @@ impl LookupOrder {
         Some(self.players.remove(at).0)
     }
 
+    fn player_added(&self, body: PlayerBody) -> Option<u64> {
+        let mut players = self.players.iter();
+        players.find(|&&(_, b)| b == body).map(|&(added, _)| added)
+    }
+
+    fn added(&self, key: EntityKey) -> Option<u64> {
+        let node = self.nodes.get(key.slot() as usize)?;
+        (node.linked && node.key == key).then_some(node.added)
+    }
+
     fn restore_player(&mut self, body: PlayerBody, added: u64) {
         let at = self.players.partition_point(|&(other, _)| other < added);
         self.players.insert(at, (added, body));
@@ -3797,16 +3807,16 @@ struct LookupOrderIter<'a> {
 }
 
 impl Iterator for LookupOrderIter<'_> {
-    type Item = (u64, EntityKey);
+    type Item = EntityKey;
 
     #[inline]
-    fn next(&mut self) -> Option<(u64, EntityKey)> {
+    fn next(&mut self) -> Option<EntityKey> {
         if self.next == NOT_LINKED {
             return None;
         }
         let node = self.nodes[self.next as usize];
         self.next = node.next;
-        Some((node.added, node.key))
+        Some(node.key)
     }
 }
 
@@ -4309,26 +4319,17 @@ impl<O: OccupantKey> EntityStore<O> {
     /// Live entities in vanilla `EntityLookup` insertion order, preserved across removals.
     pub fn iter_live_lookup_order(&self) -> impl Iterator<Item = (EntityKey, &EntityBase)> {
         let bases = &self.bases;
-        self.lookup_order.iter().filter_map(move |(_, key)| {
-            bases.get(key).filter(|b| !b.is_removed()).map(|b| (key, b))
-        })
+        self.lookup_order
+            .iter()
+            .filter_map(move |key| bases.get(key).filter(|b| !b.is_removed()).map(|b| (key, b)))
     }
 
-    /// Live entities and player bodies in vanilla `EntityLookup` insertion order, which holds both.
-    pub fn iter_live_lookup_occupants(&self) -> impl Iterator<Item = ServerOccupant> + '_ {
-        let mut players = self.lookup_order.players.iter().copied().peekable();
-        let mut entities = self
-            .lookup_order
-            .iter()
-            .filter(|&(_, key)| self.bases.get(key).is_some_and(|b| !b.is_removed()))
-            .peekable();
-        std::iter::from_fn(move || {
-            let entity = entities.peek().map(|&(added, _)| added);
-            players
-                .next_if(|&(added, _)| entity.is_none_or(|entity| added < entity))
-                .map(|(_, body)| ServerOccupant::Player(body))
-                .or_else(|| entities.next().map(|(_, key)| ServerOccupant::Entity(key)))
-        })
+    /// When `at` joined the level, comparable across its entities and player bodies: vanilla `EntityLookup` holds both in this order.
+    pub fn lookup_added(&self, at: ServerOccupant) -> Option<u64> {
+        match at {
+            ServerOccupant::Entity(key) => self.lookup_order.added(key),
+            ServerOccupant::Player(body) => self.lookup_order.player_added(body),
+        }
     }
 
     pub fn iter_live_keys(&self) -> impl Iterator<Item = EntityKey> + '_ {
@@ -9757,8 +9758,6 @@ mod store_core_seam_tests {
             )
         };
         let bounds = Aabb::new(here, here);
-        let lookup =
-            |store: &EntityStore<ServerOccupant>| store.iter_live_lookup_occupants().collect();
         let section = |store: &EntityStore<ServerOccupant>, at: Vec3| -> Vec<ServerOccupant> {
             store
                 .sections()
@@ -9777,7 +9776,16 @@ mod store_core_seam_tests {
         edit.register_player_body(p2, state()).unwrap();
         drop(edit);
         let (p1_at, p2_at) = (ServerOccupant::Player(p1), ServerOccupant::Player(p2));
-        let before: Vec<ServerOccupant> = lookup(&store);
+        let lookup = |store: &EntityStore<ServerOccupant>, also: Option<ServerOccupant>| {
+            let mut listed: Vec<ServerOccupant> = [p2_at, b, p1_at, a]
+                .into_iter()
+                .chain(also)
+                .filter(|&at| store.lookup_added(at).is_some())
+                .collect();
+            listed.sort_by_key(|&at| store.lookup_added(at));
+            listed
+        };
+        let before = lookup(&store, None);
         assert_eq!(before, [a, p1_at, b, p2_at]);
         assert_eq!(section(&store, here), before);
 
@@ -9787,22 +9795,17 @@ mod store_core_seam_tests {
         edit.move_occupant_section(p2_at, here, there);
         edit.move_occupant_section(p2_at, there, here);
         let c = pig(&mut edit, 3);
-        assert_eq!(
-            edit.store()
-                .iter_live_lookup_occupants()
-                .collect::<Vec<_>>(),
-            [a, b, p2_at, p1_at, c]
-        );
+        assert_eq!(lookup(edit.store(), Some(c)), [a, b, p2_at, p1_at, c]);
         assert_eq!(section(edit.store(), here), [a, b, p1_at, p2_at, c]);
         assert!(edit.abort());
-        assert_eq!(lookup(&store), before);
+        assert_eq!(lookup(&store, Some(c)), before);
         assert_eq!(section(&store, here), before);
         assert!(section(&store, there).is_empty());
 
         let mut edit = store.edit_server_direct(&mut directory, lives.pin(lifetime).unwrap());
         edit.unregister_player_body(p1).unwrap();
         drop(edit);
-        assert_eq!(lookup(&store), [a, b, p2_at]);
+        assert_eq!(lookup(&store, None), [a, b, p2_at]);
         assert_eq!(section(&store, here), [a, b, p2_at]);
     }
 

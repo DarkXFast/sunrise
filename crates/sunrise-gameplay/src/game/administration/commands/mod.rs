@@ -493,6 +493,7 @@ impl crate::game::ServerGame<'_> {
                 lp.common.pl.pitch = pitch.clamp(-90.0, 90.0);
             }
         }
+        self.sync_acting_player_store_body(lp);
         from
     }
 
