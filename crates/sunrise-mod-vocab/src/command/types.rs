@@ -49,10 +49,16 @@ pub fn split_client_command_registration(
 /// registering it on the server, or [`Command::executes_client`] when registering
 /// it on the client.
 ///
-/// Literal words use lowercase letters, digits, `_` and `-`. Only the first word may
-/// additionally begin with one `/`: register `/set <x:word>` and type `//set stone` in chat.
-/// The command's literals retain `/set`. A slash alone, repeated leading slashes and
-/// slashes in later literal words are refused.
+/// Literal words accept Brigadier's full nonempty token spelling, including uppercase and mixed
+/// case, punctuation, non-ASCII characters, and slashes. Parsing is case-sensitive; completion
+/// matches case-insensitively and suggests the registered spelling. Chat removes one leading
+/// slash before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is
+/// invoked by typing `//set stone` in chat.
+///
+/// Tokens matching the argument forms `<name:kind>` or `[name:kind]` are arguments. Prefix one
+/// with `=` to register that spelling as a literal: `=<x:word>` registers `<x:word>`. Ordinary
+/// literals such as `=help` keep their spelling. To register a literal beginning with `=` that
+/// would otherwise be an argument, add another `=`: `==<x:word>` registers `=<x:word>`.
 ///
 /// A usage is words followed by arguments `<name:kind>`, with optional arguments
 /// last in brackets `[name:kind]`:

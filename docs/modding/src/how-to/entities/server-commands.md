@@ -64,10 +64,15 @@ the place of a vanilla node of the same name, nor a mod literal a vanilla argume
 is left out, with the reason in the log. Sunrise's own `/modprofile` and `/pregen` are never
 merged into.
 
-Literal words use lowercase letters, digits, `_` and `-`. Only the first word may
-additionally begin with one `/`: register `/set <x:word>` and type `//set stone` in chat.
-The command's literals retain `/set`. A slash alone, repeated leading slashes and
-slashes in later literal words are refused.
+Literal words accept Brigadier's full nonempty token spelling, including uppercase and mixed
+case, punctuation, non-ASCII characters, and slashes. Parsing is case-sensitive; completion
+matches case-insensitively and suggests the registered spelling. Chat removes one leading slash
+before dispatch, so registering `/set <x:word>` keeps `/set` in the command tree and is invoked
+by typing `//set stone` in chat.
+Usage tokens matching `<name:kind>` or `[name:kind]` are arguments. Prefix one with `=` to
+register it as a literal: `=<x:word>` registers `<x:word>`. Ordinary literals such as `=help`
+keep their spelling. To register a literal beginning with `=` that would otherwise be an
+argument, add another `=`: `==<x:word>` registers `=<x:word>`.
 
 The server parses and checks permissions before resolving arguments or calling the
 executor. Omitted optional arguments are absent, including an omitted optional
