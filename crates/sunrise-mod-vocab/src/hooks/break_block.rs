@@ -21,6 +21,10 @@ pub trait Hooks {
     /// Version 3: fires for a block read from the level at the position even when it is air or its
     /// column was not resident (loaded to read it), and a nested break of the same block from the
     /// outstanding callback does not dispatch again.
+    ///
+    /// Version 4: `exp_to_drop` starts `None` even when a block part answers `exp_drop`; the part is
+    /// asked later, when the drops are prepared, so a listener no longer sees its answer here.
+    ///
     /// Server-side, for every player of the world (the
     /// helpers read the acting one). Diverges from upstream: renamed from
     /// `destroy_block`, to NeoForge's `BreakBlockEvent`.
@@ -31,7 +35,7 @@ pub trait Hooks {
         contract = "cancel",
         out = "canceled",
         neoforge = "BreakBlockEvent",
-        version = 3
+        version = 4
     )]
     fn break_block(
         pos: [i32; 3],
