@@ -259,52 +259,47 @@ impl crate::game::ServerGame<'_> {
             })
             .collect()
     }
-    /// [`level_candidates`](Self::level_candidates) in `EntityLookup.getEntities` order, the
-    /// order the entities were added to the level: a selector with no search box.
-    pub(in crate::game) fn global_selector_candidates(
-        &self,
+    /// Sorts what a selector found in the level in place, as `EntitySelector.addEntities` lists it:
+    /// in `EntityLookup.getEntities` order, the order the entities were added to the level, or with
+    /// a search box (`boxed`) in `EntitySectionStorage.getEntities` order: sections by x, then by z
+    /// and y as their packed keys sort (negative after non-negative), each in joining order.
+    pub(in crate::game) fn order_selected(
         lp: &crate::game::server_side::ServerTurn,
-        alive_only: bool,
-    ) -> Vec<Target> {
-        let mut candidates = self.level_candidates(lp, alive_only);
-        let added: FxHashMap<i32, usize> = lp // LOOKUP: each entity's place in the lookup
-            .common
-            .lv
-            .store
-            .iter_live_lookup_order()
-            .enumerate()
-            .map(|(at, (_, base))| (base.id.wire(), at))
+        found: &mut [(Target, f64)],
+        boxed: bool,
+    ) {
+        if found.len() < 2 {
+            return;
+        }
+        let store = &lp.common.lv.store;
+        if boxed {
+            found.sort_by_cached_key(|(target, _)| {
+                target
+                    .entity_id()
+                    .and_then(|id| entity_key_of(store, id))
+                    .and_then(|key| store.sections().section_of(ServerOccupant::Entity(key)))
+                    .map_or((i32::MAX, u32::MAX, u32::MAX, u32::MAX), |seat| {
+                        let section = unpack_section(seat.section);
+                        (section.x, section.z as u32, section.y as u32, seat.at)
+                    })
+            });
+            return;
+        }
+        let mut added: FxHashMap<i32, usize> = found // LOOKUP: places by id
+            .iter()
+            .filter_map(|(target, _)| Some((target.non_player_entity_id()?, usize::MAX)))
             .collect();
-        candidates.sort_by_cached_key(|target| {
+        for (at, (_, base)) in store.iter_live_lookup_order().enumerate() {
+            if let Some(place) = added.get_mut(&base.id.wire()) {
+                *place = at;
+            }
+        }
+        found.sort_by_cached_key(|(target, _)| {
             target
                 .non_player_entity_id()
                 .and_then(|id| added.get(&id).copied())
                 .unwrap_or(usize::MAX)
         });
-        candidates
-    }
-
-    /// [`level_candidates`](Self::level_candidates) in `EntitySectionStorage.getEntities` order, a
-    /// selector with a search box: sections by x, then by z and y as their packed keys sort
-    /// (negative after non-negative), each in the order its entities joined it.
-    pub(in crate::game) fn section_selector_candidates(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        alive_only: bool,
-    ) -> Vec<Target> {
-        let mut candidates = self.level_candidates(lp, alive_only);
-        let store = &lp.common.lv.store;
-        candidates.sort_by_cached_key(|target| {
-            target
-                .entity_id()
-                .and_then(|id| entity_key_of(store, id))
-                .and_then(|key| store.sections().section_of(ServerOccupant::Entity(key)))
-                .map_or((i32::MAX, u32::MAX, u32::MAX, u32::MAX), |seat| {
-                    let section = unpack_section(seat.section);
-                    (section.x, section.z as u32, section.y as u32, seat.at)
-                })
-        });
-        candidates
     }
 
     /// `ServerLevel.getEntityOrPart` for a part: the `EnderDragonPart` of the

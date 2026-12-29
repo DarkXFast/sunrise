@@ -244,3 +244,27 @@ fn a_search_box_lists_by_section_and_no_box_by_addition_with_ties_keeping_that_o
         assert_eq!(listed(game, lp, ORIGIN, "@e"), added);
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_selector_of_players_never_reads_the_other_entities() {
+    with_level(|game, lp| {
+        summon(game, lp, "a", "marker", SPOT, "");
+        // `scores=` tracks every entity it reads.
+        let mut tracked = |selector: &str| {
+            let command = format!("execute if entity {selector}");
+            game.as_console(lp, |g, lp| g.run_command(lp, &command));
+            lp.common.lv.persist.scored_entities.len()
+        };
+        for selector in [
+            "@a[scores={none=1}]",
+            "@p[scores={none=1}]",
+            "@r[scores={none=1}]",
+            "@e[type=player,scores={none=1}]",
+            "@e[level=0..,scores={none=1}]",
+        ] {
+            assert_eq!(tracked(selector), 0, "{selector}");
+        }
+        assert_eq!(tracked("@e[scores={none=1}]"), 1);
+    });
+}
