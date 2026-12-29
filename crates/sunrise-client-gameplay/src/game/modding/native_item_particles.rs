@@ -26,8 +26,23 @@ impl ClientGame<'_> {
         if !self.client.particles.0.is_item_fragment(value.key()) {
             return Some(Cow::Borrowed(options));
         }
-        let stack = mod_api::__private::item_stack_of(value)?;
-        let stack = stack.try_into_engine(self.common.res.items()).ok()?;
+        let Some(stack) = mod_api::__private::item_stack_of(value) else {
+            log::warn!(
+                "particle {:?} is bound to the item-fragment provider but carries no item stack; not drawn",
+                value.key()
+            );
+            return None;
+        };
+        let stack = match stack.try_into_engine(self.common.res.items()) {
+            Ok(stack) => stack,
+            Err(error) => {
+                log::warn!(
+                    "particle {:?} carries an item stack that does not resolve; not drawn: {error:?}",
+                    value.key()
+                );
+                return None;
+            }
+        };
         let item = self.item_particle(lp, &stack);
         Some(Cow::Owned(ParticleOptions {
             item: item.item,
