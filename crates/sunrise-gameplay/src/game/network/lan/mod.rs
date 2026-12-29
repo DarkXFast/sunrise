@@ -2349,34 +2349,36 @@ impl crate::game::ServerGame<'_> {
         self.server.lan.take()
     }
 
-    /// Send queued chunk batches after the level and connection passes.
+    /// Send queued chunk batches after the level and connection passes. A level with none to
+    /// send may have closed during the tick; one that has some and cannot be entered is an error.
     pub(in crate::game) fn send_lan_chunk_batches(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         dimensions: &[super::Dim],
-    ) {
+    ) -> Result<()> {
         if self
             .server
             .lan
             .as_ref()
             .is_none_or(|host| host.hub.guests.is_empty())
         {
-            return;
+            return Ok(());
         }
         for &dim in dimensions {
             if !self.prepare_lan_chunk_batches(dim) {
                 continue;
             }
-            let Some(id) = LevelId::loaded(lp, self, dim) else {
-                continue;
-            };
-            let _ = self.run_in_level(lp, id, |game, lp| {
+            let id = LevelId::loaded(lp, self, dim)
+                .ok_or_else(|| format!("{}: chunk batches: the level is not open", dim.id()))?;
+            self.run_in_level(lp, id, |game, lp| {
                 if game.send_lan_chunk_batches_here(lp) {
                     game.run_chunk_watches(lp);
                     game.flush_attachment_sync(lp);
                 }
-            });
+            })
+            .map_err(|why| format!("{}: chunk batches: {why}", dim.id()))?;
         }
+        Ok(())
     }
 
     fn prepare_lan_chunk_batches(&mut self, dim: super::Dim) -> bool {

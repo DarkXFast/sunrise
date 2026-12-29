@@ -3797,7 +3797,7 @@ impl crate::game::ServerGame<'_> {
             // IntegratedServer.tickPaused only ticks the connections. A frozen
             // world still runs tickChildren, including the chunk sender.
             if running.is_some() {
-                sunrise_level::spans::time("lan_send_chunks", || {
+                result = sunrise_level::spans::time("lan_send_chunks", || {
                     self.send_lan_chunk_batches(lp, &dimensions)
                 });
             }

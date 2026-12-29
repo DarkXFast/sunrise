@@ -352,6 +352,9 @@ def run_case(work, world, bot, command, side, case):
     rows = [(tick - origin, kind, value) for tick, kind, value in sent if
             (kind != 'level_chunk_with_light' or value == target) and
             (kind != 'add_entity' or value == str(MOB_UUID))]
+    # Without the column both sides' timings are empty and would compare equal.
+    if not any(kind == 'level_chunk_with_light' for _, kind, _ in rows):
+        raise AssertionError(f'{name}: {side} sent no level_chunk_with_light for chunk {target} after {sent[0][1]}')
     result = {'packets': rows, 'bot_moves': move_count,
               'java_inputs': [(tick - origin, kind) for tick, kind in received]}
     (path / 'ticks.json').write_text(json.dumps(result, indent=2) + '\n')
