@@ -95,7 +95,7 @@ pub trait NativeStateShapesGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         lp: &crate::game::Turn<Self::TurnSide>,
         world: &'a World,
         state: BlockStateId,
-        shulkers: &FxHashMap<[i32; 3], Shulker>,
+        shulkers: &FxHashMap<[i32; 3], Shulker>, // LOOKUP
         pos: [i32; 3],
         player_context: bool,
         query_override: Option<&mod_api::CollisionQuery>,
@@ -123,7 +123,7 @@ pub trait NativeStateShapesGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         world: &'a World,
         level: Option<mod_api::LevelRef>,
         state: BlockStateId,
-        shulkers: &FxHashMap<[i32; 3], Shulker>,
+        shulkers: &FxHashMap<[i32; 3], Shulker>, // LOOKUP
         pos: [i32; 3],
         player_context: bool,
         query_override: Option<&mod_api::CollisionQuery>,
@@ -248,7 +248,7 @@ pub trait NativeStateShapesGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         lp: &crate::game::Turn<Self::TurnSide>,
         world: &World,
         level: Option<mod_api::LevelRef>,
-        shulkers: &FxHashMap<[i32; 3], Shulker>,
+        shulkers: &FxHashMap<[i32; 3], Shulker>, // LOOKUP
         state: BlockStateId,
         pos: [i32; 3],
         kind: BlockShapeKind,

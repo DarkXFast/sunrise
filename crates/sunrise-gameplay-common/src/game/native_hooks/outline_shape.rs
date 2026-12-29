@@ -7,11 +7,10 @@ use crate::game::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     sync::Arc,
 };
 use sunrise_core::{geometry::VoxelShape, position::BlockPos};
-use sunrise_level::{collisions::PowderSnowSubject, world::World};
+use sunrise_level::{collisions::PowderSnowSubject, fast_hash::FxHashMap, world::World};
 use sunrise_world::{
     collision_context::{CollisionContext, EntityContextKind},
     registry::BlockStateId,
@@ -19,13 +18,16 @@ use sunrise_world::{
 
 #[derive(Default)]
 struct OutlineNameCache {
-    dimensions: HashMap<String, Arc<str>>,
-    items: HashMap<String, Arc<str>>,
+    dimensions: FxHashMap<String, Arc<str>>, // LOOKUP
+    items: FxHashMap<String, Arc<str>>,      // LOOKUP
     fluids: Vec<(&'static [&'static str], Arc<[Arc<str>]>)>,
 }
 
 impl OutlineNameCache {
-    fn intern(map: &mut HashMap<String, Arc<str>>, name: &str) -> Arc<str> {
+    fn intern(
+        map: &mut FxHashMap<String, Arc<str>>, // LOOKUP
+        name: &str,
+    ) -> Arc<str> {
         match map.get(name) {
             Some(shared) => Arc::clone(shared),
             None => Arc::clone(map.entry(name.to_owned()).or_insert_with(|| name.into())),
