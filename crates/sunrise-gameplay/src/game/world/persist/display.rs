@@ -214,7 +214,10 @@ impl crate::game::ServerGame<'_> {
             .or_else(|| self.pre_lan_wire_stack(item, stack));
         match wire {
             Some(wire) => IdentityAssign::Distinct(SlotItemStack::from_stack(Some(wire))),
-            None => IdentityAssign::Distinct(SlotItemStack::new(1, item.count as i32)),
+            None => IdentityAssign::Distinct(SlotItemStack::new(
+                1,
+                sunrise_protocol::item::wire_count(item.count),
+            )),
         }
     }
 
