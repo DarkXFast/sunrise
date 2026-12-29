@@ -39,6 +39,8 @@ const TABLE: &str = "minecraft:chests/simple_dungeon";
 const COBBLESTONE: &str =
     "loot {pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:cobblestone\"}]}]}";
 
+const GOLDEN_HORSE_ARMOR: &str = "loot {pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:golden_horse_armor\"}]}]}";
+
 /// What the fixture's parts heard since the last [`heard`].
 #[derive(Debug, PartialEq)]
 enum Heard {
@@ -619,10 +621,12 @@ fn save_and_reload(game: &mut Game<'_>, lp: &mut ServerTurn) {
     world.chunks.insert((0, 0), Arc::new(chunk));
 }
 
-/// What the block at `pos` holds: `slot item count` for each stack, or the table it still waits for.
-fn held(game: &Game<'_>, lp: &ServerTurn, pos: (i32, i32, i32)) -> String {
-    if game.block_loot_pending(lp, pos) {
-        return TABLE_WAITS.into();
+/// What the block at `pos` holds: `slot item count` for each stack, or the table and seed it still waits for.
+fn held(lp: &ServerTurn, pos: (i32, i32, i32)) -> String {
+    let chunk = lp.common.lv.world.chunks.get(&(pos.0 >> 4, pos.2 >> 4));
+    let saved = chunk.and_then(|chunk| chunk.saved.as_ref());
+    if let Some(waiting) = saved.and_then(|saved| saved.pending_loot.get(&pos)) {
+        return table_waits(&waiting.table, waiting.seed.as_ref());
     }
     let slots = lp.common.lv.world.block_entities.get(&pos).unwrap().slots();
     let stacks = slots.iter().enumerate().filter_map(|(slot, stack)| {
@@ -632,7 +636,9 @@ fn held(game: &Game<'_>, lp: &ServerTurn, pos: (i32, i32, i32)) -> String {
     });
     stacks.collect::<Vec<_>>().join(", ")
 }
-const TABLE_WAITS: &str = "LootTable";
+fn table_waits(table: &Tag, seed: Option<&Tag>) -> String {
+    format!("LootTable {table:?} LootTableSeed {seed:?}")
+}
 
 /// The vanilla rows are what a Java 26.3 server answered, held, and held again after `save-all`,
 /// `stop` and a restart; a mod's container is the vanilla one whose `setItem` it shares.
@@ -642,9 +648,13 @@ fn a_silent_set_item_is_lost_with_an_unchanged_chunk() {
     with_machines(
         "a_silent_set_item_is_lost_with_an_unchanged_chunk",
         |game, lp| {
-            const DIRT: &str = "minecraft:blocks/dirt";
+            const DIRT: (&str, i64) = ("minecraft:blocks/dirt", 42);
+            const NO_ARMOR: (&str, i64) = (TABLE, 42);
+            const ARMOR: (&str, i64) = (TABLE, 11);
             const REPLACED: &str = "Replaced 1 slot(s) at 2, 64, 4 with [Diamond]";
             const DROPPED: &str = "Dropped 1 [Cobblestone]";
+            const ARMOR_ROLL: &str =
+                "0 bread 1, 1 gunpowder 5, 2 string 3, 3 golden_horse_armor 1, 4 rotten_flesh 8";
             let item = "item replace block 2 64 4 container.0 with minecraft:diamond 3";
             let loot = format!("loot replace block 2 64 4 container.0 {COBBLESTONE}");
             let insert = format!("loot insert 2 64 4 {COBBLESTONE}");
@@ -654,6 +664,8 @@ fn a_silent_set_item_is_lost_with_an_unchanged_chunk() {
                 (insert.as_str(), DROPPED),
             );
             let full = (insert.0, "Dropped 0 items");
+            let armor = format!("loot insert 2 64 4 {GOLDEN_HORSE_ARMOR}");
+            let matching = (armor.as_str(), "Dropped 1 [Golden Horse Armor]");
             let key = (2, 64, 4);
             // Block, table, command and answer, what it then holds, and whether a restart keeps that.
             for (block, table, (command, answer), holds, kept) in [
@@ -745,36 +757,43 @@ fn a_silent_set_item_is_lost_with_an_unchanged_chunk() {
                 // The roll leaves no room, so `/loot insert` places nothing and calls no `setChanged()`.
                 (
                     "minecraft:hopper",
-                    Some(TABLE),
+                    Some(NO_ARMOR),
                     full,
                     "0 name_tag 1, 1 coal 4, 2 gunpowder 3, 3 leather 5, 4 rotten_flesh 3",
                     false,
                 ),
                 (
                     "minecraft:dispenser",
-                    Some(TABLE),
+                    Some(NO_ARMOR),
                     full,
                     "0 wheat 3, 1 string 4, 2 rotten_flesh 2, 3 gunpowder 3, 4 leather 1, 5 leather 5, 6 rotten_flesh 1, 7 name_tag 1, 8 coal 4",
                     true,
                 ),
+                // The roll leaves no room but holds the same item in a full stack: `canMergeItems` counts it.
+                ("minecraft:hopper", Some(ARMOR), matching, ARMOR_ROLL, true),
+                (SILENT, Some(ARMOR), matching, ARMOR_ROLL, true),
             ] {
                 let case = format!("{block} {table:?}: {command}");
                 run(game, lp, "setblock 2 64 4 minecraft:air");
-                let data = table.map_or(String::new(), |table| {
-                    format!("{{LootTable:\"{table}\",LootTableSeed:42L}}")
+                let data = table.map_or(String::new(), |(table, seed)| {
+                    format!("{{LootTable:\"{table}\",LootTableSeed:{seed}L}}")
                 });
+                // An unpowered hopper's tick would roll its table, but no tick runs in this test.
                 ok(game, lp, &format!("setblock 2 64 4 {block}{data}"));
                 save_and_reload(game, lp);
                 assert!(!unsaved(lp), "{case}: saved");
-                let before = held(game, lp, key);
-                assert_eq!(before, table.map_or("", |_| TABLE_WAITS), "{case}: placed");
+                let before = held(lp, key);
+                let waits = table.map_or(String::new(), |(table, seed)| {
+                    table_waits(&Tag::String(table.into()), Some(&Tag::Long(seed)))
+                });
+                assert_eq!(before, waits, "{case}: placed");
 
                 let (_, said) = run(game, lp, command);
                 assert_eq!(said.as_deref(), Some(answer), "{case}");
-                assert_eq!(held(game, lp, key), holds, "{case}");
+                assert_eq!(held(lp, key), holds, "{case}");
                 save_and_reload(game, lp);
                 let after = if kept { holds } else { &before };
-                assert_eq!(held(game, lp, key), after, "{case}: after the reload");
+                assert_eq!(held(lp, key), after, "{case}: after the reload");
                 let entity = lp.common.lv.world.block_entities.get(&key);
                 let modded = !block.starts_with("minecraft:");
                 assert_eq!(
