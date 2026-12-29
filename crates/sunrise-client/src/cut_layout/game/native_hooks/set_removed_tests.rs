@@ -524,3 +524,47 @@ fn strict_bulk_fill_command_clone_fluid_and_unload_follow_central_retirement() {
         assert!(press.removed.lock().unwrap().is_empty());
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_clone_tells_the_displaced_instance_once_and_never_the_new_one() {
+    const NAME: &str = "cut_layout::game::native_hooks::set_removed_tests::a_clone_tells_the_displaced_instance_once_and_never_the_new_one";
+    with_press(NAME, |game, lp, press| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        let level = game.level(lp, lp.common.lv.dim().id()).unwrap();
+        for mode in ["", " strict", " replace move", " strict replace move"] {
+            for displaced in [None, Some(FLOWER), Some(KIND)] {
+                let case = format!("clone{mode} over {displaced:?}");
+                for at in [AT, OTHER] {
+                    let air = single_cell_edit(game, at, "minecraft:air");
+                    level
+                        .edit_blocks(&mut ServerAt { g: game, lp }, &air)
+                        .unwrap();
+                }
+                let mut place = |block: &str, at| {
+                    let edit = single_cell_edit(game, at, block);
+                    let placed = level.edit_blocks(&mut ServerAt { g: game, lp }, &edit);
+                    assert_eq!(placed, Ok(1), "{case}");
+                    game.block_entity(lp, level, vec3(at)).unwrap()
+                };
+                let source = place(KIND, AT);
+                let old = displaced.map(|block| place(block, OTHER));
+                press.removed.lock().unwrap().clear();
+
+                assert!(
+                    game.run_command(lp, &format!("clone 1 64 2 1 64 2 3 64 2{mode}")),
+                    "{case}"
+                );
+                let newcomer = game.block_entity(lp, level, vec3(OTHER)).unwrap();
+                assert_ne!(Some(newcomer), old, "{case}");
+                let mut expected = Vec::new();
+                if mode.ends_with("move") {
+                    expected.push((vec3(AT), source, kind()));
+                }
+                expected.extend(old.map(|old| (vec3(OTHER), old, kind())));
+                assert_eq!(*press.removed.lock().unwrap(), expected, "{case}");
+            }
+        }
+    });
+}

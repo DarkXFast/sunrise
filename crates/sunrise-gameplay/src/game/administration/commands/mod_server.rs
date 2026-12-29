@@ -283,12 +283,14 @@ impl crate::game::ServerGame<'_> {
             let mut count = 0;
             for (_, to, s, payload) in copies {
                 g.discard_clone_loot(lp, to);
+                let displaced =
+                    (lp.common.lv.world.block_entities).generation(&(to[0], to[1], to[2]));
                 g.place_state(lp, to, s, strict, false)?;
                 // CloneCommands.clone counts a block only when Level.setBlock returned true.
                 if g.clone_writable(lp, to) && Some(s) != barrier {
                     count += 1;
                 }
-                g.apply_clone_payload(lp, to, payload);
+                g.apply_clone_payload(lp, to, displaced, payload);
             }
             // LevelTicks.copyAreaFrom: the block ticks pending anywhere in the
             // source box go to the same offset in the destination, before the
