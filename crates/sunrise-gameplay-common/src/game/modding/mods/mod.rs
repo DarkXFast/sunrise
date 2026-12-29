@@ -520,13 +520,15 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
         ); // LOOKUP
     let mut names = Vec::with_capacity(entries.len());
     let mut instance_identity = Vec::new();
+    let mut shared = Vec::new();
+    let mut registered = Vec::with_capacity(entries.len());
     for entry in entries {
         let reg = entry.answer;
-        let id = reg.id;
+        let id = reg.id.clone();
         let mod_id = entry.mod_id;
-        if sunrise_core::identifier::Identifier::parse_namespaced(&id).is_none() {
+        let Some(component) = mod_api::ComponentId::new(&id) else {
             return Err(format!("mod {mod_id}: invalid native component name {id:?}").into());
-        }
+        };
         if types.names.contains(&id) {
             return Err(format!(
                 "mod {mod_id}: native component {id} conflicts with a built-in data component type"
@@ -542,12 +544,18 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
         if reg.per_stack_instance_identity {
             instance_identity.push(id.clone());
         }
+        if reg.shared_value {
+            shared.push(component);
+        }
+        registered.push(reg);
         names.push(id);
     }
     let first = i32::try_from(types.names.len())?;
     sunrise_protocol::item::custom::install(first, names)
         .map_err(|error| format!("invalid native component registration: {error}"))?;
     sunrise_items::item_data::install_instance_identity_components(instance_identity);
+    mod_api::__private::install_shared_components(shared);
+    sunrise_items::item_data::encoder_cache::install_component_types(registered);
     Ok(())
 }
 

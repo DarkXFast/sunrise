@@ -231,6 +231,7 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         staged: super::condition_reload_state::StagedWorldTables,
     ) -> Result<()> {
+        self.common.res.items().encoder_cache().clear();
         self.common.world_biomes_base = staged
             .tables
             .as_ref()
@@ -579,6 +580,7 @@ impl crate::game::ServerGame<'_> {
         if reload {
             items.retain_unbound_tags(self.items());
         }
+        items.share_encoder_cache(self.common.res.items());
         class_tags::install(&mut items, self.common.res.facts());
         use sunrise_sim::lan::data::{
             BIOME_REGISTRY, REGISTRY_KINDS, SyncData, bind_static_layer, is_dynamic_registry,

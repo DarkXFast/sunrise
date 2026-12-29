@@ -9,6 +9,7 @@ use sunrise_core::nbt::{Compound, JavaString, Tag};
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::native_entity_base::owned;
 use sunrise_gameplay_common::game::potions_common::area_effect_cloud_to_nbt;
+use sunrise_items::item_data::encoder_cache::encoding_live;
 #[allow(unused_imports)]
 use sunrise_level::containers::BlockEntity;
 #[allow(unused_imports)]
@@ -1668,8 +1669,10 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let name = self.common.data_block_name(&lp.common, pos);
-        let before =
-            sunrise_sim::save::block_entity_encode::encode(key, e, &name, self.common.res.items());
+        // Compared as they are: the encoder cache could answer the old value for the new one.
+        let before = encoding_live(|| {
+            sunrise_sim::save::block_entity_encode::encode(key, e, &name, self.common.res.items())
+        });
         if let Tag::Compound(c) = &mut tag {
             for k in ["id", "x", "y", "z"] {
                 if let Some(v) = before.get(k) {
@@ -1684,12 +1687,14 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let rolled = self.take_loot_table(lp, key, &tag, &mut new);
-        let after = sunrise_sim::save::block_entity_encode::encode(
-            key,
-            &new,
-            &name,
-            self.common.res.items(),
-        );
+        let after = encoding_live(|| {
+            sunrise_sim::save::block_entity_encode::encode(
+                key,
+                &new,
+                &name,
+                self.common.res.items(),
+            )
+        });
         if let (BlockEntity::Mod(entity), Tag::Compound(c)) = (&new, &mut tag)
             && !entity.lockable()
         {
