@@ -1100,9 +1100,21 @@ pub struct FluidModel {
     pub overlay: Option<String>,
 }
 
+/// Where a code-declared creative tab sits relative to an anchor tab id.
+/// File-defined tabs leave this unset and append after vanilla's tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CreativeTabOrder {
+    /// Insert immediately before the named tab.
+    Before(String),
+    /// Insert immediately after the named tab.
+    After(String),
+}
+
 /// A creative inventory tab the mod adds (`data/<id>/sunrise/creative_tab/`):
 /// its title, the item on its button, and its items in order. Items no mod
-/// or vanilla registers are left out when the game loads.
+/// or vanilla registers are left out when the game loads. A code mod's
+/// `declare_creative_tab` joins the same list with empty `items` and a
+/// relative [`CreativeTabOrder`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreativeTab {
     /// `<mod id>:<path>`.
@@ -1110,6 +1122,10 @@ pub struct CreativeTab {
     pub title: String,
     pub icon: String,
     pub items: Vec<String>,
+    /// Relative placement for a code-declared tab; file tabs leave this unset.
+    pub order: Option<CreativeTabOrder>,
+    /// The declaring mod, for join refusals. File tabs leave this unset.
+    pub declared_by: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -2174,6 +2190,8 @@ impl Content {
                 title: file.title,
                 icon: file.icon,
                 items: file.items,
+                order: None,
+                declared_by: None,
             });
         }
         for (fluid, name) in fluids {
@@ -5808,6 +5826,8 @@ capabilities = ["registries"]
                 title: "Ruby Gems".into(),
                 icon: "ruby:ruby".into(),
                 items: vec!["ruby:ruby".into(), "minecraft:diamond".into()],
+                order: None,
+                declared_by: None,
             }]
         );
         let e = tab(r#"{"title": "Gems", "icon": "ruby", "items": []}"#).unwrap_err();

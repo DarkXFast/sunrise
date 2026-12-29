@@ -3311,6 +3311,25 @@ impl<O: Occupant> LiveActorMut<'_, O> {
             .record_base_snapshot(self.key, unsynced_base_snapshot(self.base));
     }
 
+    /// Writes the fields a physics body's turn moves under one snapshot.
+    pub fn write_body_turn(
+        &mut self,
+        velocity: Vec3,
+        fall_distance: f64,
+        fire_ticks: i32,
+        tick_count: u32,
+        on_ground: bool,
+        no_physics: bool,
+    ) {
+        self.capture_base();
+        self.base.velocity = velocity;
+        self.base.fall_distance = fall_distance;
+        self.base.fire_ticks = fire_ticks;
+        self.base.tick_count = tick_count;
+        self.base.flags.set(BaseFlags::ON_GROUND, on_ground);
+        self.base.flags.set(BaseFlags::NO_PHYSICS, no_physics);
+    }
+
     pub const fn key(&self) -> EntityKey {
         self.key
     }
