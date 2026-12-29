@@ -623,6 +623,43 @@ fn item_predicates_test_a_registered_components_value_presence_and_absence() {
 }
 
 #[test]
+fn a_component_existence_predicate_takes_only_a_map() {
+    let dispatcher = vanilla::dispatcher();
+    for id in ["example:stored", "minecraft:max_damage"] {
+        let registry = component_command_reg(id, true);
+        for (value, shown) in [
+            ("1", "1"),
+            ("1b", "1b"),
+            ("\"x\"", "\"x\""),
+            ("[]", "[]"),
+            ("[{}]", "[{}]"),
+            ("[I;1]", "[I;1]"),
+        ] {
+            for negation in ["", "!"] {
+                let input = format!("clear @s *[{negation}{id}~{value}]");
+                let parse = dispatcher.parse(&input, &registry);
+                let error = parse.executable().unwrap_err();
+                assert_eq!(error.key, "arguments.item.predicate.malformed", "{input}");
+                let message = error.message.source_component().unwrap();
+                assert_eq!(message["with"][0]["text"].as_str(), Some(id), "{input}");
+                assert_eq!(
+                    message["with"][1]["text"].as_str(),
+                    Some(format!("Not a map: {shown}").as_str()),
+                    "{input}"
+                );
+            }
+        }
+        for value in ["{}", "{any:1}"] {
+            let input = format!("clear @s *[{id}~{value}]");
+            assert!(
+                dispatcher.parse(&input, &registry).executable().is_ok(),
+                "{input}"
+            );
+        }
+    }
+}
+
+#[test]
 fn nested_stack_and_exact_predicate_components_require_persistence() {
     let dispatcher = vanilla::dispatcher();
     for (component, payload, reason) in [

@@ -101,6 +101,16 @@ fn item_predicates_read_a_registered_component_type_case() {
                 failed.push(format!("{term}: {}", error.key));
             }
         }
+        for term in ["example:stored~1", "!example:stored~[]", "example:level~7"] {
+            for command in [
+                format!("clear @s *[{term}]"),
+                format!("execute if items entity @s container.* *[{term}]"),
+            ] {
+                if game.run_command(lp, &command) {
+                    failed.push(format!("{command}: ran with a malformed predicate"));
+                }
+            }
+        }
         assert!(game.run_command(lp, "clear @s"));
         for (slot, stack) in stacks.iter().enumerate() {
             assert!(game.run_command(
