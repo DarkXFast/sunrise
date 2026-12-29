@@ -228,7 +228,7 @@ impl ServerGame<'_> {
         }
         *self.common.stack_in_mut(&mut lp.common, slot) = updated;
         let broken = broken?;
-        lp.common.pl.using = None;
+        self.clear_using_item(lp);
         // ItemStack.hurtAndBreak: onEquippedItemBroken for the hand it was used from.
         let hand = if slot == OFFHAND_SLOT {
             sunrise_core::equipment_slot::EquipmentSlot::OffHand
