@@ -3290,9 +3290,12 @@ impl crate::game::ServerGame<'_> {
         }
         // EnderDragon.aiStep assigns the body's angle after flight, before placing parts.
         d.body_yaw = d.yaw;
-        self.common.place_dragon_parts(&mut lp.common);
+        self.common.place_dragon_body_and_wings(&mut lp.common);
         self.sync_dragon_pose(lp);
         self.dragon_contacts(lp);
+        self.common.place_dragon_head_and_tail(&mut lp.common);
+        self.sync_dragon_pose(lp);
+        self.dragon_check_walls(lp);
         // The chunks the dragon passes through re-save their entity lists.
         if let Some(d) = dragon_ref(lp) {
             for p in [d.previous, d.position] {
@@ -3304,7 +3307,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// Wing knockback, head and neck damage, and breaking blocks in the way.
+    /// `EnderDragon.aiStep`'s `knockBack` by the wings where they are now, then `hurt` by the head and the neck where the last tick left them.
     pub(in crate::game::server_side) fn dragon_contacts(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -3441,7 +3444,6 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         }
-        self.dragon_check_walls(lp);
     }
     /// `Entity.isSilent` of the dragon: its `Silent`, kept with the fields
     /// Sunrise models nowhere (`remember_tags`: `/summon`, a load).
@@ -5338,7 +5340,14 @@ pub(in crate::game) mod tests {
         // An old save has no `equipment` key: the dragon loads empty and saves none.
         let old = d.to_nbt([0; 4], None, &Default::default());
         assert!(old.get("equipment").is_none());
-        let load = |tag| Dragon::from_nbt(tag, random_source::fresh_entity_random()).unwrap();
+        let load = |tag| {
+            Dragon::from_nbt(
+                tag,
+                random_source::fresh_entity_random(),
+                &Default::default(),
+            )
+            .unwrap()
+        };
         assert!(load(&old).equipment.is_empty());
         // Body and saddle round-trip with their name and damage.
         let mut body = ItemStack::new("minecraft:diamond_horse_armor", 1);
@@ -5505,14 +5514,24 @@ pub(in crate::game) mod tests {
         let mut d = dragon(Phase::Flaming { ticks: 0 });
         d.sitting_damage = 12.5;
         let tag = d.to_nbt([1, 2, 3, 4], None, &Default::default());
-        let back = Dragon::from_nbt(&tag, random_source::fresh_entity_random()).unwrap();
+        let back = Dragon::from_nbt(
+            &tag,
+            random_source::fresh_entity_random(),
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(back.sitting_damage, 12.5);
         // No key at all reads as no damage accumulated.
         let mut bare = tag.clone();
         if let sunrise_core::nbt::Tag::Compound(fields) = &mut bare {
             fields.remove(&"sitting_damage_received".into());
         }
-        let bare = Dragon::from_nbt(&bare, random_source::fresh_entity_random()).unwrap();
+        let bare = Dragon::from_nbt(
+            &bare,
+            random_source::fresh_entity_random(),
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(bare.sitting_damage, 0.0);
     }
 
