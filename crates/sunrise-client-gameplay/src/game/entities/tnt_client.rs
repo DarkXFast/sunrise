@@ -81,7 +81,7 @@ impl ClientGame<'_> {
                 .age(t.ticks as f32 + partial)
                 .rotation(t.rotation[0], t.rotation[1])
                 .size([width, height], eye_height)
-                .payload(mod_api::EntityRenderPayload::PrimedTnt { fuse })
+                .payload(mod_api::EntityRenderPayload::primed_tnt(fuse))
                 .build();
                 self.apply_render_state_modifiers(
                     lp,

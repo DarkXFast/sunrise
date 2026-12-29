@@ -576,7 +576,7 @@ impl crate::game::ClientGame<'_> {
                         .age(o.age as f32 + partial)
                         .rotation(rotation[0], rotation[1])
                         .size([width, height], eye_height)
-                        .payload(mod_api::EntityRenderPayload::ExperienceOrb { value: o.value })
+                        .payload(mod_api::EntityRenderPayload::experience_orb(o.value))
                         .build();
                 self.apply_render_state_modifiers(
                     lp,

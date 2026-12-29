@@ -55,12 +55,14 @@ pub enum EntityRenderPayload {
     None,
     /// A living entity's frame.
     Living(LivingRenderState),
-    /// A primed TNT's remaining fuse.
+    /// A primed TNT's remaining fuse; build it with [`EntityRenderPayload::primed_tnt`].
+    #[non_exhaustive]
     PrimedTnt {
         /// The remaining primed-TNT fuse, in ticks, as vanilla draws it (`fuse - partial + 1`).
         fuse: f32,
     },
-    /// An experience orb's value.
+    /// An experience orb's value; build it with [`EntityRenderPayload::experience_orb`].
+    #[non_exhaustive]
     ExperienceOrb {
         /// An experience orb's value (`ExperienceOrb.DATA_VALUE`).
         value: i32,
@@ -72,6 +74,18 @@ pub enum EntityRenderPayload {
     /// A general entity's immutable synced fields, including changes and removals received
     /// since pairing. The snapshot stays fixed for this frame.
     General(crate::EntityRenderAttachments),
+}
+
+impl EntityRenderPayload {
+    /// A primed TNT's payload with `fuse` ticks left, as vanilla draws it.
+    pub fn primed_tnt(fuse: f32) -> Self {
+        Self::PrimedTnt { fuse }
+    }
+
+    /// An experience orb's payload with its `value`.
+    pub fn experience_orb(value: i32) -> Self {
+        Self::ExperienceOrb { value }
+    }
 }
 
 impl EntityRenderState {
@@ -188,6 +202,7 @@ impl EntityRenderState {
 /// Builds an [`EntityRenderState`] for a frame.
 // no wire: builds the native entity render state before rendering.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct EntityRenderStateBuilder {
     id: u32,
     partial: f32,
