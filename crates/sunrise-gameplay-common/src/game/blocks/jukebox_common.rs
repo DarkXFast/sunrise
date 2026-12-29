@@ -6,61 +6,7 @@ use sunrise_core::{
 use sunrise_items::items::ItemStack;
 use sunrise_level::containers::{BlockEntity, Jukebox};
 use sunrise_sim::mobs::Species;
-
-/// The stack's `jukebox_playable` component (`JukeboxPlayable`), else the item's default one.
-pub fn jukebox_playable(
-    record: &ItemStack,
-    items: &sunrise_items::items::Items,
-) -> Option<Option<String>> {
-    let data = record.data();
-    if data
-        .and_then(|d| d.other("!minecraft:jukebox_playable"))
-        .is_some()
-    {
-        return None;
-    }
-    match data.and_then(|d| d.other("minecraft:jukebox_playable")) {
-        Some(sunrise_core::nbt::Tag::String(song)) => Some(
-            sunrise_game_data::identifier::normalize_id(&song.to_string_lossy()),
-        ),
-        Some(_) => Some(None),
-        None => Some(Some(items.get(&record.item)?.jukebox_song.clone()?)),
-    }
-}
-
-/// `JukeboxSong.fromStack`: the song the disc names, by its id.
-pub fn song_of_record(record: &ItemStack, items: &sunrise_items::items::Items) -> Option<String> {
-    jukebox_playable(record, items).flatten()
-}
-
-/// `JukeboxBlockEntity.loadAdditional` onto `previous`: a finished or songless clock sets nothing, so an unchanged record keeps the song it had.
-pub fn settle_loaded_song(
-    entity: &mut BlockEntity,
-    previous: Option<&BlockEntity>,
-    items: &sunrise_items::items::Items,
-) {
-    let BlockEntity::Jukebox(loaded) = entity else {
-        return;
-    };
-    let unfinished = loaded
-        .record()
-        .and_then(|record| song_of_record(record, items))
-        .and_then(|song| items.songs.get(&song))
-        .is_some_and(|song| !song.finished(loaded.ticks));
-    if loaded.song_clock_present && unfinished {
-        return;
-    }
-    let kept = match (previous, loaded.record()) {
-        (Some(BlockEntity::Jukebox(old)), Some(record)) => Some(old).filter(|old| {
-            old.record()
-                .is_some_and(|r| r.same_item_same_components_with_prototype(record, items))
-        }),
-        _ => None,
-    };
-    loaded.ticks = kept.map_or(0, |old| old.ticks);
-    loaded.song_clock_present = kept.is_some_and(|old| old.song_clock_present);
-    loaded.playing = kept.is_some_and(|old| old.playing);
-}
+pub use sunrise_sim::save::{jukebox_playable, settle_loaded_song, song_of_record};
 
 /// The jukebox's redstone signal (15 while a song plays) and comparator output.
 pub fn jukebox_signals(

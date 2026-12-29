@@ -359,23 +359,81 @@ fn a_finished_clock_loads_no_song_on_a_frozen_server() {
                 assert!(game.run_command(lp, command), "{command}");
                 assert_eq!(clock(game, lp), want, "{command}");
             }
+        });
+    });
+}
 
-            for (ticks, want) in [(end - 1, Some(end - 1)), (end, None)] {
-                let (tag, _) = sunrise_core::nbt::parse_snbt(&format!(
-                    "{{id:\"minecraft:jukebox\",x:0,y:200,z:0,{disc},ticks_since_song_started:{ticks}L}}"
-                ))
-                .unwrap();
-                let loaded = sunrise_sim::save::decode_block_entity(&tag).unwrap();
-                let world = &mut lp.common.lv.world;
-                world.load_chunk_block_entities((0, 0), vec![loaded]);
-                let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
-                chunk.saved = Some(Arc::new(sunrise_sim::save::ChunkExtras {
-                    block_entity_sources: vec![((0, 200, 0), tag)],
-                    ..Default::default()
-                }));
-                game.register_chunk_ticks(lp, (0, 0));
-                assert_eq!(clock(game, lp), want, "chunk load {ticks}");
+/// `JukeboxBlockEntity.loadAdditional` runs before the chunk is in the level: the first read finds no finished song.
+#[test]
+#[ignore = "daily"]
+fn a_finished_clock_is_gone_from_a_saved_chunk_as_forceload_returns() {
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+    use sunrise_level::{chunk_streamer::ChunkStreamer, testgen::TestTerrain};
+    use sunrise_sim::save::{Persistent, SaveDir};
+    sunrise_gameplay::game::native_entity_refs::tests::with_game(|game| {
+        game.with_turn(|game, lp| {
+            lp.common
+                .lv
+                .world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            game.build_registries();
+            game.set_allow_commands(true);
+            let state = place_jukebox(game, lp, true);
+            let song = game.items().songs.get("minecraft:11").unwrap().clone();
+            let end = song.length_ticks + 20;
+
+            let scratch = tempfile::tempdir().unwrap();
+            let registry = game.pack.assets.registry;
+            let biomes = game.res.biomes();
+            let save = Arc::new(SaveDir::new(
+                scratch.path().to_owned(),
+                lp.common.lv.world.shape,
+                Some(game.res.shared_items()),
+            ));
+            let mut chunk = Chunk::empty(20, 22);
+            for (y, ticks) in [(200, end - 1), (210, end)] {
+                chunk.set(1, y, 2, state.0);
+                let jukebox = Jukebox {
+                    items: [Some(ItemStack::new("minecraft:music_disc_11", 1))],
+                    ticks,
+                    song_clock_present: true,
+                    playing: true,
+                };
+                chunk
+                    .block_entities
+                    .push(((321, y, 354), BlockEntity::Jukebox(jukebox)));
             }
+            save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
+            let mut streaming = ChunkStreamer::new(
+                Arc::new(Persistent {
+                    inner: Arc::new(TestTerrain::new(registry, biomes).unwrap()),
+                    save,
+                    registry: game.pack.assets.clone(),
+                    biomes: biomes.clone(),
+                }),
+                game.pack.chunk_context.clone(),
+                1,
+            );
+            streaming.radius = -1;
+            let previous = std::mem::replace(&mut lp.lv.streaming, streaming);
+
+            assert!(!lp.common.lv.world.chunks.contains_key(&(20, 22)));
+            assert!(game.run_command(lp, "forceload add 321 354"));
+            for (y, playing) in [(200, true), (210, false)] {
+                let read = format!("data get block 321 {y} 354 ticks_since_song_started");
+                assert_eq!(game.run_command(lp, &read), playing, "{read}");
+                let record = format!("data get block 321 {y} 354 RecordItem");
+                assert!(game.run_command(lp, &record), "{record}");
+                let signals = sunrise_gameplay_common::game::jukebox_common::jukebox_signals(
+                    &lp.common.lv.world,
+                    game.items(),
+                    sunrise_core::position::BlockPos::new(321, y, 354),
+                );
+                let power = if playing { 15 } else { 0 };
+                assert_eq!(signals, Some((power, song.comparator)), "{y}");
+            }
+            lp.lv.streaming = previous;
         });
     });
 }
