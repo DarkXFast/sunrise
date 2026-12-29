@@ -46,7 +46,7 @@ pub struct EntityRenderState {
     pub(crate) equipment: Option<Box<[Option<crate::ItemStack>; 4]>>,
 }
 
-/// One family's render payload: one payload at a time, with display boxed so text cannot inflate every state.
+/// One family's render payload: one payload at a time.
 // no wire: lives in the native entity render state.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
@@ -72,101 +72,6 @@ pub enum EntityRenderPayload {
     /// A general entity's immutable synced fields, including changes and removals received
     /// since pairing. The snapshot stays fixed for this frame.
     General(crate::EntityRenderAttachments),
-    /// A projectile's frame.
-    Projectile(ProjectileRenderState),
-    /// A display entity's frame.
-    Display(Box<DisplayRenderState>),
-}
-
-/// What a projectile's frame adds to [`EntityRenderState`]: its item, effect colour, critical
-/// trail, ground state, shake, danger flag and velocity.
-// no wire: lives in the native entity render state.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProjectileRenderState {
-    /// The stack it displays (`ThrownItemEntity.getItem`), such as an arrow or trident.
-    pub item: Option<crate::ItemStack>,
-    /// The potion effect colour (`Arrow.getColor`), for tipped arrows.
-    pub effect_color: Option<i32>,
-    /// `isCritArrow`: draws a critical trail.
-    pub critical: bool,
-    /// `inGround`: it has stuck into a block.
-    pub in_ground: bool,
-    /// `shake`: the wobble animation ticks after landing.
-    pub shake: i32,
-    /// `isDangerous`: a harming arrow from a dispenser.
-    pub dangerous: bool,
-    /// World-space velocity at the frame; zero for kinds that do not supply it.
-    pub velocity: [f64; 3],
-}
-
-/// What a display entity's frame adds to [`EntityRenderState`]: its transform, billboard,
-/// brightness and shadows, and its kind payload.
-// no wire: lives in the native entity render state.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
-pub struct DisplayRenderState {
-    /// `transformation`: its translation, rotation, scale and left rotation.
-    pub transformation: crate::Transformation,
-    /// `billboardConstraints`: how it turns to face the camera.
-    pub billboard: crate::Billboard,
-    /// `brightnessOverride`: packed sky and block light, when overridden.
-    pub brightness: Option<[u8; 2]>,
-    /// `viewRange`: how far it is drawn, in blocks.
-    pub view_range: f32,
-    /// `shadowRadius`: its shadow size.
-    pub shadow_radius: f32,
-    /// `shadowStrength`: its shadow opacity.
-    pub shadow_strength: f32,
-    /// `displayWidth`: its hitbox width in blocks.
-    pub width: f32,
-    /// `displayHeight`: its hitbox height in blocks.
-    pub height: f32,
-    /// `glowColorOverride`: the outline colour, when overridden.
-    pub glow_color: Option<i32>,
-    /// The display kind's own payload.
-    pub kind: DisplayPayload,
-}
-
-/// The payload a display entity carries for its kind.
-// no wire: lives in the native entity render state.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
-pub enum DisplayPayload {
-    /// A block display; `None` draws no block.
-    Block(Option<crate::BlockState>),
-    /// An item display; `None` draws no stack.
-    Item {
-        /// The stack the item display draws.
-        stack: Option<crate::ItemStack>,
-        /// `itemDisplayContext`: how vanilla places the item.
-        item_display: crate::ItemDisplayContext,
-    },
-    /// A text display's text and layout.
-    Text(Box<TextDisplayRenderState>),
-}
-
-/// What a text display's frame adds to [`DisplayRenderState`]: its text and layout.
-// no wire: lives in the native entity render state.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextDisplayRenderState {
-    /// The unresolved component tree; translation keys stay keys.
-    pub text: crate::Text,
-    /// `lineWidth`: the wrap width in pixels.
-    pub line_width: i32,
-    /// `backgroundColor`: the ARGB background colour, or zero for the default.
-    pub background: i32,
-    /// `textOpacity`: the text alpha, 0 to 255.
-    pub opacity: i8,
-    /// `isTextShadow`: whether the text has a drop shadow.
-    pub text_shadow: bool,
-    /// `isSeeThrough`: whether the text draws through blocks.
-    pub see_through: bool,
-    /// `hasDefaultBackground`: whether it uses the default background.
-    pub default_background: bool,
-    /// `textAlignment`: left, centre or right.
-    pub alignment: crate::TextAlignment,
 }
 
 impl EntityRenderState {
@@ -214,22 +119,6 @@ impl EntityRenderState {
     pub fn attachments(&self) -> Option<&crate::EntityRenderAttachments> {
         match &self.payload {
             EntityRenderPayload::General(attachments) => Some(attachments),
-            _ => None,
-        }
-    }
-
-    /// A projectile's own frame ([`ProjectileRenderState`]).
-    pub fn projectile(&self) -> Option<&ProjectileRenderState> {
-        match &self.payload {
-            EntityRenderPayload::Projectile(state) => Some(state),
-            _ => None,
-        }
-    }
-
-    /// A display entity's own frame ([`DisplayRenderState`]).
-    pub fn display(&self) -> Option<&DisplayRenderState> {
-        match &self.payload {
-            EntityRenderPayload::Display(state) => Some(state),
             _ => None,
         }
     }

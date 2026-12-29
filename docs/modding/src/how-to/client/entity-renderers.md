@@ -246,10 +246,6 @@ Registered renderers draw these routes:
   follow `ItemFrame.setDirection` and are not interpolated (it has no previous rotation).
   Without a renderer, that geometry is unchanged.
 
-Projectile and display payload vocabulary (`ProjectileRenderState`, and `DisplayRenderState` with
-`DisplayPayload::Block`, `DisplayPayload::Item` and `DisplayPayload::Text`, boxed) is defined for
-those families; their routes land separately. A display's text is the unresolved component tree.
-
 Registrations for other known entity families, including boats, displays, vanilla projectiles, the
 player (whose model goes by its skin), the armour stand and the ender dragon (which draw through
 routes of their own), are retained without changing their drawing.
