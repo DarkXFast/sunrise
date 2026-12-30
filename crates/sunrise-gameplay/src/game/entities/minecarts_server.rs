@@ -386,8 +386,9 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
         causing: Option<mod_api::EntityRef>,
     ) -> bool {
         let id = self.id;
+        // `VehicleEntity.hurtServer` answers true for a removed vehicle, before any other check.
         if !self.is_alive() {
-            return false;
+            return true;
         }
         let Some(source) = self.game.inside_view_hurt_source(
             self.lp,

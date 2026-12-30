@@ -771,6 +771,84 @@ impl mod_api::Hooks for StickInside {
     }
 }
 
+/// Whether [`HurtAfterBreak`]'s next `block_destroy` game event kills the falling blocks.
+static KILL_ON_BREAK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How often [`HurtAfterBreak`] was asked whether a falling block refuses its part's hurt.
+static BREAK_HURT_ASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A part on the water cauldron whose callback breaks the cauldron, then hurts the entity; the break kills the falling blocks while [`KILL_ON_BREAK`] is set.
+struct HurtAfterBreak;
+
+#[mod_api::sunrise_part]
+impl mod_api::BlockPart for HurtAfterBreak {
+    fn entity_inside(
+        &self,
+        _: &mut dyn mod_api::LevelRandomHost,
+        event: &mut mod_api::EntityInsideEvent<'_>,
+    ) {
+        event.run_before(mod_api::InsideEffect::Extinguish, |view| {
+            assert!(view.destroy_block(CAULDRON, false));
+            assert!(!view.hurt("minecraft:generic", 1.0));
+        });
+    }
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for HurtAfterBreak {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        let key = r.block_key("minecraft:water_cauldron");
+        r.block_part(key, HurtAfterBreak);
+    }
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        let heard: &str = event.event;
+        if heard == "minecraft:block_destroy"
+            && KILL_ON_BREAK.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            assert!(
+                host.commands()
+                    .run_command("kill @e[type=minecraft:falling_block]")
+            );
+        }
+        mod_api::Flow::Continue
+    }
+    fn entity_invulnerability_check(
+        &self,
+        _: mod_api::LevelSide<'_>,
+        event: &mut mod_api::EntityInvulnerabilityCheckEvent<'_>,
+    ) {
+        if event.kind == "minecraft:falling_block"
+            && event.source.damage_type == "minecraft:generic"
+        {
+            BREAK_HURT_ASKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// A mod that puts the oak boats' fire out when a plate is pressed (`block_activate`).
+struct DouseOnPress;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for DouseOnPress {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        let heard: &str = event.event;
+        if heard == "minecraft:block_activate" {
+            assert!(
+                host.commands()
+                    .run_command("data merge entity @e[type=minecraft:oak_boat,limit=1] {Fire:0s}")
+            );
+        }
+        mod_api::Flow::Continue
+    }
+}
+
 /// An `entity_size` answer that widens an entity of the size `vanilla` to three blocks.
 fn three_wide(vanilla: [f32; 3]) -> Option<sunrise_sim::pose::SizeAnswer> {
     Some(sunrise_sim::pose::SizeAnswer {
@@ -957,6 +1035,8 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             "falling_block_made_invulnerable_by_a_mod",
             "orb_stuck_by_a_part_callback",
             "resized_orb_and_falling_block_beside_the_cauldron",
+            "falling_block_hurt_by_a_part_after_a_hook_killed_it",
+            "burning_boat_put_out_by_a_hook_as_it_presses_a_plate",
         ],
     ) {
         return;
@@ -1900,6 +1980,35 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
                         kill_all(game, lp, "minecraft:falling_block");
                     }
                 }
+                // A hook kills the block inside a part's callback: the callback's hurt after that is refused before any mod is asked (`isInvulnerableToBase`'s `isRemoved()`).
+                "falling_block_hurt_by_a_part_after_a_hook_killed_it" => {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    host_lan(game, lp);
+                    let nbt = r#"{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}"#;
+                    for kill in [false, true] {
+                        reset_block(game, lp, CAULDRON, "minecraft:water_cauldron[level=3]");
+                        summon(game, lp, "minecraft:falling_block", 64.5, nbt);
+                        BREAK_HURT_ASKS.store(0, SeqCst);
+                        KILL_ON_BREAK.store(kill, SeqCst);
+                        in_level(game, lp, entity_walk);
+                        assert_eq!(cauldron(game, lp), "minecraft:air", "the callback ran");
+                        assert_eq!(BREAK_HURT_ASKS.load(SeqCst), usize::from(!kill));
+                        game.native_removals_flush(lp);
+                        assert_eq!(falling(lp).len(), usize::from(!kill));
+                        kill_all(game, lp, "minecraft:falling_block");
+                    }
+                }
+                // `wasOnFire` is read before `checkInsideBlocks` presses the plate: a hook that puts the boat out at the press still leaves the pass its extinguish sound.
+                "burning_boat_put_out_by_a_hook_as_it_presses_a_plate" => {
+                    host_lan(game, lp);
+                    replace_cauldron(game, lp, "minecraft:oak_pressure_plate");
+                    let [x, y, z] = CAULDRON;
+                    let idle = lp.common.lv.world.block(x, y, z);
+                    summon(game, lp, "minecraft:oak_boat", 64.0, "{Fire:300s}");
+                    assert_eq!(extinguishes(game, lp, tick_boats), 1);
+                    assert_ne!(lp.common.lv.world.block(x, y, z), idle, "pressed");
+                    assert_eq!(boat_base(lp, 0).fire_ticks, 0);
+                }
                 case => panic!("unknown case {case:?}"),
             })
         })
@@ -1985,6 +2094,24 @@ fn a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts() {
             sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
             run();
         });
+    } else if case == "falling_block_hurt_by_a_part_after_a_hook_killed_it" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "hurt_after_break",
+            Box::new(HurtAfterBreak),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+            sunrise_gameplay_common::game::native_hooks::install_block_contact_hooks();
+            run();
+        });
+    } else if case == "burning_boat_put_out_by_a_hook_as_it_presses_a_plate" {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "douse_on_press",
+            Box::new(DouseOnPress),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, run);
     } else if case == "told_minecart" {
         let mods: mod_api::Mods =
             vec![mod_api::ModEntry::new("told_post", Box::new(ToldPost))].into();
