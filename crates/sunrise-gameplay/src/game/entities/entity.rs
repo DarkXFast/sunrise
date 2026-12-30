@@ -1361,7 +1361,7 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for BlockEffect
         sunrise_sim::block_contact::queue_block_effects(effects, block, state, at);
         Ok(())
     }
-    /// `FluidState.entityInside`: a mod fluid's own parts, then `LavaFluid`'s and `WaterFluid`'s.
+    /// The fluid's `entityInside`: a mod fluid's own parts, then `LavaFluid`'s and `WaterFluid`'s.
     fn fluid_inside(
         &mut self,
         at: BlockPos,

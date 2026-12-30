@@ -149,7 +149,7 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
         }
         false
     }
-    /// `Entity.lavaHurt`: `hurtServer` answers false, so no burn sound.
+    /// Its `lavaHurt`: `hurtServer` answers false, so no burn sound.
     fn lava_hurt(&mut self) -> bool {
         if self.is_alive() {
             self.mark_hurt("minecraft:lava", Default::default());

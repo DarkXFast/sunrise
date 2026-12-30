@@ -2101,7 +2101,7 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
         };
         self.hurt(damage_type, amount, source)
     }
-    /// `Entity.lavaHurt`: four damage, and the burn sound once `hurtServer` went through, unless the orb is silent, its pitch from the orb's own random.
+    /// Its `lavaHurt`: four damage, and the burn sound once `hurtServer` went through, unless the orb is silent, its pitch from the orb's own random.
     fn lava_hurt(&mut self) -> bool {
         if !self.is_alive() {
             return false;

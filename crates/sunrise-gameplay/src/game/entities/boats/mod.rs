@@ -325,7 +325,7 @@ impl mod_api::InsideEntityAccess for BoatInsideAccess<'_, '_> {
         }
         went_through
     }
-    /// `Entity.lavaHurt` ([`crate::game::ServerGame::boat_lava_hurt`]): true when the hurt went through.
+    /// Its `lavaHurt` ([`crate::game::ServerGame::boat_lava_hurt`]): true when the hurt went through.
     fn lava_hurt(&mut self) -> bool {
         // `VehicleEntity.hurtServer` answers true for a removed vehicle, before any other check.
         if !self.is_alive() {

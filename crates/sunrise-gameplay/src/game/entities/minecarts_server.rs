@@ -409,7 +409,7 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
         self.alive = alive;
         went_through
     }
-    /// `Entity.lavaHurt` in the middle of the cart's tick ([`crate::game::ServerGame::hurt_ticked_cart_from`]): true when the hurt went through.
+    /// Its `lavaHurt` in the middle of the cart's tick ([`crate::game::ServerGame::hurt_ticked_cart_from`]): true when the hurt went through.
     fn lava_hurt(&mut self) -> bool {
         // `VehicleEntity.hurtServer` answers true for a removed vehicle, before any other check.
         if !self.is_alive() {
