@@ -238,7 +238,6 @@ impl ServerGame<'_> {
         };
         self.player_equipment_broke(lp, hand, &broken);
         self.player_item_destroyed(lp, stack, self.common.item_slot_hand(&lp.common, slot));
-        self.award_stat(lp, "broken", &broken.item, 1);
         Some(broken)
     }
 

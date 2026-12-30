@@ -409,10 +409,8 @@ pub(crate) fn with_interaction_server_game_at(
     sunrise_gameplay::game::native_entity_refs::tests::with_game_at(root, |game| {
         game.with_turn(|game, lp| {
             game.options.dedicated = Some(Vec::new());
-            lp.common
-                .pl
-                .player
-                .set_live(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5)));
+            let body = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5));
+            game.hold_console_body(lp, Box::new(body));
             game.set_mode_id(lp, 1);
             lp.common
                 .lv

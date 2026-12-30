@@ -2,7 +2,8 @@
 //! the item in use and running code with the other hand acting, `Inventory.add`, and the worn glider
 //! and freeze-immune gear.
 use super::*;
-use sunrise_sim::store::key::EntityKey;
+use crate::game::resident_memory::has_life_bit;
+use sunrise_sim::store::{entity_store::RuntimeBits, key::EntityKey};
 
 /// `Inventory.SLOT_OFFHAND`: the `using` slot of an off-hand item.
 pub const OFFHAND_SLOT: usize = 40;
@@ -377,17 +378,16 @@ impl crate::game::CommonGame<'_> {
         (seconds.max(0.0) * 20.0).floor() as u32
     }
 
-    /// The bobber `owner` cast: the hook in the level whose `Projectile.getOwner` is that player.
+    /// The bobber `owner` cast: the hook in the level whose `Projectile.getOwner` is that player, never one already discarded.
     pub fn own_hook<'a>(
         &self,
         lp: &'a crate::game::CommonTurn,
         owner: u128,
     ) -> Option<(EntityKey, &'a super::fishing_common::Hook)> {
-        lp.lv
-            .bodies
-            .hooks
-            .iter()
-            .find(|(_, h)| h.owner_ref.is_some_and(|o| o.uuid() == owner))
+        lp.lv.bodies.hooks.iter().find(|(key, h)| {
+            h.owner_ref.is_some_and(|o| o.uuid() == owner)
+                && !has_life_bit(&lp.lv.store, *key, RuntimeBits::REMOVAL_PENDING)
+        })
     }
 
     /// The hook `owner` cast, for `sunrise-ctl status`.
@@ -1034,6 +1034,33 @@ pub trait HeldItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         count: i32,
     ) {
         self.side_emit_consume(lp, consumable, stack, count);
+    }
+
+    /// `ItemStack.getInteractAnimation`, as a use click swings it.
+    fn item_interact_animation(
+        &self,
+        stack: &ItemStack,
+    ) -> sunrise_sim::first_person_sim::SwingAnimation {
+        use sunrise_items::properties::swing_animation::{SwingAnimation, SwingAnimationType};
+        let decoded = stack
+            .component(
+                self.items().get(&stack.item),
+                "minecraft:interact_animation",
+            )
+            .and_then(SwingAnimation::decode);
+        let Some(component) = decoded else {
+            return sunrise_sim::first_person_sim::SwingAnimation::DEFAULT;
+        };
+        let kind = match component.kind {
+            SwingAnimationType::None => 0,
+            SwingAnimationType::Whack => 1,
+            SwingAnimationType::Stab => 2,
+            _ => 1,
+        };
+        sunrise_sim::first_person_sim::SwingAnimation {
+            kind,
+            duration: component.duration,
+        }
     }
 
     /// Resolve an item's animation once for the caller's rendering decision.

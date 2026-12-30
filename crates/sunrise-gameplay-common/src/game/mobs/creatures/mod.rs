@@ -510,6 +510,7 @@ impl MobHookMask {
         .into_iter()
         .any(mod_api::__private::listened)
             || [
+                mod_api::HookId::AddRunningEffects,
                 mod_api::HookId::CanEntityDestroy,
                 mod_api::HookId::BlockPathType,
                 mod_api::HookId::AdjacentBlockPathType,
@@ -1233,7 +1234,7 @@ pub mod general_creature_tests;
 /// mob, such as a tame wolf whose owner gets the kill credit.
 pub fn killed_by_mob(m: &Mob) -> bool {
     m.last_damage
-        .is_some_and(|(d, _)| matches!(d.attacker, Some(Who::Mob(_))))
+        .is_some_and(|hit| matches!(hit.damage.attacker, Some(Who::Mob(_))))
 }
 
 /// `Animal.finalizeSpawnChildFromBreeding`'s player: the one who fed the

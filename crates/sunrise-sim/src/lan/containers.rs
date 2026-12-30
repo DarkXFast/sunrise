@@ -66,11 +66,11 @@ pub fn captured_sound_packet(
 
 pub(super) fn captured_sound_range(sound: &sunrise_game_data::sound_source::ServerSound) -> f64 {
     // SoundEvent.getRange multiplies as floats before the broadcast widens it.
-    f64::from(if sound.volume > 1.0 {
-        16.0 * sound.volume
-    } else {
-        16.0
-    })
+    // A declared Fixed range ignores volume; Variable and undeclared keep that formula.
+    f64::from(mod_api::__private::sound_event_hearing_range(
+        &sound.event,
+        sound.volume,
+    ))
 }
 
 /// A container click read from the world and not yet run (`Hub::prepare_click`).
@@ -293,7 +293,8 @@ impl Hub {
         // Level.playSound: soundSeedGenerator.nextLong per call, not the tick.
         let seed = self.next_sound_seed();
         let packet = self.sound_packet(name, at, volume, pitch, source, seed);
-        let range = f64::from(volume.max(1.0)) * 16.0;
+        let range = mod_api::__private::declared_fixed_sound_range(name)
+            .map_or_else(|| f64::from(volume.max(1.0)) * 16.0, f64::from);
         self.broadcast_near(level, at, range, &packet, except, players);
         self.send_viewed_sound(self.row(level).key.id(), at, range, None, || {
             packet.encode()
@@ -1959,7 +1960,7 @@ fn global_level_event_position(pos: [i32; 3], player: [f64; 3], same_level: bool
 
 #[cfg(test)]
 mod tests {
-    use super::{Slots, Tag, next_sound_seed, within_range};
+    use super::{Slots, Tag, captured_sound_range, next_sound_seed, within_range};
     use crate::containers::{mod_menu_type, with_mod_menu_types};
     use crate::lan::{data::SyncData, hub::tests::hub_with_sync};
     use sunrise_core::random::LegacyRandom;
@@ -2245,6 +2246,46 @@ mod tests {
         assert!(!within_range(at, at_radius, 16.0));
         assert!(within_range(at, [at[0] + 15.99, at[1], at[2]], 16.0));
         assert!(within_range(at, at, 16.0));
+    }
+
+    #[test]
+    fn a_declared_fixed_sound_broadcasts_at_its_range() {
+        struct Declare;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Declare {
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+                r.declare_sound_event(
+                    "chime",
+                    mod_api::SoundSource::Blocks,
+                    mod_api::SoundEventRange::Fixed(8.0),
+                )
+                .unwrap();
+            }
+        }
+
+        let quiet = sunrise_game_data::sound_source::ServerSound {
+            event: "demo:chime".into(),
+            source: 4,
+            position: [0.0, 64.0, 0.0],
+            volume: 0.25,
+            pitch: 1.0,
+            seed: None,
+            entity: None,
+            except_entity: None,
+        };
+        let loud = sunrise_game_data::sound_source::ServerSound {
+            volume: 4.0,
+            ..quiet.clone()
+        };
+        assert_eq!(captured_sound_range(&quiet), 16.0);
+        assert_eq!(captured_sound_range(&loud), f64::from(16.0 * 4.0f32));
+
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("demo", Box::new(Declare))].into();
+        mod_platform::testing::with_registered_mods(mods, || {
+            assert_eq!(captured_sound_range(&quiet), 8.0);
+            assert_eq!(captured_sound_range(&loud), 8.0);
+        })
+        .unwrap();
     }
 
     #[test]
