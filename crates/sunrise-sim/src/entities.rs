@@ -5321,7 +5321,8 @@ mod item_destroyed_tests {
             (20, ItemStack::new("minecraft:diamond", 4)),
             (0, ItemStack::new("minecraft:oak_log", 8)),
             (3, ItemStack::new("minecraft:cobblestone", 64)),
-        ];
+        ]
+        .into();
         let spent = box_item
             .hurt(&Items::empty(), 5)
             .expect("the hit that destroys it");
