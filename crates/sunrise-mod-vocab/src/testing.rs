@@ -71,7 +71,7 @@ pub use level::{
     FakeTank,
 };
 pub use menus::{FakeMenus, FakeModMenu};
-pub use payloads::FakePayload;
+pub use payloads::{FakePayload, FakePresentationList};
 pub use players::{FakePlayer, FakePlayers, GameProfileFixture};
 pub use registries::FakeRegistries;
 pub use services::{FakeCommands, FakeMessages};
@@ -286,12 +286,13 @@ pub struct FakeHost {
     pub commands: FakeCommands,
     /// The message service.
     pub messages: FakeMessages,
-    /// The transaction journal over players, level, opened menus, payload sends, and active and parked levels' attachments.
+    /// The transaction journal over players, level, opened menus, payload sends, presentation lists, and active and parked levels' attachments.
     pub journal: FakeJournal<(
         FakePlayers,
         FakeLevel,
         FakeMenus,
         Vec<FakePayload>,
+        Vec<crate::testing::payloads::FakePresentationList>,
         sunrise_mod_runtime::attachments::Attachments,
         std::collections::HashMap<LevelRef, sunrise_mod_runtime::attachments::Attachments>,
     )>,
@@ -302,6 +303,8 @@ pub struct FakeHost {
     pub game_events: Vec<FakeGameEvent>,
     /// Queued payload sends in order (one per bundle entry), rolled back on transaction abort.
     pub payloads: Vec<FakePayload>,
+    /// Presentation lists sent with `PlayerRef::send_presentation`, in order, rolled back on transaction abort.
+    pub presentation: Vec<crate::testing::payloads::FakePresentationList>,
     /// The holders' attachments: a lone map answers for any holder, and is the map of the level
     /// in place (`Holder::Level`) for `LevelRef`'s attachment methods.
     pub attachments: sunrise_mod_runtime::attachments::Attachments,
@@ -521,15 +524,17 @@ impl FakeHost {
                     host.level.clone(),
                     host.menus.clone(),
                     host.payloads.clone(),
+                    host.presentation.clone(),
                     host.attachments.clone(),
                     host.level_attachments.clone(),
                 )
             },
-            |host, (players, level, menus, payloads, attachments, level_attachments)| {
+            |host, (players, level, menus, payloads, presentation, attachments, level_attachments)| {
                 host.players = players;
                 host.level.restore_snapshot(level);
                 host.menus = menus;
                 host.payloads = payloads;
+                host.presentation = presentation;
                 host.attachments = attachments;
                 host.level_attachments = level_attachments;
             },
