@@ -608,9 +608,11 @@ pub(crate) fn check(cargo: &Project<'_>, package: &Package, with: &[&Path]) -> R
 
 fn check_registration(prepared: &Prepared) -> Result<(), String> {
     use sunrise_native_build::registration_probe::Outcome;
-    if let Outcome::Skipped(reason) =
-        contract::check_registration(&prepared.plan, &prepared.api_source)?
-    {
+    if let Outcome::Skipped(reason) = contract::check_registration(
+        &prepared.plan,
+        &prepared.api_source,
+        &prepared.sdk.index.build.game,
+    )? {
         eprintln!("note: registration probe skipped: {reason}.");
     }
     Ok(())

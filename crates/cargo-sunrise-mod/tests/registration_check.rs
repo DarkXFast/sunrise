@@ -110,6 +110,31 @@ impl mod_api::Hooks for Reader {
         "{stderr}"
     );
 
+    let chest = scratch.new_native_mod(
+        "chest_coverage",
+        r#"
+use mod_api::prelude::*;
+#[derive(Default)]
+struct Reader;
+
+#[mod_api::sunrise_mod]
+impl mod_api::Hooks for Reader {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        let chest = r.block_key("minecraft:chest");
+        assert!(r.is_block_capability_registered(&mod_api::ITEMS, &chest));
+    }
+}
+"#,
+    );
+    let skipped = tool(&chest, &["check"]);
+    let stderr = String::from_utf8_lossy(&skipped.stderr).into_owned();
+    passed(skipped);
+    assert!(
+        stderr.contains("registration probe skipped")
+            && stderr.contains("chest_coverage: capability coverage"),
+        "{stderr}"
+    );
+
     // 2. Named refusal fails `check` and names the mod and refusal.
     fs::write(
         valid.join("src/lib.rs"),

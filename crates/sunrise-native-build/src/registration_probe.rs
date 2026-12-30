@@ -63,6 +63,7 @@ struct ProbePackageFiles {
 struct ProbeContext<'a> {
     target: contract::TargetName,
     files: &'a [ProbePackageFiles],
+    game_version: &'a str,
 }
 
 /// Whether `api_source` exports `mod_api::testing::collect_registration` under its `testing` feature.
@@ -105,7 +106,11 @@ impl std::fmt::Display for SkipReason {
 }
 
 /// Run the host registration probe for `plan` using the verified `api_source`.
-pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, String> {
+pub(crate) fn run(
+    plan: &contract::Plan,
+    api_source: &Path,
+    game_version: &str,
+) -> Result<Outcome, String> {
     let mods = contract::native_projects(plan)?;
     let (declared, resolution) = contract::code_links(&mods, plan.target.into())?;
     let projects = mods
@@ -168,29 +173,80 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
         contract::TargetName::Client => sunrise_mod_package::manifest::Side::Client,
         contract::TargetName::Server => sunrise_mod_package::manifest::Side::Server,
     };
-    let dispatch: Vec<_> = mods
+    let mut inventory: Vec<_> = mods.iter().map(|bundle| bundle.manifest.clone()).collect();
+    let mut files = Vec::new();
+    let mut archives: Vec<_> = fs::read_dir(&plan.mods)
+        .map_err(|error| format!("{}: {error}", plan.mods.display()))?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    archives.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in archives {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "smod") {
+            continue;
+        }
+        let package = sunrise_mod_package::Package::read(&path)?;
+        let manifest = package.manifest;
+        if manifest.native.is_some() {
+            continue;
+        }
+        if inventory.iter().any(|row| row.id == manifest.id) {
+            return Err(format!("duplicate staged package {}", manifest.id));
+        }
+        let content = sunrise_mod_package::content::ContentSource::open(&path)?.admit(&manifest)?;
+        let names = content.source().names();
+        for name in names.iter() {
+            let dest = mods_dir.join(&manifest.id).join(name);
+            fs::create_dir_all(dest.parent().expect("content path has a folder"))
+                .map_err(|error| format!("{}: {error}", dest.display()))?;
+            fs::write(
+                &dest,
+                content
+                    .source()
+                    .reader()
+                    .read(name)
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|error| format!("{}: {error}", dest.display()))?;
+        }
+        files.push(ProbePackageFiles {
+            id: manifest.id.clone(),
+            runtime: None,
+            content: names,
+        });
+        inventory.push(manifest);
+    }
+    let logical: Vec<_> = inventory
         .iter()
-        .zip(&declared)
-        .map(|(bundle, deps)| dependencies::Mod {
-            id: &bundle.manifest.id,
-            version: &bundle.manifest.version,
-            code: true,
+        .map(|manifest| {
+            dependencies::build_dependencies(manifest, side, |id| {
+                inventory.iter().any(|package| package.id == id)
+            })
+        })
+        .collect();
+    let dispatch: Vec<_> = inventory
+        .iter()
+        .zip(&logical)
+        .map(|(manifest, deps)| dependencies::Mod {
+            id: &manifest.id,
+            version: &manifest.version,
+            code: manifest.native.is_some(),
             dependencies: deps,
         })
         .collect();
-    let rules: Vec<_> = mods
+    let rules: Vec<_> = inventory
         .iter()
-        .map(|bundle| dependencies::rules(&bundle.manifest, side))
+        .map(|manifest| dependencies::rules(manifest, side))
         .collect();
     let registration = dependencies::resolve_with_rules(&dispatch, &rules, &Default::default())
         .map_err(|error| format!("registration dependencies refused: {error}"))?;
     let expected_ids: Vec<_> = registration
         .order
         .iter()
-        .map(|&index| mods[index].manifest.id.clone())
+        .filter(|&&index| inventory[index].native.is_some())
+        .map(|&index| inventory[index].id.clone())
         .collect();
     let mut wanted = Vec::new();
-    let mut files = Vec::new();
     let mut staged_to_origin: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(resolution.order.len());
 
     for (position, &index) in resolution.order.iter().enumerate() {
@@ -274,13 +330,14 @@ pub(crate) fn run(plan: &contract::Plan, api_source: &Path) -> Result<Outcome, S
     write_runner_crate(
         probe_dir.path(),
         runner_deps,
-        &mods,
-        &declared,
+        &inventory,
+        &logical,
         &resolution,
         &registration,
         ProbeContext {
             target: plan.target,
             files: &files,
+            game_version,
         },
     )?;
     let mut registry = registry_plan::Plan::read(&sdk_lock, &projects, &wanted)?;
@@ -465,7 +522,7 @@ fn write_workspace_manifest(probe_dir: &Path, members: &[String]) -> Result<(), 
 fn write_runner_crate(
     probe_dir: &Path,
     dependencies: toml::Table,
-    mods: &[crate::Bundle],
+    inventory: &[sunrise_mod_package::Manifest],
     declared: &[Vec<dependencies::Dependency>],
     linked: &dependencies::Resolution,
     registration: &dependencies::Resolution,
@@ -489,6 +546,7 @@ fn write_runner_crate(
     let mut ids_literal = String::new();
     let mut entries_literal = String::new();
     let mut packages_literal = String::new();
+    let mut content_literal = String::new();
     let mut effective_literal = String::new();
     let aliases: BTreeMap<_, _> = linked
         .order
@@ -497,18 +555,22 @@ fn write_runner_crate(
         .map(|(position, &index)| (index, position))
         .collect();
     for &index in &registration.order {
-        let manifest = &mods[index].manifest;
+        let manifest = &inventory[index];
         let id = &manifest.id;
         let version = manifest.version.to_string();
         let side = manifest.side;
-        let alias = aliases[&index];
         let namespaces: Vec<_> = std::iter::once(id).chain(&manifest.namespaces).collect();
-        writeln!(ids_literal, "        {id:?}.to_owned(),").unwrap();
-        writeln!(entries_literal,
-            "        mod_api::__private::with_mod_side(mod_api::ModEntry::new({id:?}, mod_{alias}::hooks()), mod_api::Side::{side:?}),"
-        ).unwrap();
+        let (kind, packages_literal) = if let Some(alias) = aliases.get(&index) {
+            writeln!(ids_literal, "        {id:?}.to_owned(),").unwrap();
+            writeln!(entries_literal,
+                "        mod_api::__private::with_mod_side(mod_api::ModEntry::new({id:?}, mod_{alias}::hooks()), mod_api::Side::{side:?}),"
+            ).unwrap();
+            ("Code", &mut packages_literal)
+        } else {
+            ("Content", &mut content_literal)
+        };
         writeln!(packages_literal,
-            "        mod_api::PackageInfo::new({id:?}.into(), {version:?}.into(), mod_api::PackageKind::Code, mod_api::Side::{side:?}, {namespaces:?}.into_iter().map(str::to_owned).collect(), vec!["
+            "        mod_api::PackageInfo::new({id:?}.into(), {version:?}.into(), mod_api::PackageKind::{kind}, mod_api::Side::{side:?}, {namespaces:?}.into_iter().map(str::to_owned).collect(), vec!["
         ).unwrap();
         for (dependency, row) in &manifest.dependencies {
             let row = row.details();
@@ -545,14 +607,14 @@ fn write_runner_crate(
             .as_ref()
             .map_or_else(|| "None".to_owned(), |names| format!("Some(&{names:?})"));
         writeln!(file_rows,
-            "        mod_api::testing::RegistrationProbeFiles {{ id: {id:?}, runtime: {runtime}, content: &{content:?} }},"
+            "        mod_api::testing::RegistrationProbeFiles::new({id:?}, {runtime}, &{content:?}),"
         ).unwrap();
     }
     let dist = match context.target {
         contract::TargetName::Client => "Client",
         contract::TargetName::Server => "DedicatedServer",
     };
-    let game_version = &mods[0].native().game;
+    let game_version = context.game_version;
     let mods_dir = crates::DIR;
     let source = format!(
         r#"use std::fmt::Write as _;
@@ -596,7 +658,8 @@ fn main() {{
     #[allow(unused_mut)]
     let mut effective = mod_api::__private::EffectiveDependencies::default();
 {effective_literal}    mod_api::__private::install_dependencies(effective);
-    mod_api::__private::install_packages(&packages, &[]);
+    mod_api::__private::install_packages(&packages, &[
+{content_literal}    ]);
     let registration_accesses = mod_api::testing::prepare_registration_probe(
         &report_path.parent().expect("probe directory").join({mods_dir:?}),
         mod_api::Dist::{dist},
@@ -876,6 +939,13 @@ impl Registrar {
 }
 
 pub struct RegistrationContext;
+pub static GAME_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+impl RegistrationContext {
+    pub fn game_version(&self) -> &str { GAME_VERSION.get().unwrap() }
+    pub fn has_package(&self, id: &str) -> bool {
+        PACKAGES.get().unwrap().iter().any(|package| package.0 == id)
+    }
+}
 
 pub trait Hooks {
     fn register(&self, _r: &mut Registrar, _cx: &RegistrationContext) {}
@@ -897,7 +967,7 @@ static EFFECTIVE: std::sync::OnceLock<__private::EffectiveDependencies> = std::s
 
 #[derive(Clone)]
 pub struct PackageInfo(pub String);
-pub enum PackageKind { Code }
+pub enum PackageKind { Code, Content }
 pub enum Side { Both, Client, Server }
 pub enum Dist { Client, DedicatedServer }
 pub enum DependencyKind { Optional, Required }
@@ -930,8 +1000,8 @@ pub mod __private {
         assert!(super::EFFECTIVE.set(effective).is_ok());
     }
 
-    pub fn install_packages(packages: &[super::PackageInfo], _: &[super::PackageInfo]) {
-        assert!(super::PACKAGES.set(packages.to_vec()).is_ok());
+    pub fn install_packages(packages: &[super::PackageInfo], content: &[super::PackageInfo]) {
+        assert!(super::PACKAGES.set(packages.iter().chain(content).cloned().collect()).is_ok());
     }
 
     pub fn with_mod_side(entry: super::ModEntry, _: super::Side) -> super::ModEntry {
@@ -957,7 +1027,14 @@ pub struct RegistrationProbeFiles<'a> {
     pub content: &'a [&'a str],
 }
 
-pub fn prepare_registration_probe(_: &std::path::Path, _: crate::Dist, _: &str, _: &[RegistrationProbeFiles<'_>]) -> Result<impl FnOnce() -> Vec<String> + use<>, String> {
+impl<'a> RegistrationProbeFiles<'a> {
+    pub fn new(id: &'a str, runtime: Option<&'a [&'a str]>, content: &'a [&'a str]) -> Self {
+        Self { id, runtime, content }
+    }
+}
+
+pub fn prepare_registration_probe(_: &std::path::Path, _: crate::Dist, game: &str, _: &[RegistrationProbeFiles<'_>]) -> Result<impl FnOnce() -> Vec<String> + use<>, String> {
+    assert!(crate::GAME_VERSION.set(game.into()).is_ok());
     Ok(Vec::new)
 }
 
@@ -1024,6 +1101,7 @@ pub fn collect_registration(mods: &[crate::ModEntry]) -> RegistrationReport {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn probe_resolves_mod_dependencies_optional_features_and_reports_completion() {
         let scratch = tempfile::tempdir().unwrap();
         let api_source = scratch.path().join("api-source");
@@ -1051,7 +1129,9 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Lib) }
             "[dependencies]\nnative = { version = \"^1\", optional = true }\n",
             r#"struct Addon;
 impl mod_api::Hooks for Addon {
-    fn register(&self, r: &mut mod_api::Registrar, _: &mod_api::RegistrationContext) {
+    fn register(&self, r: &mut mod_api::Registrar, cx: &mod_api::RegistrationContext) {
+        assert_eq!(cx.game_version(), "26.4");
+        assert!(cx.has_package("contentlib"));
         #[cfg(feature = "native")]
         assert_eq!(native::magic(), 1729);
         #[cfg(not(feature = "native"))]
@@ -1067,7 +1147,13 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Addon) }
             &mods_dir,
             contract::TargetName::Client,
         );
-        let outcome = run(&plan, &api_source).unwrap();
+        let content = sunrise_mod_package::Package::write_files(
+            "id='contentlib'\nname='Content library'\nversion='1.0.0'\ngame='26.3'\n",
+            &[],
+        )
+        .unwrap();
+        fs::write(mods_dir.join("contentlib.smod"), content).unwrap();
+        let outcome = run(&plan, &api_source, "26.4").unwrap();
         assert_eq!(
             outcome,
             Outcome::Passed {
@@ -1078,6 +1164,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Addon) }
     }
 
     #[test]
+    #[ignore = "daily"]
     fn probe_reports_named_refusal_and_rejects_early_exit_zero() {
         let scratch = tempfile::tempdir().unwrap();
         let api_source = scratch.path().join("api-source");
@@ -1104,7 +1191,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Bad) }
             &refused_mods,
             contract::TargetName::Client,
         );
-        let error = run(&plan, &api_source).unwrap_err();
+        let error = run(&plan, &api_source, "26.3").unwrap_err();
         assert!(
             error.contains("mod bad") && error.contains("duplicate part on test:boiler"),
             "{error}"
@@ -1131,7 +1218,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
             &early_mods,
             contract::TargetName::Client,
         );
-        let error = run(&plan, &api_source).unwrap_err();
+        let error = run(&plan, &api_source, "26.3").unwrap_err();
         assert!(
             error.contains("before completing") && error.contains("no completion report"),
             "{error}"
@@ -1139,6 +1226,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
     }
 
     #[test]
+    #[ignore = "daily"]
     fn probe_skips_when_sdk_lacks_testing_export() {
         let scratch = tempfile::tempdir().unwrap();
         let api_source = scratch.path().join("api-source-old");
@@ -1156,18 +1244,19 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
             &mods_dir,
             contract::TargetName::Client,
         );
-        let outcome = run(&plan, &api_source).unwrap();
+        let outcome = run(&plan, &api_source, "26.3").unwrap();
         assert_eq!(outcome, Outcome::Skipped(SkipReason::SdkLacksTestingExport));
         let manifest = api_source.join("crates/sunrise-mod-api/Cargo.toml");
         fs::write(&manifest, "not a Cargo manifest [").unwrap();
-        let error = run(&plan, &api_source).unwrap_err();
+        let error = run(&plan, &api_source, "26.3").unwrap_err();
         assert!(error.contains("Cargo.toml"), "{error}");
         fs::remove_file(&manifest).unwrap();
-        let error = run(&plan, &api_source).unwrap_err();
+        let error = run(&plan, &api_source, "26.3").unwrap_err();
         assert!(error.contains("Cargo.toml"), "{error}");
     }
 
     #[test]
+    #[ignore = "daily"]
     fn probe_skips_engine_mods_and_unconsented_registry_mods() {
         let scratch = tempfile::tempdir().unwrap();
         let api_source = scratch.path().join("api-source");
@@ -1194,7 +1283,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
             contract::TargetName::Client,
         );
         assert_eq!(
-            run(&engine_plan, &api_source).unwrap(),
+            run(&engine_plan, &api_source, "26.3").unwrap(),
             Outcome::Skipped(SkipReason::RequiresEngine)
         );
 
@@ -1220,7 +1309,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
         );
         reg_plan.registry = None;
         assert_eq!(
-            run(&reg_plan, &api_source).unwrap(),
+            run(&reg_plan, &api_source, "26.3").unwrap(),
             Outcome::Skipped(SkipReason::RegistryNotConsented)
         );
 
@@ -1247,7 +1336,7 @@ pub fn hooks() -> Box<dyn mod_api::Hooks> { Box::new(Early) }
         .unwrap();
         fs::write(reg_dir.join("Cargo.lock"), "version = 4\npackage = []\n").unwrap();
         reg_plan.registry = Some(true);
-        let error = run(&reg_plan, &api_source).unwrap_err();
+        let error = run(&reg_plan, &api_source, "26.3").unwrap_err();
         assert!(error.contains("Cargo.lock does not pin itoa"), "{error}");
     }
 }

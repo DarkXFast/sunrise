@@ -446,6 +446,20 @@ impl RegistrationData {
         self
     }
 
+    fn record_probe_access(&self, caller: Option<&str>, getter: &str) -> bool {
+        #[cfg(feature = "testing")]
+        if let Some(accesses) = &self.probe_accesses {
+            let caller = caller.unwrap_or("registration");
+            accesses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(format!("{caller}: {getter}"));
+            return true;
+        }
+        let _ = (caller, getter);
+        false
+    }
+
     /// The engine's initial load shares the published registration settings
     /// rather than capturing the same startup files again on its workers.
     /// Without a registration publication, the load owns a fresh capture.
@@ -558,15 +572,29 @@ pub(crate) fn game_capability_registered(by: crate::ProvidedBy, name: &str, id: 
     {
         return true;
     }
-    registration_data()
-        .and_then(|data| data.capability_coverage)
-        .is_some_and(|coverage| coverage(by, name, id))
+    registration_data().is_some_and(|data| match data.capability_coverage {
+        Some(coverage) => coverage(by, name, id),
+        None => {
+            data.record_probe_access(
+                crate::content::crash::current_native_mod(),
+                "capability coverage (running game's providers)",
+            );
+            false
+        }
+    })
 }
 
 pub(crate) fn block_entity_covers(kind: &str, block: &str) -> bool {
-    registration_data()
-        .and_then(|data| data.block_entity_coverage)
-        .is_some_and(|coverage| coverage(kind, block))
+    registration_data().is_some_and(|data| match data.block_entity_coverage {
+        Some(coverage) => coverage(kind, block),
+        None => {
+            data.record_probe_access(
+                crate::content::crash::current_native_mod(),
+                "block entity coverage (running game's block types)",
+            );
+            false
+        }
+    })
 }
 /// Read-only view of the startup package inventory, shared: cloning it copies no package.
 // no wire: the loader publishes the inventory locally; callers borrow or clone the view.
@@ -759,21 +787,9 @@ impl RegistrationContext {
     }
 
     pub(crate) fn probe_unavailable(&self, getter: &'static str) -> bool {
-        #[cfg(feature = "testing")]
-        if let Some(accesses) = self
-            .data
+        self.data
             .as_ref()
-            .and_then(|data| data.probe_accesses.as_ref())
-        {
-            let caller = self.listener.unwrap_or("registration");
-            accesses
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(format!("{caller}: {getter}"));
-            return true;
-        }
-        let _ = getter;
-        false
+            .is_some_and(|data| data.record_probe_access(self.listener, getter))
     }
 }
 

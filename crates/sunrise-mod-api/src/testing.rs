@@ -36,6 +36,7 @@ pub fn with_registered_mods<R>(mods: crate::Mods, f: impl FnOnce() -> R) -> Resu
 
 /// The result of running a set of mods through the game's registration collector without
 /// installing their Parts or resolving them against game registries.
+#[non_exhaustive]
 pub struct RegistrationReport {
     /// The Parts and registrations collected by the same registrar used at game startup.
     pub parts: crate::Parts,
@@ -67,9 +68,20 @@ pub fn collect_registration(mods: &[crate::ModEntry]) -> RegistrationReport {
 /// runtime hashes and the content paths and namespaces.
 #[doc(hidden)]
 pub struct RegistrationProbeFiles<'a> {
-    pub id: &'a str,
-    pub runtime: Option<&'a [&'a str]>,
-    pub content: &'a [&'a str],
+    id: &'a str,
+    runtime: Option<&'a [&'a str]>,
+    content: &'a [&'a str],
+}
+
+impl<'a> RegistrationProbeFiles<'a> {
+    /// Describe the staged, validated files of one package.
+    pub fn new(id: &'a str, runtime: Option<&'a [&'a str]>, content: &'a [&'a str]) -> Self {
+        Self {
+            id,
+            runtime,
+            content,
+        }
+    }
 }
 
 /// Set up the build-time registration snapshot and return a reader of installation-specific

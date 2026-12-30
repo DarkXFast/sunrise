@@ -399,8 +399,9 @@ pub fn check_rust(plan: &Plan, diagnostics: BuildDiagnostics) -> Result<(), Stri
 pub fn check_registration(
     plan: &Plan,
     api_source: &Path,
+    game_version: &str,
 ) -> Result<crate::registration_probe::Outcome, String> {
-    crate::registration_probe::run(plan, api_source)
+    crate::registration_probe::run(plan, api_source, game_version)
 }
 
 fn compile(
