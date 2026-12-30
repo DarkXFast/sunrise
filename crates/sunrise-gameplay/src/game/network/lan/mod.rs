@@ -517,7 +517,7 @@ impl crate::game::ServerGame<'_> {
                 })
                 .clone(),
         );
-        self.lan_update_tag_sources(&mut encoder);
+        self.lan_update_tag_sources(lp, &mut encoder);
         let lan = super::lan_configuration_tasks::start(sync.clone(), net)?;
         #[cfg(feature = "net-trace")]
         lan.shared.set_capture_tick(self.level_data.game_time);
@@ -1263,7 +1263,9 @@ impl crate::game::ServerGame<'_> {
                 .data
                 .persistent
                 .clone();
-            if self.saved_vehicle_stale(playerdata::uuid_ints(guest_uuid), raw.as_ref()) {
+            if self.saved_vehicle_stale(playerdata::uuid_ints(guest_uuid), raw.as_ref())
+                || self.saved_vehicle_refused(lp, uuid, raw.as_ref())
+            {
                 self.forget_guest_saved_vehicle(lp, key);
                 continue;
             }
@@ -1313,7 +1315,12 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         for guest in &host.hub.guests {
-            if !guest.joined() || guest.released || self.server.crash_save.excludes(guest.conn) {
+            // A fake player is no connected player (NeoForge keeps `FakePlayer` out of the `PlayerList`): its record never writes the file of the player whose UUID it borrows.
+            if !guest.joined()
+                || guest.released
+                || !guest.participates_in_player_simulation()
+                || self.server.crash_save.excludes(guest.conn)
+            {
                 continue;
             }
             let Some(uuid) = self.records_uuid(host, guest.uuid) else {
@@ -1825,7 +1832,11 @@ impl crate::game::ServerGame<'_> {
         // the fork's borrow shape), so the host is put back for the match and taken out
         // again on the way through.
         self.server.lan = Some(host);
-        let mut timings = EventTimings::new(sunrise_level::spans::NOTE_MS);
+        let mut timings = std::mem::replace(
+            &mut self.server.event_timings,
+            EventTimings::new(sunrise_level::spans::NOTE_MS),
+        );
+        timings.clear();
         #[derive(Clone, Copy)]
         enum EventCategory {
             Movement,
@@ -2204,22 +2215,6 @@ impl crate::game::ServerGame<'_> {
                 HostEvent::Flight { conn, flying } => {
                     self.lan_flight_toggled(lp, conn, flying);
                 }
-                HostEvent::Sneak { conn, sneaking } => {
-                    if !mod_api::__private::listened(mod_api::HookId::PlayerToggleSneak) {
-                        continue;
-                    }
-                    if let Some(g) = self
-                        .server
-                        .lan
-                        .as_ref()
-                        .and_then(|host| host.hub.guest(conn))
-                    {
-                        let (uuid, name) = (g.uuid, g.name.clone());
-                        self.as_player(lp, conn, |game, lp| {
-                            game.native_player_toggle_sneak(lp, uuid, &name, sneaking);
-                        });
-                    }
-                }
                 HostEvent::Kicked {
                     conn,
                     player,
@@ -2245,20 +2240,51 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 HostEvent::PlayerMove(conn) => self.lan_player_move(lp, conn),
-                HostEvent::Input { conn, flags } => {
-                    if !mod_api::__private::listened(mod_api::HookId::PlayerInput) {
+                HostEvent::Input {
+                    conn,
+                    flags,
+                    loaded,
+                } => {
+                    let Some(key) = self.server.lan.as_mut().and_then(|host| {
+                        host.hub.update_guest(conn, |g| {
+                            g.input = flags;
+                            g.player
+                        })
+                    }) else {
+                        continue;
+                    };
+                    if !loaded {
                         continue;
                     }
-                    if let Some(g) = self
-                        .server
-                        .lan
-                        .as_ref()
-                        .and_then(|host| host.hub.guest(conn))
+                    let mut players =
+                        ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
+                    let Some(mut body) = players.body_parts(key) else {
+                        continue;
+                    };
+                    let sneaking = flags & 32 != 0;
+                    let changed = body.presence.sneaking != sneaking;
+                    body.set_sneaking(sneaking);
+                    let input = mod_api::__private::listened(mod_api::HookId::PlayerInput);
+                    let toggle =
+                        changed && mod_api::__private::listened(mod_api::HookId::PlayerToggleSneak);
+                    if (input || toggle)
+                        && let Some(g) = self
+                            .server
+                            .lan
+                            .as_ref()
+                            .and_then(|host| host.hub.guest(conn))
                     {
                         let (uuid, name) = (g.uuid, g.name.clone());
-                        self.as_player(lp, conn, |game, lp| {
-                            game.native_player_input(lp, uuid, &name, flags);
-                        });
+                        if input {
+                            self.as_player(lp, conn, |game, lp| {
+                                game.native_player_input(lp, uuid, &name, i32::from(flags));
+                            });
+                        }
+                        if toggle {
+                            self.as_player(lp, conn, |game, lp| {
+                                game.native_player_toggle_sneak(lp, uuid, &name, sneaking);
+                            });
+                        }
                     }
                 }
                 HostEvent::ClientInformation(conn, old, new) => {
@@ -2324,10 +2350,13 @@ impl crate::game::ServerGame<'_> {
         if timed && let Some(host) = self.server.lan.as_ref() {
             let elapsed = note_event(host, previous, &mut timings);
             category_spans.add(prev_category.take(), elapsed);
-            for burst in timings.bursts() {
+            for burst in timings.drain_bursts() {
                 sunrise_level::spans::note(burst.ms, || describe_burst(host, &burst));
             }
+        } else {
+            timings.clear();
         }
+        self.server.event_timings = timings;
         #[cfg(test)]
         if DROP_LAN_IN_TICK.with(|drop_once| drop_once.replace(false)) {
             let _ = self.server.lan.take();
@@ -2335,9 +2364,68 @@ impl crate::game::ServerGame<'_> {
         self.server.lan.take()
     }
 
+    /// Send queued chunk batches after the level and connection passes. A level with none to
+    /// send may have closed during the tick; one that has some and cannot be entered is an error.
+    pub(in crate::game) fn send_lan_chunk_batches(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        dimensions: &[super::Dim],
+    ) -> Result<()> {
+        if self
+            .server
+            .lan
+            .as_ref()
+            .is_none_or(|host| host.hub.guests.is_empty())
+        {
+            return Ok(());
+        }
+        for &dim in dimensions {
+            if !self.prepare_lan_chunk_batches(dim) {
+                continue;
+            }
+            let id = LevelId::loaded(lp, self, dim)
+                .ok_or_else(|| format!("{}: chunk batches: the level is not open", dim.id()))?;
+            self.run_in_level(lp, id, |game, lp| {
+                if game.send_lan_chunk_batches_here(lp) {
+                    game.run_chunk_watches(lp);
+                    game.flush_attachment_sync(lp);
+                }
+            })
+            .map_err(|why| format!("{}: chunk batches: {why}", dim.id()))?;
+        }
+        Ok(())
+    }
+
+    fn prepare_lan_chunk_batches(&mut self, dim: super::Dim) -> bool {
+        self.server
+            .lan
+            .as_mut()
+            .is_some_and(|host| host.hub.prepare_chunk_batches(dim.id()))
+    }
+
+    fn send_lan_chunk_batches_here(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+    ) -> bool {
+        let Some(host) = self.server.lan.as_mut() else {
+            return false;
+        };
+        let tickets = lp.lv.chunk_ticking.tickets.levels();
+        let mut players =
+            ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
+        host.hub.send_prepared_chunk_batches(
+            lp.lv.hub_level(),
+            &lp.common.lv.world,
+            Some(&lp.lv.streaming),
+            Some(&tickets),
+            &mut players,
+        )
+    }
+
     /// `MinecraftServer.processQueuedPackets` once per server tick before any level: poll, each connection's packets in its own level, then handshakes and configuration; joins land in the turn's level.
     pub fn tick_lan_ingress(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         let _rng = crate::rng_count::guard_consumer(crate::rng_count::Consumer::LanPackets);
+        self.sync_encoder_send_level(lp);
         let Some(mut host) = self.server.lan.take() else {
             return;
         };
@@ -2550,6 +2638,7 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
     ) -> Option<usize> {
+        self.sync_encoder_send_level(lp);
         if let Some(host) = self.server.lan.as_mut() {
             let level = lp.lv.hub_level();
             host.hub.broadcast_changes(level, &mut lp.common.lv.world);
@@ -2671,6 +2760,8 @@ impl crate::game::ServerGame<'_> {
         phase: TrackPhase,
     ) {
         let level = lp.lv.hub_level();
+        // The pass consumes `living_flags_dirty`, so the byte it marks is copied last.
+        self.lan_living_flags();
         let Some(rest) = lp.common.lv.store.level_at_rest() else {
             log::error!(
                 "the entity pass of {} found its store mid-edit: its changes wait for the next pass",
@@ -2944,6 +3035,9 @@ impl crate::game::ServerGame<'_> {
                 .as_ref()
                 .is_some_and(|host| !host.hub.guests.is_empty());
             self.fill_move_solids(lp, &mut solids, guests);
+            self.sync_encoder_send_level(lp);
+            // Every phase of the hub pass consumes `living_flags_dirty`, so the byte it marks is copied last.
+            self.lan_living_flags();
             let rest = lp.common.lv.store.level_at_rest();
             let inputs = match rest {
                 Some(_) => self.lan_live_inputs(lp),
@@ -3105,6 +3199,9 @@ impl crate::game::ServerGame<'_> {
         {
             self.run_native_menu_events(lp);
         }
+        if !paused && !defer_connections && self.prepare_lan_chunk_batches(lp.common.lv.dim()) {
+            self.send_lan_chunk_batches_here(lp);
+        }
         self.run_chunk_watches(lp);
         self.flush_passages();
         if let Some(host) = self.server.lan.as_mut() {
@@ -3161,7 +3258,6 @@ impl crate::game::ServerGame<'_> {
         self.flush_hook_pulls(lp);
         self.flush_lan_particles(lp);
         self.lan_flush_effects(lp);
-        self.lan_living_flags();
     }
 
     pub fn lan_guest_joined(
@@ -3288,9 +3384,10 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let owner = host.owner.as_ref();
+        let items = self.common.res.shared_items();
         let mut records =
             ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
-        let (player, mut body, mut progress, mut mode) =
+        let (mut player, mut body, mut progress, mut mode) =
             records.all(key).expect("a joining guest has a record");
         let Some(admission) = host.hub.update_guest(conn, |g| {
             if let Some(ownership) = root.ownership() {
@@ -3313,7 +3410,7 @@ impl crate::game::ServerGame<'_> {
                 Some(o) => playerdata::load_owner_checked(
                     root,
                     g,
-                    player,
+                    player.reborrow(),
                     &mut body,
                     &mut progress,
                     mode.reborrow(),
@@ -3322,7 +3419,7 @@ impl crate::game::ServerGame<'_> {
                 None => playerdata::load_checked(
                     root,
                     g,
-                    player,
+                    player.reborrow(),
                     &mut body,
                     &mut progress,
                     mode.reborrow(),
@@ -3340,6 +3437,7 @@ impl crate::game::ServerGame<'_> {
                     false
                 }
             };
+            player.settle_stacks(&items);
             // `PrepareSpawnTask.start`: a saved level the world no longer has is the world
             // spawn's (the Overworld when that one is gone too); the saved position and
             // rotation stay.
@@ -3546,6 +3644,7 @@ impl crate::game::ServerGame<'_> {
                 }};
             }
             let joining = {
+                game.sync_encoder_send_level(lp);
                 let ctx = join_ctx!();
                 let mut players =
                     ServerPlayers::new(&mut game.server.players, &mut lp.common.pl, &mut lp.pl);
@@ -3557,6 +3656,7 @@ impl crate::game::ServerGame<'_> {
             };
             if joining {
                 game.send_player_command_tree(lp, conn);
+                game.sync_encoder_send_level(lp);
                 let ctx = join_ctx!();
                 let mut players =
                     ServerPlayers::new(&mut game.server.players, &mut lp.common.pl, &mut lp.pl);
@@ -4338,6 +4438,10 @@ thread_local! {
 
 #[cfg(test)]
 mod admission_tests;
+
+#[cfg(test)]
+#[path = "living_flags_tests.rs"]
+mod living_flags_tests;
 
 #[cfg(test)]
 #[path = "join_admission_tests.rs"]
@@ -6126,6 +6230,27 @@ pub(in crate::game) mod sources_tests {
         assert_ne!(key(&files), key(&changed));
         assert_ne!(key(&files), key(&[]));
     }
+
+    /// Startup and the world bind other registries to their conditions; only a load
+    /// that can hold a condition is told apart by them.
+    #[test]
+    fn the_server_sources_key_ignores_conditions_only_for_vanilla_data() {
+        use sunrise_world::conditions::LoadConditions;
+        let files = vec![("recipe/a:b".to_owned(), vec![b"{}".to_vec()])];
+        let key = |conditions: LoadConditions, files: &[(String, Vec<Vec<u8>>)]| {
+            overlay_key(&PackOverlay {
+                conditions: &conditions,
+                files,
+                ..PackOverlay::default()
+            })
+        };
+        let bound = |conditions: LoadConditions| conditions.with_features(["test:feature"]);
+        let vanilla = LoadConditions::vanilla;
+        let modded = || LoadConditions::new(["testmod"]);
+        assert_eq!(key(vanilla(), &[]), key(bound(vanilla()), &[]));
+        assert_ne!(key(vanilla(), &files), key(bound(vanilla()), &files));
+        assert_ne!(key(modded(), &[]), key(bound(modded()), &[]));
+    }
     include!("sulfur_cube_meta_tests.rs");
 }
 
@@ -6234,9 +6359,7 @@ pub(in crate::game) mod merchant_packet_tests {
     //! the last outbound offer packet. No sockets, server loop or world generation.
 
     use mod_api::HostTransaction;
-    use sunrise_gameplay_common::game::{
-        chat_common::ChatCommonGameExt1 as _, tables::GameItems as _,
-    };
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 
     pub(in crate::game) struct ReplaceOnTradeVoice {
         buyer: mod_api::PlayerRef,
@@ -6650,16 +6773,6 @@ pub(in crate::game) mod merchant_packet_tests {
                 session.xp = 69;
                 session.level = 2;
                 session.profession = "minecraft:cleric".into();
-                let sequences = Session::sequences_needed(
-                    &game.stations().trades,
-                    &session.profession,
-                    session.level,
-                );
-                assert!(!sequences.is_empty(), "prepared cleric trade sets exist");
-                for id in sequences {
-                    let random = sunrise_sim::merchant::sequence_random(0, &id);
-                    session.sequences.insert(id, random);
-                }
                 let buyer = game.server.lan.as_ref().unwrap().hub.guests[0].player;
                 let record = game.server.players.get_mut(buyer).unwrap();
                 record.common.inventory[0] = Some(ItemStack::new("minecraft:emerald", 8));

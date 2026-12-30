@@ -870,21 +870,6 @@ pub fn native_standalone_models(
     crate::game::native_hooks::fire::fire_standalone_models(context, registrations);
 }
 
-/// What clients get of the block entity at `pos` when its `id` is
-/// yours (`BlockEntity.getUpdateTag`): set `tag` to it, read from
-/// `entity` alone. Asked on the server whenever a chunk holding it is
-/// sent and whenever its block changes, on the server thread; a client's copy of the block
-/// entity (made by `native_block_entity` there) merges it into its `nbt`.
-/// Leave it unset to send no tag of yours. A block change puts the one-shot fields of
-/// `BlockEntityView::set_client_update_fields` over it, and sends them alone when it is unset.
-pub fn native_block_entity_update_tag(
-    pos: [i32; 3],
-    entity: mod_api::BlockEntityDataView<'_>,
-    tag: &mut Option<Compound>,
-) {
-    crate::game::native_hooks::fire::fire_block_entity_update_tag(pos, entity, tag);
-}
-
 /// A player pressed a mod menu's button (`clickMenuButton`), on the
 /// server. `subject` lends sequential access to the live resident block
 /// entity (when present) and the server `Host`; blockless menus lend no
@@ -1138,12 +1123,14 @@ pub trait BaseGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             _ => return Ok(None),
         };
         let items = self.items();
-        let Some(mut ingredient) = sunrise_sim::crafting::Ingredient::parse(&json, items) else {
+        let Some(ingredient) = sunrise_sim::crafting::Ingredient::parse(&json, items) else {
             return Ok(None);
         };
-        let known: Vec<String> = std::mem::take(&mut ingredient.order)
-            .into_iter()
+        let known: Vec<String> = ingredient
+            .order
+            .iter()
             .filter(|item| items.get(item).is_some())
+            .cloned()
             .collect();
         Ok((ingredient.items.is_empty() || !known.is_empty()).then(|| Ingredient::of(known)))
     }
@@ -1177,7 +1164,7 @@ pub trait BaseGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         } else if let Some(id) = json["id"].as_str() {
             json["id"] = qualified(id).into();
         }
-        Ok(recipe_result(&json).filter(|s| self.items().get(&s.item).is_some()))
+        Ok(recipe_result(&json, self.items()).filter(|s| self.items().get(&s.item).is_some()))
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> BaseGameExt1<'__sg> for G {}
