@@ -22,6 +22,9 @@ use sunrise_gameplay_common::game::{
 };
 use sunrise_sim::store::{base::EntityBase, entity_store::SyncBits, key::EntityKey};
 
+#[path = "inside_mod_fluid_tests.rs"]
+mod inside_mod_fluid_tests;
+
 const CASE: &str = "SUNRISE_LAVA_CAULDRON_CONTACT_CASE";
 /// The cauldron's cell: inside the forceloaded chunk, away from the origin.
 pub(super) const CAULDRON: [i32; 3] = [12, 64, 12];
@@ -32,6 +35,11 @@ pub(super) fn with_cauldron(test: impl FnOnce(&mut ServerGame<'_>)) {
         sunrise_core::prepared_test_support::SERVER_INPUTS,
         sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
     ]);
+    with_cauldron_in(root, test);
+}
+
+/// [`with_cauldron`] over the prepared data in `root`.
+fn with_cauldron_in(root: std::path::PathBuf, test: impl FnOnce(&mut ServerGame<'_>)) {
     with_game_at(root, |game| {
         game.options.dedicated = Some(Vec::new());
         game.with_turn(|game, lp| {
