@@ -489,6 +489,20 @@ pub trait GameHooks<'g>: crate::game::native_hooks::fire::FireHooks<'g> {
         );
     }
 
+    /// The supporting block's running effect, before the entity draws its offsets.
+    fn native_add_running_effects(
+        &mut self,
+        lp: &mut crate::game::Turn<Self::TurnSide>,
+        level: LevelRef,
+        state: BlockStateId,
+        pos: BlockPos,
+        entity: EntityRef,
+        cancel: &mut bool,
+    ) {
+        crate::game::native_hooks::fire::FireHooks::fire_add_running_effects(
+            self, lp, level, state, pos, entity, cancel,
+        );
+    }
     /// Before an authoritative server level's tick pass. `dimension` is its ID.
     fn native_level_tick_pre(
         &mut self,
@@ -1052,6 +1066,12 @@ pub trait BaseGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     /// `remove` change only the copy.
     fn attachments<'a>(at: &'a mut Self::At<'_>) -> &'a mut dyn AttachmentStore {
         crate::game::SideAt::attachment_store(at)
+    }
+    /// The host view lends its maps without a mutable turn.
+    fn attachments_read(
+        at: &impl mod_api::AttachmentStoreRead,
+    ) -> &dyn mod_api::AttachmentStoreRead {
+        at
     }
     /// Whether the player left mod `mod_id` on in Options > Mods. A mod
     /// turned off does nothing (check this first in each hook) until the

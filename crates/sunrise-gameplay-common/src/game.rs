@@ -381,6 +381,8 @@ pub mod launch_api;
 pub mod launch_options;
 #[path = "game/blocks/level_access.rs"]
 pub mod level_access;
+#[path = "game/modding/level_attachments.rs"]
+pub mod level_attachments;
 #[path = "game/world/light_emission.rs"]
 pub mod light_emission;
 #[path = "game/modding/load_conditions.rs"]
@@ -1087,6 +1089,8 @@ pub struct GameLevel<'w> {
     /// Players with each chest open (a trapped chest's signal), also what a
     /// recount of the openers replaces (`ContainerOpenersCounter.recheckOpeners`).
     pub lid_openers: &'w mut HashMap<(i32, i32, i32), i32>,
+    /// Block-entity generation owning each `lid_openers` entry (`ContainerOpenersCounter`).
+    pub lid_opener_entities: &'w mut sunrise_core::fast_hash::FxHashMap<(i32, i32, i32), u64>, // LOOKUP
     /// The containers players have open at this moment, by position: the local
     /// player's and the guests' (`getEntitiesWithContainerOpen`). A double
     /// chest is in it as both halves.
@@ -2796,6 +2800,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         .collect()
     }
     /// The declared outline uses vanilla's inside-ray test and interaction override.
+    #[allow(clippy::too_many_arguments)]
     fn clip_declared_outline(
         &self,
         lp: &crate::game::Turn<Self::TurnSide>,
@@ -2804,21 +2809,24 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         origin: [f64; 3],
         dir: [f64; 3],
         reach: f64,
+        query_override: Option<&mod_api::CollisionQuery>,
     ) -> Option<Hit> {
         use std::borrow::Cow;
         use sunrise_core::geometry::{Aabb, Vec3};
         let facts = self.res.facts().get(state);
         let cached = self.collision.cached_shapes();
         use native_state_shapes::Outline;
-        let (outline, offset) = self.selected_outline(
+        let (outline, offset) = self.selected_outline_with_query(
             lp,
             &lp.common.lv.world,
             state,
             self.side_state().shulkers(lp),
             pos,
             true,
+            query_override,
         );
         let boxes: Cow<'_, [Aabb]> = match outline {
+            Outline::Part(ref shape) => Cow::Borrowed(shape.boxes()),
             Outline::Published(shape) | Outline::Declared(shape, _) => Cow::Borrowed(shape.boxes()),
             Outline::Dynamic(b) => Cow::Owned(vec![Aabb::new(
                 Vec3::new(b[0], b[1], b[2]),

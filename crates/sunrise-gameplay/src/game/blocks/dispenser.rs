@@ -24,8 +24,8 @@ use sunrise_core::{
 };
 #[allow(unused_imports)]
 pub(in crate::game) use sunrise_gameplay::dispense_rules::{
-    CLICK, Dispensed, FAIL, Pos, Slot, body_equipment_species, equip_sound, mob_set_slot,
-    mob_slot_item, offset, tipped_effect,
+    CLICK, Dispensed, FAIL, Pos, Slot, equip_sound, mob_set_slot, mob_slot_item, offset,
+    tipped_effect,
 };
 #[allow(unused_imports)]
 use sunrise_gameplay::dispense_rules::{

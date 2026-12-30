@@ -1187,6 +1187,12 @@ by_view = true
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
 
+[host.client."ModStateHost::attachments_read"]
+borrow = "shared"
+by_view = true
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
+
 [host.client."PayloadDropsHost::payload_drop_counts"]
 borrow = "shared"
 kind = "common"
@@ -2576,6 +2582,12 @@ by_view = true
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
 
+[host.server."ModStateHost::attachments_read"]
+borrow = "shared"
+by_view = true
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
+
 [host.server."ModStateServerHost::attachment_validate_write"]
 borrow = "shared"
 kind = "common"
@@ -3592,6 +3604,8 @@ client = [
     "EntityDamageBackend::entity_damage_cooldown_time",
     "EntityDamageBackend::entity_invulnerable_time",
     "EntityDataClientBackend::entity_client_nbt",
+    "EntityDataClientBackend::entity_villager_level",
+    "EntityDataClientBackend::entity_villager_profession",
     "EntityFireFrostClientBackendMut::entity_set_client_fire_immunity",
     "EntityLifetimeBackend::entity_is_alive",
     "EntityPhysicsClientBackendMut::entity_push",
@@ -3635,6 +3649,7 @@ client = [
     "MenusClientBackendMut::menu_click_button",
     "MenusClientBackendMut::menu_close",
     "MenusClientBackendMut::menu_select_trade",
+    "ModStateClientBackendMut::level_attachments",
     "NetworkClientHost::chat_line",
     "NetworkClientHost::chat_line_tagged",
     "NetworkClientHost::open_chat",
@@ -3814,6 +3829,7 @@ server = [
     "EntityFlagsBackendMut::entity_set_silent",
     "EntityIdentityBackend::entity_classification",
     "EntityIdentityBackend::entity_custom_name_visible",
+    "EntityIdentityBackend::entity_known_uuid",
     "EntityIdentityBackend::entity_owner",
     "EntityIdentityBackend::entity_sound_source",
     "EntityIdentityBackend::entity_visit_trackers",
@@ -4120,6 +4136,7 @@ server = [
     "LivingBackendMut::living_add_effect",
     "LivingBackendMut::living_apply_consume_effect",
     "LivingBackendMut::living_arrow_count",
+    "LivingBackendMut::living_broadcast_item_break",
     "LivingBackendMut::living_clear_sleeping_pos",
     "LivingBackendMut::living_drop",
     "LivingBackendMut::living_heal",
@@ -4154,6 +4171,7 @@ server = [
     "LivingBackendMut::living_stinger_count",
     "LivingBackendMut::living_stop_gliding",
     "LivingBackendMut::living_stop_sleeping",
+    "LivingBackendMut::living_stop_using_item",
     "LivingBackendMut::living_swing",
     "MenusBackend::menu_container_id",
     "MenusBackend::menu_opening",
@@ -4271,6 +4289,7 @@ server = [
     "MobsBackendMut::mob_shoot_crossbow",
     "MobsBackendMut::mob_stop",
     "MobsServerHost::dragon",
+    "ModStateBackendMut::level_attachments",
     "PlayerCooldownsBackend::player_item_cooldown_percent",
     "PlayerCooldownsBackend::player_item_cooldowns",
     "PlayerCooldownsBackendMut::player_remove_item_cooldown",
@@ -4386,11 +4405,13 @@ server = [
     "ProjectilesBackend::fishing_hook_hooked_in",
     "ProjectilesBackend::fishing_hook_open_water",
     "ProjectilesBackend::fishing_hook_player_owner",
+    "ProjectilesBackend::player_fishing_hook",
     "ProjectilesBackend::projectile_base_damage",
     "ProjectilesBackend::projectile_critical",
     "ProjectilesBackend::projectile_owner",
     "ProjectilesBackend::projectile_pickup",
     "ProjectilesBackend::projectile_pierce_level",
+    "ProjectilesBackendMut::fishing_hook_retrieve",
     "ProjectilesBackendMut::projectile_deflect",
     "ProjectilesBackendMut::projectile_set_base_damage",
     "ProjectilesBackendMut::projectile_set_critical",
@@ -4399,6 +4420,7 @@ server = [
     "ProjectilesBackendMut::projectile_set_pierce_level",
     "ProjectilesServerHost::fishing_hook",
     "ProjectilesServerHost::projectile",
+    "ProjectilesServerHost::spawn_fishing_hook",
     "ProjectilesServerHost::spawn_projectile_from_rotation",
     "RaidsBackend::raid_bar_progress",
     "RaidsBackend::raid_center",
