@@ -36,7 +36,10 @@ pub mod lease;
 pub mod level_key;
 #[allow(unused_imports)]
 pub use entities::{Announcement, ArrivalRollback};
-pub use frame::{After, AfterAt, DeferredEffect, Frame, LevelJournal, LevelJournals, Tagged};
+pub use frame::{
+    After, AfterAt, BlockTransformEffects, BlockTransformUse, DeferredEffect, Frame, LevelJournal,
+    LevelJournals, Tagged,
+};
 pub use level_key::LevelKey;
 pub use sunrise_sim::lan::PlayerKey;
 #[path = "transactions/scratch.rs"]
@@ -562,7 +565,7 @@ impl OpenTransactions {
         &mut self,
         key: LevelKey,
         world: &World,
-        hoppers: &HashMap<Pos, HopperState>,
+        hoppers: &FxHashMap<Pos, HopperState>,
         holder: Holder,
     ) {
         if matches!(holder, Holder::BlockEntity(_)) {
@@ -1017,7 +1020,7 @@ pub struct Kept {
 impl Kept {
     pub fn capture(
         world: &sunrise_level::world::World,
-        hoppers: &HashMap<Pos, HopperState>,
+        hoppers: &FxHashMap<Pos, HopperState>,
         pos: Pos,
     ) -> Self {
         let entity = world.block_entities.get(&pos);
@@ -1136,6 +1139,7 @@ pub struct KeptMobHealth {
 
 pub struct KeptMobEffects {
     pub active: Vec<StoredEffect>,
+    pub revision: u64,
     pub chains: Vec<EffectInstance>,
     pub ambient: Vec<&'static str>,
     pub hidden: Vec<&'static str>,

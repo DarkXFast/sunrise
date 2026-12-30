@@ -10,6 +10,9 @@ mod server_macros;
 #[path = "world/creation_packs.rs"]
 pub mod creation_packs;
 #[cfg(test)]
+#[path = "administration/commands/damage_level_tests.rs"]
+mod damage_level_tests;
+#[cfg(test)]
 #[path = "interface/fluid_passage_tests.rs"]
 mod fluid_passage_tests;
 #[cfg(test)]
@@ -214,6 +217,9 @@ pub(in crate::game) mod infiniburn;
 pub(in crate::game) mod initial_spawn;
 #[path = "world/integrated.rs"]
 pub mod integrated;
+#[cfg(test)]
+#[path = "items/item_block_effects_tests.rs"]
+mod item_block_effects_tests;
 #[path = "items/item_durability.rs"]
 pub(in crate::game) mod item_durability;
 #[path = "items/item_entities.rs"]
@@ -398,6 +404,9 @@ pub mod native_goal_ticks;
 #[path = "modding/native_guest_turn_tests.rs"]
 pub mod native_guest_turn_tests;
 #[cfg(test)]
+#[path = "modding/native_place_item_back_tests.rs"]
+mod native_place_item_back_tests;
+#[cfg(test)]
 #[path = "modding/native_player_inventory_tests.rs"]
 mod native_player_inventory_tests;
 #[allow(dead_code)]
@@ -455,6 +464,8 @@ pub mod native_living_flags;
 pub mod native_living_position;
 #[path = "modding/native_living_refs.rs"]
 pub mod native_living_refs;
+#[path = "modding/native_living_shield.rs"]
+pub(in crate::game) mod native_living_shield;
 #[path = "modding/native_living_writes.rs"]
 pub(in crate::game) mod native_living_writes;
 #[path = "modding/native_menu_places.rs"]
@@ -1247,6 +1258,11 @@ pub struct ServerState {
     pub(in crate::game) cart_index: minecarts_server::CartIndex,
     #[allow(dead_code)]
     pub(in crate::game) cart_push_scratch: minecarts_server::CartPushScratch,
+    /// Reused per-tick event timing buckets for `lan_events` slow-step burst notes.
+    pub(in crate::game) event_timings: crate::lan::event_timings::EventTimings<
+        (Option<u32>, Option<String>),
+        crate::lan::event_timings::UseDetail,
+    >,
     /// Negative staged-open identity counter, separate from live protocol IDs.
     pub(in crate::game) staged_menu_open: i32,
     /// Linked containers from a mod menu’s `menu_links`, deduplicated in first-seen order each tick.
@@ -1312,6 +1328,8 @@ pub struct ServerState {
     pub(in crate::game) detached_generators: native_detached_generation::DetachedGenerators,
     /// Scheduled end of the server tick (`MinecraftServer.haveTime`).
     pub server_tick_deadline: Option<Instant>,
+    /// Cached chunk-send host config for `block_entity_update_tag`.
+    pub(in crate::game) mod_send_config: Option<api_values_server::SendConfigCache>,
     /// The block a guest is acting on (game/network/lan_actions/interaction.rs).
     pub forced_hit: Option<Hit>,
     /// The part of a right click a guest's packet asks for (game/network/lan_actions/interaction.rs).
@@ -1645,7 +1663,7 @@ impl ServerState {
         let creaking: creaking::CreakingState = Default::default();
         let creaking_level = Default::default();
         let spawn_scratch = Default::default();
-        let hoppers = HashMap::new();
+        let hoppers = sunrise_core::fast_hash::FxHashMap::default(); // LOOKUP
         let mod_container_viewers = HashMap::new();
         let held_out = Vec::with_capacity(4);
         let vehicle_mobs = Default::default();
@@ -1824,6 +1842,9 @@ impl ServerState {
             mob_boxes_near: std::cell::Cell::default(),
             cart_index: minecarts_server::CartIndex::default(),
             cart_push_scratch: minecarts_server::CartPushScratch::default(),
+            event_timings: crate::lan::event_timings::EventTimings::new(
+                sunrise_level::spans::NOTE_MS,
+            ),
             staged_menu_open: 0,
             link_scratch,
             inside_visited_scratch,
@@ -1850,6 +1871,7 @@ impl ServerState {
             saved_chunk_readers,
             detached_generators,
             server_tick_deadline: None,
+            mod_send_config: None,
             forced_hit: None,
             guest_use: None,
             use_failed: false,

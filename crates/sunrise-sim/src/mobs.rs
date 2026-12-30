@@ -19,6 +19,7 @@ pub mod brain;
 pub mod breeze;
 pub mod camel;
 pub mod caravan;
+pub mod carrier;
 pub mod combat;
 pub mod control;
 pub mod conversion;
@@ -68,7 +69,8 @@ pub use mob_state::{MobFluids, MobGround};
 mod push;
 mod type_attributes;
 pub use neutral_anger::{
-    adopt_anger_end, anger_left, persistent_anger, resume_anger, settle_anger_end,
+    adopt_anger_end, anger_left, loaded_anger_target, name_loaded_target, persistent_anger,
+    resume_anger, settle_anger_end,
 };
 mod hit_attempt;
 mod knockback;
@@ -647,8 +649,8 @@ pub struct Extra {
     pub on_sleeper: bool,
     /// The chest contents of a donkey or mule (15 slots).
     pub items: Vec<Option<crate::items::ItemStack>>,
-    /// Occupied InventoryCarrier stacks: Piglin/trader (8 slots), Pillager (5).
-    pub inventory: Vec<crate::items::ItemStack>,
+    /// The piglin's, pillager's or wandering trader's `InventoryCarrier` slots.
+    pub inventory: carrier::CarrierInventory,
     /// `AbstractHorse.temper` of every equine (horses, llamas, camels).
     /// Loaded signed values are independent of the gameplay modification cap.
     pub equine_temper: i32,
@@ -3708,11 +3710,19 @@ impl<'a> MobWorld<'a> {
         self.variant_tables
     }
 }
-/// The read-only decision from a registered effect's native tick Parts.
+/// The answer a content mod effect's tick gave without needing the mob.
 pub struct ModEffectTick {
     /// False ends the effect before its countdown, after applying its actions.
     pub keep: bool,
     pub actions: Vec<MobEffectAction>,
+}
+
+/// What `MobEffectInstance.tickServer` learns from a content mod's effect Parts.
+pub enum ModEffectAnswer {
+    /// The game answered without the mob: keep the effect and apply these writes.
+    Answered(ModEffectTick),
+    /// Pause the pass so the owning game dispatches Parts with a writable host (`ai::ModEffectPause`).
+    NeedsHost,
 }
 
 /// A write to the ticking mob, with damage resolved by the owning registry.
@@ -3722,9 +3732,7 @@ pub enum MobEffectAction {
     Hurt(DamageKind, f32),
 }
 
-/// `MobEffectInstance.tickServer` for a content mod's effect: its
-/// `shouldApplyEffectTickThisTick` and `applyEffectTick`, which the game's
-/// native mods answer. The mob's tick applies their queued actions.
+/// Content mod effect tick hooks (`NeedsHost` pauses for a writable host; hostless passes use `Answered`).
 pub trait ModEffectTicks {
     fn tick_mod_effect(
         &self,
@@ -3734,7 +3742,7 @@ pub trait ModEffectTicks {
         synced: MobSyncedRef<'_>,
         tick_count: i32,
         amplifier: i32,
-    ) -> ModEffectTick;
+    ) -> ModEffectAnswer;
     /// `MobEffectEvent.Expired`: `mob`'s `effect` (`amplifier` from 0)
     /// counted down to nothing. A mod that cancels refuses the expiry: the
     /// effect stays at no ticks and asks again next tick.
@@ -5405,19 +5413,15 @@ impl Mob {
         });
         self.effects_dirty = true;
     }
-    /// Restores a rolled-back effects snapshot, bumping the revision only on structural diffs.
-    pub fn restore_effects_snapshot(&mut self, active: Vec<StoredEffect>) {
-        let structural = self.extra.effects.len() != active.len()
-            || self
-                .extra
-                .effects
-                .iter()
-                .zip(&active)
-                .any(|(a, b)| a.id != b.id || a.pass_slot != b.pass_slot);
+    /// Counts structural edits of the effect list; `tickEffects` stops when it moved.
+    pub fn effects_revision(&self) -> u64 {
+        self.extra.effects_revision
+    }
+    /// Restores a rolled-back effect list and the revision taken with it: an aborted edit never
+    /// happened, so an effect pass running around it goes on.
+    pub fn restore_effects_snapshot(&mut self, active: Vec<StoredEffect>, revision: u64) {
         self.extra.effects = active;
-        if structural {
-            self.extra.effects_revision += 1;
-        }
+        self.extra.effects_revision = revision;
     }
     /// `LivingEntity.addEffect` of a `MobEffectInstance` with its flags: the effect as
     /// `add_effect` has it, and `MobEffectInstance.update`'s rules for the flags of one already
@@ -5444,17 +5448,16 @@ impl Mob {
     /// One of `extra.effects` as vanilla's `MobEffectInstance` (`getActiveEffects`): its ambient
     /// and particle flags, without the hidden instances behind it.
     pub fn active_effect(&self, stored: &StoredEffect) -> crate::effects::EffectInstance {
-        crate::effects::EffectInstance {
-            id: stored.id,
-            registry_index: stored.registry_index,
-            duration: stored.duration,
-            amplifier: stored.amplifier,
-            ambient: self.extra.ambient_effects.contains(&stored.id),
-            visible: !self.extra.hidden_effects.contains(&stored.id),
-            show_icon: stored.show_icon,
-            client_blend: (false, false),
-            hidden: None,
-        }
+        let mut effect = crate::effects::EffectInstance::from_resolved(
+            stored.id,
+            stored.registry_index,
+            stored.duration,
+            stored.amplifier,
+        );
+        effect.ambient = self.extra.ambient_effects.contains(&stored.id);
+        effect.visible = !self.extra.hidden_effects.contains(&stored.id);
+        effect.show_icon = stored.show_icon;
+        effect
     }
 
     /// Apply an already resolved effect instance through the same update path as content input.

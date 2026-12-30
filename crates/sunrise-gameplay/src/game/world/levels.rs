@@ -22,6 +22,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use sunrise_core::random::RandomSource as _;
 use sunrise_game_data::Result;
 use sunrise_gameplay_common::game::CommonLevel;
 use sunrise_gameplay_common::game::commands_common::Target;
@@ -33,8 +34,8 @@ use sunrise_gameplay_common::hoppers::HopperState;
 use sunrise_level::spans::time as span;
 use sunrise_level::world::World;
 use sunrise_level::{block_entity_ticks::BlockEntityLevelTicks, chunk_streamer::ChunkStreamer};
+use sunrise_sim::minecart_types::behavior_spec;
 use sunrise_sim::store::{
-    classes_generated::kind_spec,
     entity_store::EntityStore,
     family::Family,
     key::EntityKey,
@@ -178,7 +179,7 @@ pub struct ServerLevel {
     pub chunk_ticking: ChunkTickingLevelState,
     /// Entity portal processes and cooldowns belong to this level's entities.
     pub portal_states: PortalLevelState,
-    pub hoppers: HashMap<(i32, i32, i32), HopperState>,
+    pub hoppers: sunrise_core::fast_hash::FxHashMap<(i32, i32, i32), HopperState>, // LOOKUP
     pub(in crate::game::server_side) lectern_pulses: Vec<((i32, i32, i32), i32)>,
     pub lid_openers: HashMap<(i32, i32, i32), i32>,
     pub(in crate::game::server_side) lid_opener_entities:
@@ -271,7 +272,7 @@ impl LevelRecord {
     ) -> bool {
         let lv = &self.common;
         lv.store.iter_live_bases().any(|(key, base)| {
-            kind_spec(base.kind)
+            behavior_spec(base.kind)
                 .is_some_and(|spec| matches!(spec.family, Family::Mob | Family::Dragon))
                 && lv.store.bounds(key).is_some_and(&mut obstructs)
         }) || lv
@@ -2628,16 +2629,17 @@ fn new_level_record(
     streaming: ChunkStreamer,
     locator: Option<Arc<VanillaTerrain>>,
     save: Arc<SaveDir>,
-    seed: i64,
     border: sunrise_level::worldborder::WorldBorder,
 ) -> LevelRecord {
     // Keep this order: the defaults draw thread-local RandomStates.
     let end = EndLevelState::new(locator);
-    let block_ticks = Ticks::new(seed as i32);
+    // `Level.randValue` is a thread-local random's first int: neither the world seed nor a unique seed.
+    let block_ticks =
+        Ticks::new(sunrise_level::random_source::create_thread_local_instance().next_int());
     let tick_chunks = Default::default();
     let chunk_ticking = Default::default();
     let portal_states = Default::default();
-    let hoppers = HashMap::new();
+    let hoppers = sunrise_core::fast_hash::FxHashMap::default(); // LOOKUP
     let persist = Default::default();
     let lid_openers = HashMap::new();
     let lid_opener_entities = Default::default();
@@ -2841,8 +2843,9 @@ impl crate::game::ServerGame<'_> {
             .session
             .root()
             .map_err(|_| "the world is closed")?;
-        let (streaming, save, locator, generator_type) = super::world_loading::make_streaming(
+        let (streaming, save, locator, active_generator) = super::world_loading::make_streaming(
             &self.common.res,
+            self.shared_items(),
             &self.common.pack,
             &self.common.options,
             &self.server.settings,
@@ -2866,8 +2869,11 @@ impl crate::game::ServerGame<'_> {
             terrain.set_biome_keys(&self.biome_key_snapshot());
             terrain.set_worldgen_session(self.server.worldgen_publisher.id());
         }
-        let mut world =
-            sunrise_gameplay_common::game::authoritative_world_for_mods(&self.common.res, seed);
+        // `Level.random` is `RandomSource.create()`; `seed` is the terrain's alone.
+        let mut world = sunrise_gameplay_common::game::authoritative_world_for_mods(
+            &self.common.res,
+            sunrise_level::random_source::unique_seed(),
+        );
         world.attachments = save.load_attachments();
         world.shape = shape;
         let parameters = self.common.level_data.weather;
@@ -2877,13 +2883,13 @@ impl crate::game::ServerGame<'_> {
                 world.weather.thunder_level.1 = 1.0;
             }
         }
-        world.generator_type = Some(generator_type);
+        world.generator = Some(active_generator);
         world.fast_lava = self.common.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.common.dimension_type_of(dim)));
         world.golem_heads = Some(self.resolve_golem_heads());
+        world.item_catalog = self.common.res.shared_items();
         let border = self.load_border(dim);
-        let mut record =
-            new_level_record(dim, clock, world, streaming, locator, save, seed, border);
+        let mut record = new_level_record(dim, clock, world, streaming, locator, save, border);
         record.common.world_flat = self.world_is_flat();
         Ok(record)
     }
@@ -3788,6 +3794,13 @@ impl crate::game::ServerGame<'_> {
         }
         if result.is_ok() {
             self.update_parked_light(lp, &order);
+            // IntegratedServer.tickPaused only ticks the connections. A frozen
+            // world still runs tickChildren, including the chunk sender.
+            if running.is_some() {
+                result = sunrise_level::spans::time("lan_send_chunks", || {
+                    self.send_lan_chunk_batches(lp, &dimensions)
+                });
+            }
         }
         self.server.levels.0.tick_order = order;
         self.server.levels.0.tick_dimensions = dimensions;
@@ -4675,6 +4688,10 @@ impl crate::game::ServerGame<'_> {
         let levels = &mut self.server.levels.0;
         levels.announce(dim);
         levels.open_incarnation(dim);
+        // A frozen level runs no block entity pass, and its commands read the mod containers.
+        if in_place {
+            self.ensure_block_entity_tables(lp);
+        }
         self.init_custom_spawners(lp, dim);
         self.native_level_load(lp, dim.id());
         // An opening lifetime publishes its load only when `publish_open` commits it.

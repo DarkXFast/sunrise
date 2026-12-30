@@ -36,14 +36,12 @@ pub use social::{
     movement_sounds, requires_custom_persistence, set_age_locked_data, sound_volume, swim_sound,
     walk_target_value,
 };
-#[cfg(test)]
-use social::{
-    check_despawn_at, feline_removed_when_far, never_removed_when_far, turtle_ambient_silent,
-};
 pub(super) use social::{
     chicken_sound, cow_sound, farm_sound, inherited_voice_sounds, pig_sound, play_ambient,
     wolf_sound,
 };
+#[cfg(test)]
+use social::{feline_removed_when_far, never_removed_when_far, turtle_ambient_silent};
 #[cfg(test)]
 pub(super) use social::{play_cat_ambient, play_farm_ambient, play_wolf_ambient};
 use std::ops::ControlFlow;
@@ -767,6 +765,11 @@ pub enum Pause {
     },
     /// A hit needs its owning level before the tick goes on.
     AfterDamage(DamageResume),
+    /// The effect pass lent the level back for a writable Part.
+    ModEffect {
+        request: ModEffectRequest,
+        resume: DamageResume,
+    },
     /// A landing's farmland decision, before its superclass hurt.
     Trample(sunrise_world::block_landing::FarmlandTrample),
     /// A vehicle must propagate the selected fall before this move continues.
@@ -818,6 +821,47 @@ pub struct DamageResume {
     tail: DamageTail,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ModEffectRequest {
+    pub effect: usize,
+    pub tick_count: i32,
+    pub amplifier: i32,
+    slot: usize,
+    revision: u64,
+}
+impl ModEffectRequest {
+    pub fn still_due(self, m: &Mob, base: &EntityBase) -> bool {
+        self.revision == m.extra.effects_revision
+            && m.extra.effects.get(self.slot).is_some_and(|e| {
+                e.pass_slot == self.slot + 1
+                    && e.registry_index == Some(self.effect)
+                    && e.amplifier == self.amplifier
+                    && (if e.duration == -1 {
+                        base.tick_count as i32
+                    } else {
+                        e.duration
+                    }) == self.tick_count
+            })
+    }
+}
+impl DamageResume {
+    /// File the result on the suspended instance. The effect pass relocates it by stamp on resume.
+    pub fn answer_effect(&mut self, request: ModEffectRequest, answer: super::ModEffectTick) {
+        let DamageTail::Base {
+            next: BaseStage::EffectCountdown(pass),
+            ..
+        } = &mut self.tail
+        else {
+            unreachable!()
+        };
+        let tick = &mut pass.interrupted.as_mut().expect("suspended effect").tick;
+        tick.changes = answer.actions.into_iter();
+        tick.expired = !answer.keep;
+        if !answer.keep {
+            tick.detached_expiry = Some((request.effect, request.amplifier));
+        }
+    }
+}
 #[derive(Debug)]
 enum DamageTail {
     Base {
@@ -1098,7 +1142,8 @@ fn settle_hostless(
         Pause::AfterDamage(resume) => {
             resume_after_damage_at(m, base, synced, w, level, events, resume, None, start)
         }
-        Pause::Equipment { .. }
+        Pause::ModEffect { .. }
+        | Pause::Equipment { .. }
         | Pause::Trample(_)
         | Pause::FallToPassengers(_)
         | Pause::RegisterBehaviors { .. }
@@ -1149,7 +1194,14 @@ fn tick_until_pause(
         return TickProgress::Complete(false);
     }
     // ServerLevel.tick checks despawning before ticking the entity.
-    if !check_despawn(m, base, synced.read(), w) {
+    if !check_despawn(
+        m,
+        base,
+        synced.read(),
+        w.rides,
+        w.difficulty.effective == 0.0,
+        w.nearest_player,
+    ) {
         synced.mark_removed(RemovalReason::Discarded);
         return TickProgress::Complete(false);
     }
@@ -1230,10 +1282,20 @@ fn finish_base_progress(
             start,
         ),
         BaseTick::Air(air) => TickProgress::Paused(Pause::Breathing { air, known_speed }),
-        BaseTick::AfterDamage { next } => TickProgress::Paused(Pause::AfterDamage(DamageResume {
-            join: base.key(),
-            tail: DamageTail::Base { next, known_speed },
-        })),
+        BaseTick::AfterDamage { mut next } => {
+            let request = match &mut next {
+                BaseStage::EffectCountdown(pass) => pass.request.take(),
+                _ => None,
+            };
+            let resume = DamageResume {
+                join: base.key(),
+                tail: DamageTail::Base { next, known_speed },
+            };
+            TickProgress::Paused(match request {
+                Some(request) => Pause::ModEffect { request, resume },
+                None => Pause::AfterDamage(resume),
+            })
+        }
     }
 }
 
@@ -1721,6 +1783,10 @@ fn ai_and_finish_tick_at(
         if m.species() == Species::Endermite {
             super::hostile::endermite_lifetime(m, synced);
         }
+        // An enderman's own step comes before what every living mob does.
+        if m.species() == Species::Enderman {
+            super::tame::update_persistent_anger(m, base, synced.read(), w);
+        }
         // AbstractHorse.aiStep (it overrides LivingEntity.aiStep, which NoAI doesn't skip) and AbstractHorse.tick: a NoAI horse still swishes its tail before super.aiStep, then heals, grazes and runs its stand counter and animations.
         let horse = super::equine::is_equine(m.species())
             && !super::camel::is_camel(m.species())
@@ -2036,6 +2102,13 @@ fn continue_ai_tail(
                         aquatic::no_ai_step(m, base, synced, w, events);
                     }
                     super::cube::no_ai_tick(m, base, synced.read(), w, events);
+                    // A bee and a zombified piglin only grow angry with AI.
+                    match m.species() {
+                        Species::IronGolem => super::golem::iron_ai_step(m, base, synced.read(), w),
+                        Species::Wolf => super::tame::ai_step(m, base, synced, w, events),
+                        Species::PolarBear => super::polar_bear::ai_step(m, base, synced.read(), w),
+                        _ => {}
+                    }
                     if m.species() == Species::Shulker {
                         super::shulker::shell_tick(m, base, synced, w, events);
                     }
@@ -2534,6 +2607,10 @@ fn ai_step(
     // Blaze.aiStep slows the fall before super.aiStep(), so before travel.
     if m.species() == Species::Blaze {
         super::nether::blaze_ai_step(base);
+    }
+    // Enderman.aiStep: its anger starts over before the goals draw.
+    if m.species() == Species::Enderman {
+        super::enderman::ai_step(m, base, synced.read(), w, events);
     }
     // AbstractHorse.aiStep: the tail swishes now and then (moveTail).
     if super::equine::is_equine(m.species()) {
@@ -3331,7 +3408,6 @@ fn species_ai_step(
         return AiStage::DolphinHop;
     }
     match m.species() {
-        Species::Enderman => super::enderman::ai_step(m, base, synced.read(), w, events),
         // Endermite.aiStep: `counter` is the life; an endermite not required to persist is discarded at 2400.
         Species::Endermite => super::hostile::endermite_lifetime(m, synced),
         Species::Wolf => super::tame::ai_step(m, base, synced, w, events),
@@ -4002,6 +4078,9 @@ mod in_wall_tests;
 #[cfg(test)]
 #[path = "ai/tests/inside_walk_tests.rs"]
 mod inside_walk_tests;
+#[cfg(test)]
+#[path = "ai/tests/invulnerable_target_tests.rs"]
+mod invulnerable_target_tests;
 #[cfg(test)]
 #[path = "ai/tests/iron_golem_push_tests.rs"]
 mod iron_golem_push_tests;

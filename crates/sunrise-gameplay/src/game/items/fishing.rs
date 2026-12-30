@@ -1,5 +1,5 @@
 //! Fishing: `FishingRodItem.use` (cast / reel in), the `FishingHook` body and its `gameplay/fishing` catch.
-use crate::game::loot_facts::{level_id_for_loan, loot_operands};
+use crate::game::loot_facts::{RollCapture, level_id_for_loan, loot_operands};
 use crate::game::server_side::{
     ServerTurn,
     level_loan::LevelLoanScope,
@@ -41,6 +41,7 @@ use sunrise_sim::store::{
     },
 };
 use sunrise_world::loot::access::{LootFacts, LootOps, LootParam, LootStreams, ParamSet};
+use sunrise_world::loot::kinds::EntityTarget;
 use sunrise_world::loot::{LootAbilityTool, LootToolAccess, eval};
 use {
     sunrise_items::blocks::Fluid, sunrise_items::items::ItemStack,
@@ -213,9 +214,10 @@ fn roll_fishing(
     lp: &ServerTurn,
     loan: &mut RandomLoan,
     roll: &FishingRoll<'_>,
+    capture: &RollCapture,
 ) -> Result<Vec<ItemStack>, RollFailure> {
     let mut operands = loot_operands(game, lp).ok_or(RollFailure::NoTables)?;
-    let (items, scope) = (operands.items, operands.entity_scope());
+    let (items, scope) = (operands.items, operands.entity_scope_with(capture));
     let generation = items.loot_generation();
     let table = Identifier::parse(roll.table)
         .ok()
@@ -282,9 +284,15 @@ impl crate::game::ServerGame<'_> {
         roll: &FishingRoll<'_>,
     ) -> Result<Vec<ItemStack>, RollFailure> {
         let level = level_id_for_loan(self, lp).ok_or(RollFailure::NotLoaded)?;
+        let reads = self.table_reads(roll.table);
+        let subjects = std::iter::once((EntityTarget::This, roll.this)).chain(
+            roll.attacker
+                .map(|subject| (EntityTarget::Attacker, subject)),
+        );
+        let capture = self.capture_reads(lp, &reads, subjects);
         let mut scope = LevelLoanScope::<RandomLoan>::open(&mut *self, lp, level)
             .map_err(|error| RollFailure::Loan(format!("{error:?}")))?;
-        let rolled = scope.run(|game, lp, loan| roll_fishing(game, &*lp, loan, roll));
+        let rolled = scope.run(|game, lp, loan| roll_fishing(game, &*lp, loan, roll, &capture));
         let settled = scope.finish();
         settled.map_err(|fault| RollFailure::Loan(format!("{fault:?}")))?;
         rolled.map_err(|fault| RollFailure::Loan(format!("{fault:?}")))?
@@ -842,10 +850,9 @@ impl crate::game::ServerGame<'_> {
                 .unwrap_or(0.0) as f32;
             let luck = hook.luck as f32 + owner_luck;
             // Check against current tables because a reload may have added or removed the table.
-            let table = hook
-                .medium
-                .as_ref()
-                .and_then(|m| self.medium_table(m.mod_id, m.loot_table.as_deref()?));
+            let table = hook.medium.as_ref().and_then(|medium| {
+                self.admitted_medium_table(medium.mod_id, medium.loot_table.as_deref())
+            });
             let table = table.as_deref().unwrap_or(FISHING_TABLE);
             let this = Subject::Store { key, baby: false };
             let attacker = self.loot_subject(lp, Target::Player);
@@ -1270,7 +1277,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 // checkCollision: find the first block and entity on the movement segment.
                 let to = pos.add_vector(*vel);
-                let block_hit = self.common.hook_block_hit(&lp.common, *pos, to);
+                let block_hit = self.common.hook_block_hit(&lp.common, id, *pos, to);
                 let entity_end = block_hit.map_or(to, |hit| hit.location);
                 let margin = sunrise_sim::projectiles::compute_margin(ticks);
                 let search_area = bounds(*pos)
@@ -1476,13 +1483,18 @@ impl crate::game::ServerGame<'_> {
             movement,
         );
         let wanted = gate.delta();
-        if let Ok(moved) = sunrise_sim::move_gate::scene_resolve(
+        let context = sunrise_world::collision_context::CollisionContext::projectile(
+            sunrise_world::entity_obstruction::EntityIdentity(u64::from(id)),
+            pos.y,
+        );
+        if let Ok(moved) = sunrise_sim::move_gate::scene_resolve_with_context(
             &mut gate,
             &mut scene,
             bounds(*pos),
             wanted,
             0.0,
             h.ground.on_ground,
+            context,
         ) {
             if sunrise_sim::entities::move_applies(wanted, moved) {
                 *pos = Vec3::new(pos.x + moved.x, pos.y + moved.y, pos.z + moved.z);
@@ -1706,6 +1718,22 @@ impl crate::game::ServerGame<'_> {
         Some((key, hook, hook.owner_ref?.uuid()))
     }
 
+    /// The owner's fishing status with the table a catch would currently roll.
+    pub fn hook_status(
+        &self,
+        lp: &sunrise_gameplay_common::game::CommonTurn,
+        owner: u128,
+    ) -> Option<serde_json::Value> {
+        let (_, hook) = self.common.own_hook(lp, owner)?;
+        let table = hook.medium.as_ref().map(|medium| {
+            self.admitted_medium_table(medium.mod_id, medium.loot_table.as_deref())
+                .unwrap_or_else(|| FISHING_TABLE.to_owned())
+        });
+        let mut status = self.common.hook_status(lp, owner)?;
+        status["loot_table"] = serde_json::json!(table);
+        Some(status)
+    }
+
     /// The table `id` a mod's medium names, as a catch rolls it: None, so vanilla's table rolls, for an id that is not an identifier or names no table, with one warning.
     pub(in crate::game::server_side) fn medium_table(
         &self,
@@ -1737,6 +1765,11 @@ impl crate::game::ServerGame<'_> {
             warned.push((mod_id, id.to_owned()));
         }
         None
+    }
+
+    /// The table the current medium answer admits, or vanilla's table when it does not.
+    fn admitted_medium_table(&self, mod_id: &'static str, id: Option<&str>) -> Option<String> {
+        id.and_then(|id| self.medium_table(mod_id, id))
     }
 }
 
