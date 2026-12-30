@@ -334,6 +334,12 @@ pub(crate) struct Built {
     prepared: Prepared,
 }
 
+impl Built {
+    pub(crate) fn sdk_package(&self) -> &prebuilt::Package {
+        &self.prepared.plan.package
+    }
+}
+
 /// Turns the build's event lines into the lines a developer reads, and keeps its result.
 #[derive(Default)]
 struct Events {
@@ -592,7 +598,11 @@ fn prepare(
     })
 }
 
-pub(crate) fn check(cargo: &Project<'_>, package: &Package, with: &[&Path]) -> Result<(), String> {
+pub(crate) fn check(
+    cargo: &Project<'_>,
+    package: &Package,
+    with: &[&Path],
+) -> Result<prebuilt::Package, String> {
     let prepared = prepare(
         cargo,
         package,
@@ -603,7 +613,8 @@ pub(crate) fn check(cargo: &Project<'_>, package: &Package, with: &[&Path]) -> R
     )?;
     contract::check_rust(&prepared.plan, BuildDiagnostics::default().with_env())
         .map_err(|error| prepared.failed(error))?;
-    check_registration(&prepared).map_err(|error| prepared.failed(error))
+    check_registration(&prepared).map_err(|error| prepared.failed(error))?;
+    Ok(prepared.plan.package.clone())
 }
 
 fn check_registration(prepared: &Prepared) -> Result<(), String> {
