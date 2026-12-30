@@ -1112,36 +1112,31 @@ pub mod tests {
                 let with_book = game
                     .block_state_id("minecraft:lectern[has_book=true]")
                     .unwrap();
-                let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
-                lp.common
-                    .lv
-                    .world
-                    .chunks
-                    .insert((0, 0), std::sync::Arc::new(chunk));
-                lp.common
-                    .lv
-                    .world
-                    .set(pos.x, pos.y, pos.z, with_book)
-                    .unwrap();
                 // A tracked block entity book must not leak into the read.
-                lp.common.lv.world.block_entities.insert(
-                    (pos.x, pos.y, pos.z),
-                    BlockEntity::Lectern(Lectern {
-                        book: Some(ItemStack::new("minecraft:written_book", 1)),
-                        page: 5,
-                    }),
-                );
+                let place_lectern = |lp: &mut crate::game::ClientTurn| {
+                    let world = &mut lp.common.lv.world;
+                    let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
+                    world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
+                    world.set(pos.x, pos.y, pos.z, with_book).unwrap();
+                    world.block_entities.insert(
+                        (pos.x, pos.y, pos.z),
+                        BlockEntity::Lectern(Lectern {
+                            book: Some(ItemStack::new("minecraft:written_book", 1)),
+                            page: 5,
+                        }),
+                    );
+                };
+                place_lectern(lp);
                 assert_eq!(
                     game.at_ref(lp).client_session().client_open_book_menu(),
                     None,
                     "None before login"
                 );
+                // Login starts an empty world, so the lectern is placed again.
                 let _server = logged_client(game, lp);
+                place_lectern(lp);
                 // After login, a lectern with has_book and a tracked book still
                 // reads None while no menu is open.
-                let world = &lp.common.lv.world;
-                assert_eq!(world.block(pos.x, pos.y, pos.z), with_book);
-                assert!(world.block_entities.contains_key(&(pos.x, pos.y, pos.z)));
                 assert_eq!(
                     game.at_ref(lp).client_session().client_open_book_menu(),
                     None,
