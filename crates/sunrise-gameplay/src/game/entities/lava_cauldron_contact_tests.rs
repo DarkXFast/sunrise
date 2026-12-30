@@ -850,6 +850,9 @@ impl mod_api::InsideEntityAccess for WalkLog {
     ) -> bool {
         false
     }
+    fn lava_hurt(&mut self) -> bool {
+        false
+    }
     fn set_block(&mut self, _: [i32; 3], _: mod_api::BlockState) -> bool {
         false
     }

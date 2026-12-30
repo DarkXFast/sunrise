@@ -1328,13 +1328,22 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for BlockEffect
         }
     }
     fn collided_with_fluid(&self, at: BlockPos, from: Vec3, to: Vec3) -> bool {
-        sunrise_sim::entities::swept_fluid_contact(
-            &self.lp.common.lv.world,
-            &self.game.common.res.motion().fluids,
-            at,
-            (self.bounds_at)(from),
-            to.subtract(from),
-        )
+        let fluids = &self.game.common.res.motion().fluids;
+        let kind = fluids.fluid(self.block(at)).kind();
+        let listens = match kind.declared_mod_fluid() {
+            Some(fluid) => sunrise_sim::block_contact::HOOKS
+                .get()
+                .is_some_and(|hooks| (hooks.fluid_inside_listens)(fluid)),
+            None => kind != sunrise_world::fluid::FluidKind::Empty,
+        };
+        listens
+            && sunrise_sim::entities::swept_fluid_contact(
+                &self.lp.common.lv.world,
+                fluids,
+                at,
+                (self.bounds_at)(from),
+                to.subtract(from),
+            )
     }
     /// `state.entityInside`: the mods' parts first, then the built-in block's (`BaseFireBlock`, `LavaCauldronBlock`, `LayeredCauldronBlock`, `PowderSnowBlock`).
     fn entity_inside(
@@ -1352,7 +1361,7 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for BlockEffect
         sunrise_sim::block_contact::queue_block_effects(effects, block, state, at);
         Ok(())
     }
-    /// `LavaFluid` and `WaterFluid.entityInside`.
+    /// `FluidState.entityInside`: a mod fluid's own parts, then `LavaFluid`'s and `WaterFluid`'s.
     fn fluid_inside(
         &mut self,
         at: BlockPos,
@@ -1361,6 +1370,11 @@ impl<B: Fn(Vec3) -> Aabb> sunrise_sim::block_contact::InsideWalk for BlockEffect
     ) -> Result<(), Self::Error> {
         let state = self.block(at);
         let kind = self.game.common.res.motion().fluids.fluid(state).kind();
+        if let Some(fluid) = kind.declared_mod_fluid() {
+            let (id, name) = self.entity;
+            self.game
+                .fire_batch_fluid_inside(self.lp, id as i32, name, fluid, at, effects);
+        }
         sunrise_sim::block_contact::queue_fluid_effects(effects, kind);
         Ok(())
     }
@@ -1703,13 +1717,14 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
-    /// [`Self::hurt_ticked_cart`] for one hurt that an `entity_inside` callback asked for: `amount` of a registered `damage_type` from `source` ([`Self::vehicle_hurt_from`]). Returns whether the cart is still in the level, and whether the hit went through.
+    /// [`Self::hurt_ticked_cart`] for one hurt that an `entity_inside` callback or the walk's lava asked for: `amount` of a registered `damage_type` from `source` ([`Self::vehicle_hurt_from`]), with `lavaHurt`'s burn sound for a `lava` hurt. Returns whether the cart is still in the level, and whether the hit went through.
     pub(in crate::game) fn hurt_ticked_cart_from(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
         c: &mut Minecart,
         (damage_type, amount, source): (&str, f32, InsideHurtSource),
+        lava: bool,
     ) -> (bool, bool) {
         let Some(id) = lp.common.lv.store.base(key).map(|base| base.id.get()) else {
             return (true, false);
@@ -1718,8 +1733,12 @@ impl crate::game::ServerGame<'_> {
         let mut went_through = false;
         let alive = self.on_ticked_cart_row(lp, key, c, &mut |game, lp, last| {
             *last = vehicle_sound_state(lp, target);
-            let (gone, accepted) =
-                game.vehicle_hurt_from(lp, target, (damage_type, amount, source), None);
+            let (gone, accepted) = game.vehicle_hurt_from(
+                lp,
+                target,
+                (damage_type, amount, source),
+                lava.then_some(last),
+            );
             went_through = accepted;
             gone
         });
@@ -2434,7 +2453,7 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         entity: i32,
-        kind: &'static str,
+        kind: &str,
         fluid: &'static str,
         at: sunrise_core::position::BlockPos,
         effects: &mut mod_api::InsideEffects,

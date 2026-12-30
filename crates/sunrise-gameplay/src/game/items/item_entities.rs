@@ -2101,6 +2101,27 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
         };
         self.hurt(damage_type, amount, source)
     }
+    /// `Entity.lavaHurt`: four damage, and the burn sound once `hurtServer` went through, unless the orb is silent, its pitch from the orb's own random.
+    fn lava_hurt(&mut self) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        let (at, silent) = (self.position(), self.game.entity_silent(&*self.lp, self.id));
+        let landed = self.hurt("minecraft:lava", 4.0, Default::default());
+        if landed && !silent {
+            let pitch = self
+                .lp
+                .common
+                .lv
+                .store
+                .random_mut(self.key)
+                .map(crate::game::server_side::boats::lava_hurt_pitch);
+            if let Some(pitch) = pitch {
+                self.game.burn_sound(at, pitch);
+            }
+        }
+        landed
+    }
     fn set_block(&mut self, pos: [i32; 3], state: mod_api::BlockState) -> bool {
         self.game.inside_view_set_block(self.lp, pos, state)
     }
@@ -2124,21 +2145,8 @@ impl mod_api::InsideEntityAccess for OrbInsideAccess<'_, '_> {
             Action::FireHurt(amount) => {
                 self.hurt("minecraft:in_fire", amount, Default::default());
             }
-            // `Entity.lavaHurt`: four damage, and the burn sound once `hurtServer` went through, unless the orb is silent, its pitch from the orb's own random.
             Action::LavaHurt => {
-                let (at, silent) = (self.position(), self.game.entity_silent(&*self.lp, self.id));
-                if self.hurt("minecraft:lava", 4.0, Default::default()) && !silent {
-                    let pitch = self
-                        .lp
-                        .common
-                        .lv
-                        .store
-                        .random_mut(self.key)
-                        .map(crate::game::server_side::boats::lava_hurt_pitch);
-                    if let Some(pitch) = pitch {
-                        self.game.burn_sound(at, pitch);
-                    }
-                }
+                self.lava_hurt();
             }
             // `PowderSnowBlock.entityInside`'s `runBefore(EXTINGUISH)`.
             Action::PowderSnowMelt([x, y, z]) => {

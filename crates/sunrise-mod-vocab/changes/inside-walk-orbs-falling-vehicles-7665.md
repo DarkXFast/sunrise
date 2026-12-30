@@ -5,6 +5,7 @@ Experience orbs, falling blocks, boats and minecarts now run `Entity.checkInside
 - A burning orb, falling block, boat or minecart in a water cauldron is put out, and the cauldron drops one level (`LayeredCauldronBlock.handleEntityOnFireInside`).
 - In a powder snow cauldron it is put out too, and the cauldron becomes a water cauldron one level lower.
 - A mod's `entity_inside` part is now told about orbs, falling blocks, boats and minecarts, on each pass a boat or minecart makes. A part's `hurt_with_source` reaches them with its source entities: an orb loses health (`ExperienceOrb.hurtServer`), a falling block is only marked hurt and answers false (`FallingBlockEntity.hurtServer`), and a boat or minecart takes the hit through `vehicle_hurt_from`, as `/damage` would land it. A creative player behind the hurt gets past an `Invulnerable` save and breaks a vehicle at once (`instabuild`). This hurt does not go through `vehicle_contact_hurt`, which still takes a block part's `EntityWrite::Hurt` from `step_on`; use the `vehicle_damage` hook to observe both.
+- A mod fluid's `fluid_entity_inside` part is told about the four kinds too, and a callback's `lava_hurt` runs `Entity.lavaHurt` on them: the same action the walk's own lava runs.
 - A burning entity of the four kinds melts powder snow when `mob_griefing` allows it, as `EntityMobGriefingEvent` answers it for that entity, and the player's spawn protection no longer stops it (an entity that is no player always `mayInteract`).
 - A falling block loaded with `Invulnerable:1b` now refuses the lava's hurt and a part's: its flag is read from the store (`BaseFlags::INVULNERABLE`), which loading, `/data` and a mod's `set_invulnerable` all write.
 - An orb's move that was blocked outright is swept straight, as `Entity.move` records no move for it.
@@ -16,7 +17,7 @@ Not covered: Sunrise keeps no `ticksFrozen` for orbs and falling blocks, so powd
 The stable `mod_api` surface is unchanged. These native mixin targets and public Rust items change:
 
 Removed. A `[[native.mixin]]` on one of them no longer resolves:
-- `boat_lava_pass` on `ServerGame`. A boat's lava hurt is now one `lavaHurt` at a time: target `boat_lava_hurt(&mut self, lp: &mut ServerTurn, key: EntityKey) -> Option<EntityRandom>`, which returns the boat's random when the hurt broke it.
+- `boat_lava_pass` on `ServerGame`. A boat's lava hurt is now one `lavaHurt` at a time: target `boat_lava_hurt(&mut self, lp: &mut ServerTurn, key: EntityKey) -> (bool, Option<EntityRandom>)`, which returns whether the hurt went through and the boat's random when it broke it.
 - `vehicle_inside_steps`, `reuse_inside_steps` and `boat_pass_steps` on `ServerGame`, and `InsideStep`, the separate vehicle walk from #7528. Boats and minecarts walk through `block_effects_walk` now, an internal helper that its `impl Fn` parameter keeps from being a target.
 - `fire_damage_at` on `ServerGame`, which nothing called any more.
 - `sunrise_sim::entities::OrbLavaEffects`, `lava_contacts_along` and `fluid_contacts_along`.

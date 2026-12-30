@@ -403,6 +403,23 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
             self.key,
             self.c,
             (damage_type, amount, source),
+            false,
+        );
+        self.alive = alive;
+        went_through
+    }
+    /// `Entity.lavaHurt` in the middle of the cart's tick ([`crate::game::ServerGame::hurt_ticked_cart_from`]): true when the hurt went through.
+    fn lava_hurt(&mut self) -> bool {
+        // `VehicleEntity.hurtServer` answers true for a removed vehicle, before any other check.
+        if !self.is_alive() {
+            return true;
+        }
+        let (alive, went_through) = self.game.hurt_ticked_cart_from(
+            self.lp,
+            self.key,
+            self.c,
+            ("minecraft:lava", 4.0, Default::default()),
+            true,
         );
         self.alive = alive;
         went_through
@@ -440,13 +457,7 @@ impl mod_api::InsideEntityAccess for CartInsideAccess<'_, '_> {
                 );
             }
             Action::LavaHurt => {
-                let hurt = ContactHurt::lava(target);
-                self.alive = self.game.hurt_ticked_cart(
-                    self.lp,
-                    self.key,
-                    self.c,
-                    &mut std::iter::once(hurt),
-                );
+                self.lava_hurt();
             }
             // `PowderSnowBlock.entityInside`'s `runBefore(EXTINGUISH)`.
             Action::PowderSnowMelt([x, y, z]) => {

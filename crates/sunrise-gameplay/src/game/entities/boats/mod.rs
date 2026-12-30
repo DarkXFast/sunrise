@@ -324,6 +324,25 @@ impl mod_api::InsideEntityAccess for BoatInsideAccess<'_, '_> {
         }
         went_through
     }
+    /// `Entity.lavaHurt` ([`crate::game::ServerGame::boat_lava_hurt`]): true when the hurt went through.
+    fn lava_hurt(&mut self) -> bool {
+        // `VehicleEntity.hurtServer` answers true for a removed vehicle, before any other check.
+        if !self.is_alive() {
+            return true;
+        }
+        let before = self.before_hurt();
+        let (landed, broke) = self.game.boat_lava_hurt(self.lp, self.key);
+        if let Some(random) = broke
+            && let Some(PassEnd::Broke { fire, frozen, .. }) = before
+        {
+            self.broke = Some(PassEnd::Broke {
+                random,
+                fire,
+                frozen,
+            });
+        }
+        landed
+    }
     fn set_block(&mut self, pos: [i32; 3], state: mod_api::BlockState) -> bool {
         self.game.inside_view_set_block(self.lp, pos, state)
     }
@@ -358,16 +377,7 @@ impl mod_api::InsideEntityAccess for BoatInsideAccess<'_, '_> {
                 }
             }
             Action::LavaHurt => {
-                let before = self.before_hurt();
-                if let Some(random) = self.game.boat_lava_hurt(self.lp, self.key)
-                    && let Some(PassEnd::Broke { fire, frozen, .. }) = before
-                {
-                    self.broke = Some(PassEnd::Broke {
-                        random,
-                        fire,
-                        frozen,
-                    });
-                }
+                self.lava_hurt();
             }
             // `PowderSnowBlock.entityInside`'s `runBefore(EXTINGUISH)`.
             Action::PowderSnowMelt([x, y, z]) => {
@@ -956,27 +966,33 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// `Entity.lavaHurt` for the boat `key`, which a lava block (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`) runs after its step's `LAVA_IGNITE`. `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`, or a mod cancelling it) plays no sound, and a silent boat plays none either; the sound's pitch comes from the boat's own random. When the hurt broke it, the boat's random as it was then (nothing draws from it while it breaks), for the pass's extinguish sound. A boat a hook took out of the level takes no hurt; the caller finds that out from its row.
+    /// `Entity.lavaHurt` for the boat `key`, which a lava block (`LavaFluid.entityInside`, `LavaCauldronBlock.entityInside`) runs after its step's `LAVA_IGNITE`. `VehicleEntity.hurtServer` adds ten times the 4 damage and breaks the boat past 40, so two hurts break it. A hurt it refuses (`Invulnerable`, or a mod cancelling it) plays no sound, and a silent boat plays none either; the sound's pitch comes from the boat's own random. Returns whether the hurt went through and, when it broke the boat, the boat's random as it was then (nothing draws from it while it breaks), for the pass's extinguish sound. A boat a hook took out of the level takes no hurt; the caller finds that out from its row.
     pub(in crate::game::server_side) fn boat_lava_hurt(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
-    ) -> Option<EntityRandom> {
-        let (base, b) = boat_row(lp, key)?;
+    ) -> (bool, Option<EntityRandom>) {
+        let Some((base, b)) = boat_row(lp, key) else {
+            return (false, None);
+        };
         let (p, id, kind) = (base.position(), base.id.get(), b.entity_type());
         let vanilla = self.saved_refuses_damage(lp, id, "minecraft:lava", false);
         if self.refuses_lava_hurt(lp, id, &kind, vanilla) {
-            return None;
+            return (false, None);
         }
         // A boat out of the level takes no hurt.
         if !crate::game::entity_server::inside_live(lp, key) {
-            return None;
+            return (false, None);
         }
         // Breaking takes the boat out of the level; its random and `Silent` stay here.
-        let mut random = lp.common.lv.store.random_mut(key)?.clone();
+        let Some(mut random) = lp.common.lv.store.random_mut(key).cloned() else {
+            return (false, None);
+        };
         let silent = self.entity_silent(lp, id);
         // A hit a mod cancels (`native_vehicle_damage`) is refused too.
-        let broke = self.hurt_boat_result(lp, key, 4.0, false)?;
+        let Some(broke) = self.hurt_boat_result(lp, key, 4.0, false) else {
+            return (false, None);
+        };
         if !silent {
             let pitch = match lp.common.lv.store.random_mut(key) {
                 Some(live) if !broke => lava_hurt_pitch(live),
@@ -984,7 +1000,7 @@ impl crate::game::ServerGame<'_> {
             };
             self.burn_sound([p.x, p.y, p.z], pitch);
         }
-        broke.then_some(random)
+        (true, broke.then_some(random))
     }
     /// Whether a vehicle's box, deflated by 1e-5, reaches into lava below its surface (`Entity.collidedWithFluid`).
     pub(in crate::game) fn in_lava(

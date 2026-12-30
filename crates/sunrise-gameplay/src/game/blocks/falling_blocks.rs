@@ -149,6 +149,13 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
         }
         false
     }
+    /// `Entity.lavaHurt`: `hurtServer` answers false, so no burn sound.
+    fn lava_hurt(&mut self) -> bool {
+        if self.is_alive() {
+            self.mark_hurt("minecraft:lava", Default::default());
+        }
+        false
+    }
     fn set_block(&mut self, pos: [i32; 3], state: mod_api::BlockState) -> bool {
         self.game.inside_view_set_block(self.lp, pos, state)
     }
@@ -164,8 +171,9 @@ impl mod_api::InsideEntityAccess for FallingInsideAccess<'_, '_> {
         match action {
             // `BaseFireBlock.entityInside`'s hurt: `hurtServer` marks it hurt.
             Action::FireHurt(_) => self.mark_hurt("minecraft:in_fire", Default::default()),
-            // `Entity.lavaHurt`: `hurtServer` answers false, so no burn sound.
-            Action::LavaHurt => self.mark_hurt("minecraft:lava", Default::default()),
+            Action::LavaHurt => {
+                self.lava_hurt();
+            }
             // `PowderSnowBlock.entityInside`'s `runBefore(EXTINGUISH)`.
             Action::PowderSnowMelt([x, y, z]) => {
                 if self.f.fire_ticks > 0 && self.is_alive() {
