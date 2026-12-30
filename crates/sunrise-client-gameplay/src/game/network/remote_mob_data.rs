@@ -1850,11 +1850,11 @@ pub mod tests {
         )
         .unwrap();
 
-        let mut mob = fixture_mob("minecraft:slime");
-        let kind = std::sync::Arc::make_mut(&mut mob.kind);
+        let mut content_slime = fixture_mob("minecraft:slime");
+        let kind = std::sync::Arc::make_mut(&mut content_slime.kind);
         kind.id = ID.into();
         kind.type_key = mod_api::__private::resolved_entity_type_key(ID).unwrap();
-        let mut replica = Replica::new(mob);
+        let mut replica = Replica::new(content_slime);
         assert_eq!(replica.mob.extra.size, 1);
         receive(
             &mut replica,
