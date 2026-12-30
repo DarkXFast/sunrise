@@ -515,31 +515,41 @@ impl FakeHost {
             owned_id: slot.map(ScratchSlot::id),
             closed: false,
         };
-        let committed = FakeJournal::with_scope_with(
-            &mut *guard.host,
-            |host| &mut host.journal,
-            |host| {
-                (
-                    host.players.clone(),
-                    host.level.clone(),
-                    host.menus.clone(),
-                    host.payloads.clone(),
-                    host.presentation.clone(),
-                    host.attachments.clone(),
-                    host.level_attachments.clone(),
-                )
-            },
-            |host, (players, level, menus, payloads, presentation, attachments, level_attachments)| {
-                host.players = players;
-                host.level.restore_snapshot(level);
-                host.menus = menus;
-                host.payloads = payloads;
-                host.presentation = presentation;
-                host.attachments = attachments;
-                host.level_attachments = level_attachments;
-            },
-            |host, tx| run(host, tx, slot),
-        )?;
+        let committed =
+            FakeJournal::with_scope_with(
+                &mut *guard.host,
+                |host| &mut host.journal,
+                |host| {
+                    (
+                        host.players.clone(),
+                        host.level.clone(),
+                        host.menus.clone(),
+                        host.payloads.clone(),
+                        host.presentation.clone(),
+                        host.attachments.clone(),
+                        host.level_attachments.clone(),
+                    )
+                },
+                |host,
+                 (
+                    players,
+                    level,
+                    menus,
+                    payloads,
+                    presentation,
+                    attachments,
+                    level_attachments,
+                )| {
+                    host.players = players;
+                    host.level.restore_snapshot(level);
+                    host.menus = menus;
+                    host.payloads = payloads;
+                    host.presentation = presentation;
+                    host.attachments = attachments;
+                    host.level_attachments = level_attachments;
+                },
+                |host, tx| run(host, tx, slot),
+            )?;
         let published = guard.finish(committed);
         // Settle staged menu actions and queued fluid effects at the outermost commit.
         if self.journal.depth() == 0 {
